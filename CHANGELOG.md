@@ -96,6 +96,20 @@ installer) is planned but undecided; see
     click-to-focus (in-window clicks only, skipped when already
     focused) — no Ctrl+Alt+G, no title-bar clicking. Verdict +
     usage: [user-guide](docs/user-guide.md), troubleshooting.
+  - Rust input stack (2026-12-12): `scripts/mouse-bridge.ps1` and
+    `scripts/input-probe.ps1` ported to Rust as `zero-sail bridge`
+    (`src/bridge.rs`) and `zero-sail input-probe`
+    (`src/input_probe.rs`) per the "everything in Rust" directive.
+    The bridge keeps the fixed semantics (WH_MOUSE_LL swallow,
+    override-aware `wm size` mapping, tap / drag / hold ≥ 400 ms /
+    wheel-fling scroll, click-to-focus, patient adb startup,
+    heartbeat + hook watchdog, window-relative coordinates); the
+    supervisor now spawns `zero-sail bridge` for `--window` runs.
+    The probe keeps full-frame RGB pixel diffing plus
+    click/drag/key synthesis. The `.ps1` files stay in the tree
+    until live verification and are marked superseded in the docs.
+    The 13 wheel-math checks are mirrored as Rust unit tests, plus
+    tap/hold/drag/scroll threshold cases.
   - `scripts/parse-anim.py`: SurfaceFlinger `--latency` ring →
     attack-animation frame intervals + FPS; the metric behind the
     combat-animation finding (attack-animation period-avg 8.83 FPS on

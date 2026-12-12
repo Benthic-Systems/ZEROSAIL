@@ -41,26 +41,30 @@ then `cargo run -- boot-android [--guest ...]` or
 | `src/probe.rs` | Phase 0 hardware/OS probe and the pure, unit-tested `recommend_accel()`. |
 | `src/supervisor.rs` | QEMU location/args (`QemuConfig::build_args`), QMP client, serial socket, adb driving (`AndroidSession`), `boot-linux`/`boot-android`/`fgo-test` flows, data-disk formatter trigger, snapshot hooks, in-harness diagnostics. |
 | `src/launcher.rs` | Phase 5 first-run UX: the `setup` prereq/guest-prep/splits wizard and `checkpoint save/list/restore` (disk-file checkpoints with sha256 records; see [packaging.md](packaging.md)). |
+| `src/bridge.rs` | Rust mouse→touch bridge (`zero-sail bridge`): `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), client→guest mapping via `wm size` (override-aware), adb tap/swipe injection (tap, drag, hold ≥400 ms, wheel fling), click-to-focus, heartbeat/hook watchdog, patient startup. Auto-spawned for `--window` runs. Pure gesture/wheel/mapping math is unit-tested; the Win32 hook/pump is `cfg(windows)`. |
+| `src/input_probe.rs` | Rust window-input probe (`zero-sail input-probe`): finds/focuses the QEMU window, synthesizes `click`/`drag`/`key` via `SendInput` at fractional or `px:` client coordinates, captures client-area BMPs and reports full-frame pixel diffs. Pure coordinate/diff/VK helpers are unit-tested; Win32 capture/injection is `cfg(windows)`. |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
 | `scripts/prepare-linux-smoke.py` | Fetches the tiny Alpine/BusyBox guest into `images/`; the same initramfs doubles as the one-shot data-disk formatter. Also houses the APK fetch helpers reused by the strace prep. |
 | `scripts/prepare-android.py` | Android-x86 9.0-r2 ISO + kernel/initrd, plus the Houdini 9 sfs. |
 | `scripts/prepare-bliss.py` | Bliss 15.9.2 (default) / 16.9.7 (`--version 16`) ISO + kernel/initrd. |
 | `scripts/prepare-strace-guest.py` | In-guest strace/eu-stack tools + libs into `images/strace-guest/`. |
-| `scripts/input-probe.ps1` | Host-side window-input probe (PowerShell 5.1): finds the QEMU SDL window by title prefix, positions via `SetCursorPos` (exact on multi-monitor hosts), synthesizes clicks/drags/keys, verifies with before/after pixel diffs (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
-| `scripts/mouse-bridge.ps1` | Seamless mouse→touch bridge (PowerShell 5.1): a `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), maps client→guest px via `wm size` (override-aware), and injects `adb input tap`/`swipe` — quick tap, drag-swipe, timed hold (≥400 ms), wheel-fling scroll — plus click-to-focus (Alt + `SetForegroundWindow`). Auto-spawned alongside QEMU for `--window` runs (`--bridge`/`--no-bridge` override); patient startup (adb retry + window re-find) follows VM restarts. The working input path for FGO's touch-only UI (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
+| `scripts/input-probe.ps1` | **Superseded** by `zero-sail input-probe` (`src/input_probe.rs`), kept until live verification. Host-side window-input probe (PowerShell 5.1): finds the QEMU SDL window by title prefix, positions via `SetCursorPos` (exact on multi-monitor hosts), synthesizes clicks/drags/keys, verifies with before/after pixel diffs (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
+| `scripts/mouse-bridge.ps1` | **Superseded** by `zero-sail bridge` (`src/bridge.rs`), kept until live verification. Seamless mouse→touch bridge (PowerShell 5.1): a `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), maps client→guest px via `wm size` (override-aware), and injects `adb input tap`/`swipe` — quick tap, drag-swipe, timed hold (≥400 ms), wheel-fling scroll — plus click-to-focus (Alt + `SetForegroundWindow`). Auto-spawned alongside QEMU for `--window` runs (`--bridge`/`--no-bridge` override); patient startup (adb retry + window re-find) follows VM restarts. The working input path for FGO's touch-only UI (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
 | `scripts/parse-anim.py` | Parses SurfaceFlinger `--latency` ring captures into attack-animation frame intervals + FPS (drops zeros/>1000 ms, stitches runs across files, chronological); the metric behind the combat-animation figures: r5 attack-animation period-avg 8.83 FPS (113.2 ms) and tail-median 13.10; r6 same-session baseline period-avg 7.34 FPS (136.2 ms) and median 11.46. |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |
 
-> **PowerShell 5.1 clock convention (`scripts/mouse-bridge.ps1`):**
-> the bridge is spawned with Windows PowerShell 5.1
-> (`src/supervisor.rs`), where `[Environment]::TickCount64` does not
-> exist on .NET Framework and silently yields `$null` — never use it
-> in bridge code. All monotonic time (wheel debounce, heartbeat,
-> throttles) goes through the Stopwatch-based `Get-NowMs` helper.
-> Always write arithmetic as `((Get-NowMs) - $x)`: PowerShell parses
-> `(Get-NowMs - $x)` as a command call (the `- $x` tokens become stray
-> arguments) and the subtraction silently never happens.
+> **PowerShell 5.1 clock convention (`scripts/mouse-bridge.ps1`, kept
+> until live verification):** the old bridge ran under Windows
+> PowerShell 5.1, where `[Environment]::TickCount64` does not exist on
+> .NET Framework and silently yields `$null` — never use it in bridge
+> code. All monotonic time (wheel debounce, heartbeat, throttles) went
+> through the Stopwatch-based `Get-NowMs` helper, always written as
+> `((Get-NowMs) - $x)`: PowerShell parses `(Get-NowMs - $x)` as a
+> command call (the `- $x` tokens become stray arguments) and the
+> subtraction silently never happens. The Rust bridge (`src/bridge.rs`)
+> uses `std::time::Instant`, which is monotonic and wrap-free on every
+> host, so this class of bug cannot exist there.
 
 The `scripts/prepare-*.py` are **host-side prep only**: Python
 (stdlib, using `curl` when available) run manually before a guest

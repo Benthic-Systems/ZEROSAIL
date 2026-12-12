@@ -142,6 +142,11 @@ cargo run -- fgo-test --guest bliss --rounds 6 --window  # --window: interactive
 # Experimental touch path (windowed only): --usb-tablet attaches qemu-xhci +
 # usb-tablet so guest clicks arrive as TouchEvents (FGO's battle UI ignores
 # mouse-source input); default off — caveats in Status/Phase 3 above.
+# Rust input tooling (Windows; supersedes scripts/mouse-bridge.ps1 and
+# scripts/input-probe.ps1): the mouse->touch bridge (auto-spawned by
+# --window runs) and the host-side window input probe:
+cargo run -- bridge --title-pattern qemu --adb-serial 127.0.0.1:5555
+cargo run -- input-probe --title-pattern qemu --actions 'click 0.5,0.5'
 # Bliss 16 under the default WHPX aborts (ndk_translation F16C check, see
 # Phase 4 results); the known-working form is TCG, which is slow, so allow
 # many rounds:
@@ -308,9 +313,12 @@ restore measured 26 s vs ~3 min cold. See
   `--rounds N` shortens the late-observation phase.
 - Serial-root diagnostics exist only on Android-x86 9 (Bliss has no
   console shell); the core install/launch/drive flow works on all guests.
-- `scripts/input-probe.ps1` — host-side window-input probe: finds the QEMU
-  SDL window, synthesizes clicks/drags/keys, reports pixel diffs; see the
-  troubleshooting entry "Clicks in the SDL window do not reach the guest".
+- `zero-sail input-probe` (Rust; `scripts/input-probe.ps1` is superseded) —
+  host-side window-input probe: finds the QEMU SDL window, synthesizes
+  clicks/drags/keys, reports full-frame pixel diffs; see the troubleshooting
+  entry "Clicks in the SDL window do not reach the guest". The seamless
+  mouse→touch bridge is `zero-sail bridge` (Rust; auto-spawned for
+  `--window` runs), superseding `scripts/mouse-bridge.ps1`.
 
 </details>
 
