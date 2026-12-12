@@ -259,21 +259,26 @@ function Set-QemuWindow {
     [WinBridge]::QemuHwnd = $h
 }
 
-function Get-GuestSize {
-    # connect first: the hostfwd port only exists while QEMU runs, and adb
-    # does not auto-connect a serial it has never seen.
+function Connect-Adb {
+    # The hostfwd port only exists while QEMU runs, and adb does not
+    # auto-connect a serial it has never seen. Kept separate from the size
+    # poll so the 2 s retry loop does not spawn `adb connect` every tick.
     # Probes must never be fatal: under $ErrorActionPreference=Stop a native
     # command's stderr (e.g. "adb: device offline" while the guest still
     # boots, or a port that is not listening yet) raises a TERMINATING
     # NativeCommandError that kills the script - exactly what a pre-boot
     # auto-spawn hits on its first attempt (reproduced 2026-12-12: the
     # supervisor-spawned bridge died before its retry loop could retry).
-    # Probe with EAP Continue + catch; the retry loop treats any failure
-    # as "not ready yet" and tries again.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Adb connect $AdbSerial 2>$null | Out-Null } catch { } finally { $ErrorActionPreference = $prevEap }
+}
+
+function Get-GuestSize {
+    # Caller connects first (Connect-Adb); this only queries the size.
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $Adb connect $AdbSerial 2>$null | Out-Null
         $out = & $Adb -s $AdbSerial shell wm size 2>$null | Out-String
     } catch {
         $out = ''
@@ -294,23 +299,26 @@ function Get-GuestSize {
     return $null
 }
 
+# Reusable interop structs (pump thread only - no concurrency): avoids two
+# allocations per mapped gesture inside Convert-ScreenToGuest.
+$script:ptScr = New-Object WinBridge+POINT
+$script:cliRect = New-Object WinBridge+RECT
+
 function Convert-ScreenToGuest {
     # Screen px -> client frac -> guest px (wm size space). $null when the
     # point is outside the client rect or the window is gone.
     param([int]$sx, [int]$sy)
     if ($script:hwnd -eq [IntPtr]::Zero) { return $null }
-    $pt = New-Object WinBridge+POINT
-    $pt.X = $sx; $pt.Y = $sy
-    [void][WinBridge]::ScreenToClient($script:hwnd, [ref]$pt)
-    $cliRect = New-Object WinBridge+RECT
-    [void][WinBridge]::GetClientRect($script:hwnd, [ref]$cliRect)
-    $cw = $cliRect.Right - $cliRect.Left
-    $ch = $cliRect.Bottom - $cliRect.Top
+    $script:ptScr.X = $sx; $script:ptScr.Y = $sy
+    [void][WinBridge]::ScreenToClient($script:hwnd, [ref]$script:ptScr)
+    [void][WinBridge]::GetClientRect($script:hwnd, [ref]$script:cliRect)
+    $cw = $script:cliRect.Right - $script:cliRect.Left
+    $ch = $script:cliRect.Bottom - $script:cliRect.Top
     if ($cw -le 0 -or $ch -le 0) { return $null }
     # Clamp instead of dropping: a drag released outside the window must
     # land on the nearest edge, not collapse to a same-point swipe.
-    $px = [Math]::Max(0, [Math]::Min($cw - 1, $pt.X))
-    $py = [Math]::Max(0, [Math]::Min($ch - 1, $pt.Y))
+    $px = [Math]::Max(0, [Math]::Min($cw - 1, $script:ptScr.X))
+    $py = [Math]::Max(0, [Math]::Min($ch - 1, $script:ptScr.Y))
     $fx = $px / $cw
     $fy = $py / $ch
     $gx = [Math]::Max(0, [Math]::Min($guest.W - 1, [int][Math]::Round($fx * $guest.W)))
@@ -344,7 +352,9 @@ Write-Host "mouse-bridge: pid=$PID holds $mutexName"
 # therefore follow QEMU across restarts without manual relaunch.
 $guest = $null
 $guestWaitS = 0
+$nextConnectS = 0
 while (-not $guest -and $guestWaitS -lt 300) {
+    if ($guestWaitS -ge $nextConnectS) { Connect-Adb; $nextConnectS = $guestWaitS + 10 }
     $guest = Get-GuestSize
     if (-not $guest) { Start-Sleep -Seconds 2; $guestWaitS += 2 }
 }
@@ -427,7 +437,7 @@ function Send-Tap([int]$gx, [int]$gy) {
                 # shell that is alive but no longer reading stdin would block
                 # WriteLine forever and stall the pump that services the hook.
                 $task = $script:AdbShellIn.WriteLineAsync("input tap $gx $gy")
-                if ($task.Wait(200) -and -not $task.IsFaulted) { return }
+                if ($task.Wait(50) -and -not $task.IsFaulted) { return }
                 Write-Host "warn: adb shell write stalled - recycling"
             } catch { }
             try { $script:AdbShell.Kill() } catch {}
@@ -482,6 +492,7 @@ $scrollNo = 0
 $press = $null            # @{ X; Y; T } screen px + tick of the pending press
 $scrollAccum = 0          # wheel delta units accumulated since last flush
 $scrollDirty = $false
+$lastFindTick = [int64]-1000   # throttle for the per-tick window re-find
 $scrollLastTick = 0       # TickCount64 of the latest notch (idle debounce)
 $scrollPos = @(0, 0)      # screen px of the latest wheel event
 $msg = New-Object WinBridge+MSG
@@ -512,11 +523,11 @@ try {
                 if ($hwnd -eq [IntPtr]::Zero) { $press = $null; continue }
             }
             # The hook swallowed this event, so Windows never activated the
-            # window; re-create click-to-focus (no-op if already focused).
-            Focus-Qemu
-
+            # window; click-to-focus only matters for presses (a release or
+            # wheel tick right after a press is already focused).
             $kind = $c[3]
             if ($kind -eq 0) {
+                Focus-Qemu
                 # left press: remember it; the gesture completes on release
                 $press = @{ X = $c[0]; Y = $c[1]; T = $c[2] }
                 continue
@@ -621,9 +632,15 @@ try {
         # passes through to QEMU (grab) and is never enqueued, so the
         # click-triggered re-find inside the dequeue loop never runs - a
         # deadlock that made clicks do nothing.
+        # Throttled to 1/s: this branch is the normal state before the VM is
+        # up (or between restarts), and an unthrottled EnumWindows scan every
+        # 5 ms tick starves the hook callbacks on this thread.
         if (($hwnd -eq [IntPtr]::Zero) -or (-not [WinBridge]::IsWindowVisible($hwnd))) {
-            $hwnd = Find-QemuWindow
-            Set-QemuWindow $hwnd
+            if (([Environment]::TickCount64 - $lastFindTick) -ge 1000) {
+                $lastFindTick = [Environment]::TickCount64
+                $hwnd = Find-QemuWindow
+                Set-QemuWindow $hwnd
+            }
         }
 
         # Heartbeat + hook watchdog. A silently removed WH_MOUSE_LL hook used
