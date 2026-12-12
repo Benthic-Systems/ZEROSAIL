@@ -67,7 +67,7 @@ Per-profile overrides layered on the profile launch shape:
 | Renderer | `software` (default VGA) or `virgl` (`virtio-vga-gl` + the verified minigbm/arcvm append fragment; Bliss profiles only - android-x86 stays software) |
 | Video | `window` (SDL) or `headless` |
 | Append override | replaces the whole `-append` kernel cmdline when non-empty |
-| Audio backend | `default (dsound)`, `dsound`, or `none` |
+| Audio backend | `default (<host platform>)`, a backend name, or `none` |
 
 Changes are saved when you press `s` or leave the screen with `Esc`, and
 are loaded again the next time `play` starts. Checkpoint and other CLI

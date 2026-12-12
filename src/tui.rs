@@ -171,7 +171,7 @@ impl VideoMode {
 
 /// Per-profile launcher settings layered onto `profile_base_config`.
 /// `None` fields keep the launch-shape default (profile CPU, default
-/// append, dsound audio).
+/// append, host-platform audio backend).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ProfileSettings {
@@ -855,9 +855,10 @@ impl App {
             4 => s.video = s.video.toggled(),
             5 => self.start_edit(),
             6 => {
+                let default = crate::platform::default_audio_backend();
                 s.audio_backend = match s.audio_backend.as_deref() {
-                    None => Some("dsound".to_string()),
-                    Some("dsound") => Some("none".to_string()),
+                    None => Some(default.to_string()),
+                    Some(b) if b == default => Some("none".to_string()),
                     _ => None,
                 };
             }
@@ -1356,9 +1357,9 @@ impl App {
                 .clone()
                 .filter(|a| !a.trim().is_empty())
                 .unwrap_or_else(|| "(launch default)".to_string()),
-            s.audio_backend
-                .clone()
-                .unwrap_or_else(|| "default (dsound)".to_string()),
+            s.audio_backend.clone().unwrap_or_else(|| {
+                format!("default ({})", crate::platform::default_audio_backend())
+            }),
         ];
         let items: Vec<ListItem> = SETTINGS_FIELDS
             .iter()
@@ -2255,7 +2256,7 @@ mod tests {
         press(&mut app, KeyCode::Right);
         assert_eq!(
             app.settings.for_profile("bliss").audio_backend.as_deref(),
-            Some("dsound")
+            Some(crate::platform::default_audio_backend())
         );
         let text = render(&app, 100, 30);
         assert!(text.contains("virgl"), "{text}");
