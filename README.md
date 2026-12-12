@@ -220,6 +220,12 @@ Issues and pull requests are welcome. Start with
 [SECURITY.md](SECURITY.md) for the local threat model and vulnerability
 reporting.
 
+Release build: `cargo build --release` → `zero-sail.exe`. First-run UX is
+`zero-sail setup` plus the `play` TUI and the `gui` launcher; `zero-sail help`
+lists them. `zero-sail update` self-updates the exe from the repo's GitHub
+releases (checksum-verified zip swap; see
+[docs/packaging.md](docs/packaging.md#6-self-update-mvp-implemented-2026-12-12)).
+
 ## Non-goals
 
 No bypassing Play Integrity / anti-tamper, no redistributing FGO or
