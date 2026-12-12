@@ -12,8 +12,11 @@
 //! `probe` runs.
 
 mod bridge;
+mod fps_overlay;
+mod hashing;
 mod input_probe;
 mod launcher;
+mod prep;
 mod probe;
 mod supervisor;
 mod vnc_client;
@@ -195,6 +198,23 @@ USAGE:
                              focuses the QEMU window, synthesizes
                              click/drag/key at client coordinates, and reports
                              full-frame pixel diffs for each action.
+  zero-sail fps-overlay [--port N] [--interval SECS] [--window-seconds SECS]
+                             [--out DIR] [--duration SECS]
+                             Sampled frame-change FPS estimate for a running
+                             guest over QMP (Rust port of the non-GUI core of
+                             scripts/fps-overlay.py): short-lived QMP session
+                             per screendump (PNG, PPM fallback), SHA-256 frame
+                             digests, sliding-window changed/distinct/sample
+                             rates, dump timings and saturation warning.
+  zero-sail prep <linux-smoke|strace-guest> [--force]
+                             Host-side guest preparation (Rust ports of
+                             scripts/prepare-linux-smoke.py and
+                             scripts/prepare-strace-guest.py): linux-smoke
+                             fetches the Alpine linux-virt kernel APK + BusyBox
+                             and builds images/initramfs-busybox.cpio.gz (also
+                             the one-shot data-disk formatter); strace-guest
+                             fetches the in-guest strace/eu-stack tools into
+                             images/strace-guest/. Downloads use curl.
   zero-sail setup --help       Usage for the first-run wizard.
   zero-sail help               This text
 
@@ -1022,6 +1042,8 @@ fn main() -> ExitCode {
         }
         "bridge" => bridge::run(&args),
         "input-probe" => input_probe::run(&args),
+        "fps-overlay" => fps_overlay::run(&args),
+        "prep" => prep::run(&args),
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
         "help" | "-h" | "--help" => {

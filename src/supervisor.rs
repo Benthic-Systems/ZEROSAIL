@@ -964,17 +964,34 @@ impl QmpClient {
     /// read timeout, reads the greeting line, and requires it to carry
     /// a `QMP` key. Does not negotiate capabilities (see type docs).
     pub fn connect(port: u16, child: &mut Child) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::connect_with(port, Some(child))
+    }
+
+    /// Connect to a QMP server on `port` with no QEMU child to watch:
+    /// same retry window and greeting validation as [`Self::connect`],
+    /// used by tools that attach to an already-running VM (e.g. the
+    /// `fps-overlay` subcommand).
+    pub fn connect_port(port: u16) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::connect_with(port, None)
+    }
+
+    fn connect_with(
+        port: u16,
+        mut child: Option<&mut Child>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let addr = format!("127.0.0.1:{port}");
         let deadline = Instant::now() + Duration::from_secs(15);
         let stream = loop {
             match TcpStream::connect(&addr) {
                 Ok(s) => break s,
                 Err(e) => {
-                    if let Some(status) = child.try_wait()? {
-                        return Err(
-                            format!("QEMU exited early ({status}) while waiting for QMP at {addr}")
-                                .into(),
-                        );
+                    if let Some(c) = child.as_deref_mut() {
+                        if let Some(status) = c.try_wait()? {
+                            return Err(format!(
+                                "QEMU exited early ({status}) while waiting for QMP at {addr}"
+                            )
+                            .into());
+                        }
                     }
                     if Instant::now() >= deadline {
                         return Err(format!("timed out connecting to QMP at {addr}: {e}").into());
