@@ -248,8 +248,9 @@ pub struct QemuConfig {
     /// in the screendump dir or a stdin `quit` line (see `park_hold_open`),
     /// then graceful shutdown + verdict. Supervisor-side only.
     pub hold_open: bool,
-    /// Mouse-bridge auto-spawn (`scripts/mouse-bridge.ps1`, guest touch
-    /// gestures). `None` (default) = auto: spawn for windowed runs
+    /// Mouse-bridge auto-spawn (`zero-sail bridge`, the Rust port of
+    /// `scripts/mouse-bridge.ps1`; guest touch gestures).
+    /// `None` (default) = auto: spawn for windowed runs
     /// (`!headless`), skip headless. `Some(true)` (`--bridge`) forces the
     /// spawn even headless; `Some(false)` (`--no-bridge`) never spawns.
     /// The bridge child is killed by `AndroidSession::shutdown` and
@@ -2548,24 +2549,25 @@ fn bridge_wanted(cfg: &QemuConfig) -> bool {
     }
 }
 
-/// Spawn the guest touch-gesture bridge (`scripts/mouse-bridge.ps1`)
-/// alongside QEMU for interactive runs. The bridge is patient by design
-/// (it retries `adb connect` + the guest-size query for up to 300 s and
-/// its pump re-finds the QEMU window), so spawning it here — right
-/// after QEMU — means it goes live the moment the window and guest
-/// appear, with no manual launch. Returns `None` (with a step note)
-/// when the script is missing or the spawn fails; the VM itself is
-/// never affected. The child is killed by `AndroidSession::shutdown`.
+/// Spawn the guest touch-gesture bridge (`zero-sail bridge`, the Rust port
+/// of `scripts/mouse-bridge.ps1`) alongside QEMU for interactive runs. The
+/// bridge is patient by design (it retries `adb connect` + the guest-size
+/// query for up to 300 s and its pump re-finds the QEMU window), so
+/// spawning it here — right after QEMU — means it goes live the moment the
+/// window and guest appear, with no manual launch. Returns `None` (with a
+/// step note) when this executable cannot be resolved or the spawn fails;
+/// the VM itself is never affected. The child is killed by
+/// `AndroidSession::shutdown`.
 fn spawn_mouse_bridge(adb_serial: &str, steps: &mut Vec<String>) -> Option<Child> {
-    let script = PathBuf::from("scripts/mouse-bridge.ps1");
-    if !script.exists() {
-        steps.push(
-            "mouse-bridge: scripts/mouse-bridge.ps1 not found; skipped \
-             (run from the repo root)"
-                .to_string(),
-        );
-        return None;
-    }
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            steps.push(format!(
+                "WARNING: mouse-bridge: cannot resolve current executable ({e}); bridge not started"
+            ));
+            return None;
+        }
+    };
     let log_path = PathBuf::from("target/mouse-bridge.log");
     if let Some(parent) = log_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -2581,14 +2583,11 @@ fn spawn_mouse_bridge(adb_serial: &str, steps: &mut Vec<String>) -> Option<Child
         }
     };
     // Both streams share one file: try_clone dups the handle (independent
-    // offsets). The bridge's progress goes to stdout (Write-Host); stderr
-    // only carries fatal Write-Error output, so offset collisions are
-    // negligible.
+    // offsets). The bridge's progress goes to stdout; stderr only carries
+    // fatal errors, so offset collisions are negligible.
     let err_file = file.try_clone().ok();
-    let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .args(["-AdbSerial", adb_serial])
+    let mut cmd = Command::new(&exe);
+    cmd.args(["bridge", "--adb-serial", adb_serial])
         .stdout(std::process::Stdio::from(file))
         .stderr(match err_file {
             Some(f) => std::process::Stdio::from(f),
@@ -2598,7 +2597,8 @@ fn spawn_mouse_bridge(adb_serial: &str, steps: &mut Vec<String>) -> Option<Child
     match cmd.spawn() {
         Ok(child) => {
             steps.push(format!(
-                "mouse-bridge: auto-started (pid {}, log {}; --no-bridge disables)",
+                "mouse-bridge: auto-started ({} bridge, pid {}, log {}; --no-bridge disables)",
+                exe.display(),
                 child.id(),
                 log_path.display()
             ));

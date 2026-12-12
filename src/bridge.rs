@@ -1,0 +1,1381 @@
+//! Host-side mouse→touch bridge (`zero-sail bridge`), the Rust port of
+//! `scripts/mouse-bridge.ps1` (kept in the tree until live verification).
+//!
+//! A `WH_MOUSE_LL` hook swallows mouse button/wheel events inside the QEMU
+//! window's client rect, so QEMU/SDL never sees the click, never engages its
+//! pointer grab and never warps the cursor to the window center. The bridge
+//! reads the true cursor position from the hook, maps client pixels to guest
+//! pixels via `adb shell wm size` (override-aware), and injects
+//! `adb shell input tap`/`swipe`: quick tap, drag-swipe, timed hold
+//! (>= 400 ms), wheel-fling scroll, plus click-to-focus (Alt +
+//! `SetForegroundWindow`). Motion events pass through, so the user aims
+//! freely.
+//!
+//! The gesture/wheel/mapping math at the top is platform-independent and
+//! unit-tested; the Win32 hook, message pump, adb plumbing and window
+//! tracking live in `mod win` (`cfg(windows)`).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+// ---------------------------------------------------------------- constants
+//
+// Fixed semantics carried over from the PowerShell bridge. Every threshold
+// is mirrored by a unit test below (the 13 wheel-math checks from
+// target/wheel-math-check.ps1 plus the tap/hold/drag/scroll cases).
+
+/// Host pixels of movement that turn a press+release into a drag-swipe.
+pub const TAP_MOVE_THRESHOLD: i32 = 8;
+/// A motionless press held at least this long becomes a long-press.
+pub const HOLD_MIN_MS: i64 = 400;
+/// Long-press duration clamp (adb same-point swipe).
+pub const HOLD_MAX_MS: i64 = 3000;
+/// Drag-swipe duration clamp.
+pub const DRAG_MIN_MS: i64 = 30;
+pub const DRAG_MAX_MS: i64 = 2000;
+/// A press that never paired must not consume an unrelated release.
+pub const STALE_PRESS_MS: i64 = 5000;
+/// One wheel notch in `MSLLHOOKSTRUCT.mouseData` units.
+pub const SCROLL_UNIT: i32 = 120;
+/// Touch-fling distance per wheel notch.
+pub const SCROLL_PX_PER_NOTCH: f64 = 240.0;
+/// Touch-fling duration per wheel notch (constant velocity ~0.48 px/ms).
+pub const SCROLL_MS_PER_NOTCH: i64 = 250;
+pub const SCROLL_MS_MIN: i64 = 250;
+pub const SCROLL_MS_MAX: i64 = 600;
+/// Idle debounce after the last notch: a fast wheel burst coalesces into
+/// ONE fling instead of overlapping swipes.
+pub const SCROLL_IDLE_MS: i64 = 100;
+/// Heartbeat / hook-watchdog period.
+pub const HEARTBEAT_MS: i64 = 15000;
+/// Throttle for the per-tick window re-find.
+pub const WINDOW_REFIND_MS: i64 = 1000;
+/// Patient-startup budget for `adb connect` + `wm size`.
+pub const ADB_WAIT_S: u64 = 300;
+pub const ADB_CONNECT_EVERY_S: u64 = 10;
+pub const ADB_SIZE_POLL_S: u64 = 2;
+/// Single-instance guard (per-session, no admin rights needed).
+pub const MUTEX_NAME: &str = "Local\\zero-sail-mouse-bridge";
+
+// ------------------------------------------------- pure math (unit-tested)
+
+/// Signed wheel delta: the HIGH word of `mouseData` (the low word is key
+/// state and always reads 0). `0x0078_0000` = +120 (wheel up),
+/// `0xFF88_0000` = -120 (wheel down).
+pub fn wheel_delta(mouse_data: u32) -> i32 {
+    (((mouse_data >> 16) & 0xFFFF) as u16 as i16) as i32
+}
+
+/// Elapsed milliseconds between two monotonic readings (never negative for
+/// a monotonic clock). The Rust port uses `Instant`, which is monotonic and
+/// wrap-free on every host - the PS 5.1 `TickCount64` hole cannot exist here.
+pub fn since_ms(now: i64, then: i64) -> i64 {
+    now - then
+}
+
+/// Press→release duration from the hook's 32-bit millisecond timestamps.
+/// `time` is ms-since-boot truncated to `u32`, so the raw difference can go
+/// negative across the 49.7-day wrap; add the modulus back in that case.
+pub fn wrap_duration_ms(release: u32, press: u32) -> i64 {
+    let mut d = i64::from(release) - i64::from(press);
+    if d < 0 {
+        d += 1 << 32;
+    }
+    d
+}
+
+/// A completed press/release gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// Quick press+release in place → `adb shell input tap`.
+    Tap,
+    /// Press, move >= 8 px, release → `adb shell input swipe start end dur`.
+    Drag { dur_ms: i64 },
+    /// Press, >= 400 ms in place, release → timed same-point swipe.
+    Hold { dur_ms: i64 },
+}
+
+/// Classify a completed press/release. `moved_host_px` is the Chebyshev
+/// distance between press and release in SCREEN pixels; `dur_ms` the
+/// (wrap-corrected) hold time. Returns `None` for a stale press (>5 s).
+pub fn classify_gesture(moved_host_px: i32, dur_ms: i64) -> Option<Gesture> {
+    if dur_ms < 0 || dur_ms > STALE_PRESS_MS {
+        return None;
+    }
+    if moved_host_px >= TAP_MOVE_THRESHOLD {
+        Some(Gesture::Drag {
+            dur_ms: dur_ms.clamp(DRAG_MIN_MS, DRAG_MAX_MS),
+        })
+    } else if dur_ms >= HOLD_MIN_MS {
+        Some(Gesture::Hold {
+            dur_ms: dur_ms.clamp(HOLD_MIN_MS, HOLD_MAX_MS),
+        })
+    } else {
+        Some(Gesture::Tap)
+    }
+}
+
+/// Wheel-fling target and duration for `notches` (signed; wheel down is
+/// negative = finger up = `gy` decreases). `gy2` is clamped to the guest
+/// screen; duration truncates notches to an integer first, exactly like the
+/// shipped PowerShell (`[int][Math]::Abs($notches) * 250`, clamped 250..600).
+pub fn scroll_fling(notches: f64, gy: i32, guest_h: i32) -> (i32, i64) {
+    let dy = (notches * SCROLL_PX_PER_NOTCH).round() as i32;
+    let max_y = guest_h.saturating_sub(1).max(0);
+    let gy2 = (gy + dy).clamp(0, max_y);
+    let whole = notches.abs() as i64;
+    let dur = (whole * SCROLL_MS_PER_NOTCH).clamp(SCROLL_MS_MIN, SCROLL_MS_MAX);
+    (gy2, dur)
+}
+
+/// Whether the accumulated wheel batch should flush now: at least one full
+/// notch and >= 100 ms since the last notch (idle debounce).
+pub fn scroll_ready(accum: i32, dirty: bool, last_tick: i64, now: i64) -> bool {
+    dirty && accum.abs() >= SCROLL_UNIT && since_ms(now, last_tick) >= SCROLL_IDLE_MS
+}
+
+/// Client-area pixel → guest pixel. Clamps into the client rect instead of
+/// dropping (a drag released outside the window lands on the nearest edge),
+/// then maps by fraction and clamps into the guest screen. `None` when
+/// either rect is empty (window gone / guest size unknown).
+pub fn map_client_to_guest(
+    client_x: i32,
+    client_y: i32,
+    cw: i32,
+    ch: i32,
+    gw: i32,
+    gh: i32,
+) -> Option<(i32, i32)> {
+    if cw <= 0 || ch <= 0 || gw <= 0 || gh <= 0 {
+        return None;
+    }
+    let px = client_x.clamp(0, cw - 1);
+    let py = client_y.clamp(0, ch - 1);
+    let fx = f64::from(px) / f64::from(cw);
+    let fy = f64::from(py) / f64::from(ch);
+    let gx = ((fx * f64::from(gw)).round() as i32).clamp(0, gw - 1);
+    let gy = ((fy * f64::from(gh)).round() as i32).clamp(0, gh - 1);
+    Some((gx, gy))
+}
+
+/// Parse `adb shell wm size` output. An active override wins over the
+/// physical panel: the guest renders - and `input tap` interprets
+/// coordinates - in the override's space.
+pub fn parse_wm_size(out: &str) -> Option<(i32, i32)> {
+    for label in ["Override size:", "Physical size:"] {
+        if let Some(pos) = out.find(label) {
+            if let Some(size) = parse_size_token(&out[pos + label.len()..]) {
+                return Some(size);
+            }
+        }
+    }
+    None
+}
+
+fn parse_size_token(s: &str) -> Option<(i32, i32)> {
+    let s = s.trim_start();
+    let w_end = s.find(|c: char| !c.is_ascii_digit())?;
+    let w: i32 = s[..w_end].parse().ok()?;
+    let rest = s[w_end..].strip_prefix('x')?;
+    let h_end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let h: i32 = rest[..h_end].parse().ok()?;
+    if w > 0 && h > 0 {
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+/// Command line for the persistent tap shell (`input tap gx gy`).
+pub fn tap_command(gx: i32, gy: i32) -> String {
+    format!("input tap {gx} {gy}")
+}
+
+// ---------------------------------------------------------------- options
+
+/// `zero-sail bridge` options, mirroring the PowerShell `param()` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgeOptions {
+    pub title_pattern: String,
+    /// `None` = locate adb through the supervisor's lookup.
+    pub adb: Option<PathBuf>,
+    pub adb_serial: String,
+    pub dry_run: bool,
+}
+
+impl Default for BridgeOptions {
+    fn default() -> Self {
+        Self {
+            title_pattern: "qemu".to_string(),
+            adb: None,
+            adb_serial: "127.0.0.1:5555".to_string(),
+            dry_run: false,
+        }
+    }
+}
+
+/// Parse `bridge` options (`args[0]` is the subcommand name).
+pub fn parse_options(args: &[String]) -> BridgeOptions {
+    let mut o = BridgeOptions::default();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--title-pattern" => {
+                if let Some(v) = args.get(i + 1) {
+                    o.title_pattern = v.clone();
+                    i += 1;
+                }
+            }
+            "--adb" => {
+                if let Some(v) = args.get(i + 1) {
+                    o.adb = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--adb-serial" => {
+                if let Some(v) = args.get(i + 1) {
+                    o.adb_serial = v.clone();
+                    i += 1;
+                }
+            }
+            "--dry-run" => o.dry_run = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    o
+}
+
+/// Entry point for `zero-sail bridge`.
+pub fn run(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    #[cfg(windows)]
+    {
+        win::run_bridge(&opts)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &opts;
+        eprintln!(
+            "bridge: the WH_MOUSE_LL mouse bridge is Windows-only; \
+             scripts/mouse-bridge.ps1 is superseded by this subcommand"
+        );
+        ExitCode::FAILURE
+    }
+}
+
+// ------------------------------------------------------------ windows impl
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+    use std::sync::mpsc::{self, SyncSender};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{
+        CloseHandle, BOOL, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED,
+        WAIT_OBJECT_0, WPARAM,
+    };
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+    use windows::Win32::System::Threading::{
+        CreateMutexW, OpenProcess, QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::HiDpi::{
+        GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, EnumWindows, GetClientRect, GetCursorPos,
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+        PeekMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowsHookExW, TranslateMessage,
+        UnhookWindowsHookEx, HHOOK, MSG, MSLLHOOKSTRUCT, PM_REMOVE, WH_MOUSE_LL, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+        WM_RBUTTONUP,
+    };
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // ------------------------------------------------------ hook shared state
+
+    /// One swallowed mouse event handed from the hook to the pump.
+    #[derive(Debug, Clone, Copy)]
+    struct HookEvent {
+        x: i32,
+        y: i32,
+        /// Wheel delta for kind 2, hook tick time for kinds 0/1.
+        data: i32,
+        /// 0 = left press, 1 = left release, 2 = wheel notch.
+        kind: u8,
+    }
+
+    struct HookShared {
+        /// QEMU window handle: single source of truth for hook, pump and
+        /// coordinate mapper (a stale value here is SILENT).
+        hwnd: AtomicIsize,
+        hook: AtomicIsize,
+        /// Every mouse event the hook received (liveness probe).
+        events_seen: AtomicU64,
+        queue: Mutex<VecDeque<HookEvent>>,
+    }
+
+    static HOOK: OnceLock<HookShared> = OnceLock::new();
+
+    fn hook() -> &'static HookShared {
+        HOOK.get_or_init(|| HookShared {
+            hwnd: AtomicIsize::new(0),
+            hook: AtomicIsize::new(0),
+            events_seen: AtomicU64::new(0),
+            queue: Mutex::new(VecDeque::new()),
+        })
+    }
+
+    fn set_hwnd(h: HWND) {
+        hook().hwnd.store(h.0, Ordering::SeqCst);
+    }
+
+    fn get_hwnd() -> HWND {
+        HWND(hook().hwnd.load(Ordering::SeqCst))
+    }
+
+    /// True iff the screen point is inside the QEMU window's client rect.
+    unsafe fn inside_client(hwnd: HWND, x: i32, y: i32) -> bool {
+        if hwnd.0 == 0 {
+            return false;
+        }
+        let mut p = POINT { x, y };
+        if !ScreenToClient(hwnd, &mut p).as_bool() {
+            return false;
+        }
+        let mut cli = RECT::default();
+        if GetClientRect(hwnd, &mut cli).is_err() {
+            return false;
+        }
+        let cw = cli.right - cli.left;
+        let ch = cli.bottom - cli.top;
+        p.x >= 0 && p.x < cw && p.y >= 0 && p.y < ch
+    }
+
+    /// Low-level mouse hook. Swallows in-window button/wheel events (never
+    /// forwards them to QEMU), enqueues left press/release and wheel notches,
+    /// and passes everything else - including motion - down the chain.
+    unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
+            if let Some(h) = HOOK.get() {
+                h.events_seen.fetch_add(1, Ordering::SeqCst);
+                let msg = wparam.0 as u32;
+                let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+                if inside_client(get_hwnd(), info.pt.x, info.pt.y) {
+                    let push = |ev: HookEvent| {
+                        if let Ok(mut q) = h.queue.lock() {
+                            q.push_back(ev);
+                        }
+                    };
+                    match msg {
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                            push(HookEvent {
+                                x: info.pt.x,
+                                y: info.pt.y,
+                                data: info.time as i32,
+                                kind: 0,
+                            });
+                            return LRESULT(1);
+                        }
+                        WM_LBUTTONUP => {
+                            push(HookEvent {
+                                x: info.pt.x,
+                                y: info.pt.y,
+                                data: info.time as i32,
+                                kind: 1,
+                            });
+                            return LRESULT(1);
+                        }
+                        WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
+                            // Swallowed but not replayed: the guest UI is
+                            // touch-driven; letting QEMU see them re-arms
+                            // the pointer grab.
+                            return LRESULT(1);
+                        }
+                        WM_MOUSEWHEEL => {
+                            // Signed delta lives in the HIGH word; the low
+                            // word is key state (always 0).
+                            let delta = wheel_delta(info.mouseData);
+                            push(HookEvent {
+                                x: info.pt.x,
+                                y: info.pt.y,
+                                data: delta,
+                                kind: 2,
+                            });
+                            return LRESULT(1);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let hhook = HOOK
+            .get()
+            .map(|h| HHOOK(h.hook.load(Ordering::SeqCst)))
+            .unwrap_or(HHOOK(0));
+        CallNextHookEx(hhook, code, wparam, lparam)
+    }
+
+    fn install_hook() -> HHOOK {
+        unsafe {
+            match SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), HINSTANCE::default(), 0) {
+                Ok(h) => {
+                    hook().hook.store(h.0, Ordering::SeqCst);
+                    h
+                }
+                Err(_) => HHOOK(0),
+            }
+        }
+    }
+
+    /// Re-install the hook: install the new one BEFORE unhooking the old
+    /// (unhooking first leaves a gap where a click reaches QEMU and can
+    /// engage its pointer grab). Windows silently removes a WH_MOUSE_LL
+    /// hook whose callback misses LowLevelHooksTimeout; there is no API to
+    /// query liveness, so the heartbeat watchdog calls this.
+    fn reinstall_hook() -> HHOOK {
+        let old = HHOOK(hook().hook.load(Ordering::SeqCst));
+        let fresh = install_hook();
+        if fresh.0 == 0 {
+            hook().hook.store(old.0, Ordering::SeqCst);
+            return HHOOK(0);
+        }
+        if old.0 != 0 {
+            unsafe {
+                let _ = UnhookWindowsHookEx(old);
+            }
+        }
+        fresh
+    }
+
+    fn uninstall_hook() {
+        let h = HHOOK(hook().hook.swap(0, Ordering::SeqCst));
+        if h.0 != 0 {
+            unsafe {
+                let _ = UnhookWindowsHookEx(h);
+            }
+        }
+    }
+
+    /// Ctrl+C / close request: break the pump so the hook and mutex are
+    /// released deliberately (the OS would clean up on exit anyway).
+    static STOP: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> BOOL {
+        STOP.store(true, Ordering::SeqCst);
+        BOOL(1)
+    }
+
+    // -------------------------------------------------------- window finding
+
+    struct SearchCtx {
+        pattern: String,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut SearchCtx);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        if len <= 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&buf[..len as usize]);
+        if title
+            .to_lowercase()
+            .starts_with(&ctx.pattern.to_lowercase())
+        {
+            // A title prefix can collide (e.g. a console titled "QEMU ..."):
+            // only accept a window owned by a qemu-system-* process.
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if process_name(pid)
+                .map(|n| n.to_lowercase().starts_with("qemu-system-"))
+                .unwrap_or(false)
+            {
+                ctx.found = hwnd;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+
+    unsafe fn process_name(pid: u32) -> Option<String> {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if !ok {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        std::path::Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+    }
+
+    unsafe fn find_qemu_window(pattern: &str) -> HWND {
+        let mut ctx = SearchCtx {
+            pattern: pattern.to_string(),
+            found: HWND(0),
+        };
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut SearchCtx as isize));
+        ctx.found
+    }
+
+    unsafe fn window_title(hwnd: HWND) -> String {
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        if len <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+
+    // -------------------------------------------------------- focus / grab
+
+    /// One-time Ctrl+Alt+G (hardware scan codes) to clear a grab that
+    /// predates the bridge. Afterwards the swallow keeps QEMU from grabbing.
+    unsafe fn send_alt_g() {
+        let key = |vk: u8, scan: u8, up: bool| {
+            keybd_event(
+                vk,
+                scan,
+                if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                0,
+            )
+        };
+        key(0x11, 0x1D, false); // LCTRL down
+        key(0x12, 0x38, false); // LALT down
+        key(0x47, 0x23, false); // G down
+        key(0x47, 0x23, true); // G up
+        key(0x12, 0x38, true); // LALT up
+        key(0x11, 0x1D, true); // LCTRL up
+    }
+
+    /// Click-to-focus: the hook swallows in-window clicks, so Windows never
+    /// activates the window. A synthetic Alt keypress unlocks the Windows
+    /// foreground lock, then `SetForegroundWindow`. Skipped when already
+    /// foreground so it never yanks focus from another app.
+    unsafe fn focus_qemu(hwnd: HWND) {
+        if hwnd.0 == 0 {
+            return;
+        }
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+        keybd_event(VK_MENU.0 as u8, 0x38, KEYBD_EVENT_FLAGS(0), 0);
+        let _ = SetForegroundWindow(hwnd);
+        keybd_event(VK_MENU.0 as u8, 0x38, KEYEVENTF_KEYUP, 0);
+    }
+
+    unsafe fn is_grabbed(hwnd: HWND) -> bool {
+        hwnd.0 != 0 && window_title(hwnd).contains("Press Ctrl-Alt-G")
+    }
+
+    // ------------------------------------------------------------- adb sink
+
+    /// adb command sink: a persistent `adb shell` for taps (one long-lived
+    /// shell avoids the per-tap CreateProcess cost) plus fire-and-forget
+    /// child processes for swipes (the pump must never stall on adb).
+    struct Adb {
+        path: PathBuf,
+        serial: String,
+        tap_tx: Option<SyncSender<String>>,
+        children: Vec<Child>,
+    }
+
+    impl Adb {
+        fn new(path: PathBuf, serial: String) -> Self {
+            let tap_tx = start_tap_shell(&path, &serial);
+            println!(
+                "mouse-bridge: persistent adb shell {}",
+                if tap_tx.is_some() {
+                    "started"
+                } else {
+                    "unavailable - per-tap fallback"
+                }
+            );
+            Self {
+                path,
+                serial,
+                tap_tx,
+                children: Vec::new(),
+            }
+        }
+
+        fn tap(&mut self, gx: i32, gy: i32) {
+            let line = tap_command(gx, gy);
+            let queued = match &self.tap_tx {
+                Some(tx) => tx.try_send(line).is_ok(),
+                None => false,
+            };
+            if !queued {
+                self.detached(&[
+                    "shell".to_string(),
+                    "input".to_string(),
+                    "tap".to_string(),
+                    gx.to_string(),
+                    gy.to_string(),
+                ]);
+            }
+        }
+
+        fn swipe(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, dur_ms: i64) {
+            self.detached(&[
+                "shell".to_string(),
+                "input".to_string(),
+                "swipe".to_string(),
+                x1.to_string(),
+                y1.to_string(),
+                x2.to_string(),
+                y2.to_string(),
+                dur_ms.to_string(),
+            ]);
+        }
+
+        fn detached(&mut self, args: &[String]) {
+            let mut cmd = Command::new(&self.path);
+            cmd.arg("-s")
+                .arg(&self.serial)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if let Ok(child) = cmd.spawn() {
+                self.children.push(child);
+            }
+            // Reap finished children opportunistically (no zombies/handles).
+            self.children
+                .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        }
+    }
+
+    fn spawn_shell(adb: &std::path::Path, serial: &str) -> Option<Child> {
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", serial, "shell"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().ok()
+    }
+
+    /// Writer thread owning the persistent shell's stdin. Bounded channel:
+    /// `try_send` never blocks the pump; a dead or stalled shell is
+    /// respawned lazily on the next line, and a full queue falls back to a
+    /// detached adb process.
+    fn start_tap_shell(adb: &std::path::Path, serial: &str) -> Option<SyncSender<String>> {
+        let adb = adb.to_path_buf();
+        let serial = serial.to_string();
+        let (tx, rx) = mpsc::sync_channel::<String>(8);
+        std::thread::spawn(move || {
+            let mut shell: Option<Child> = None;
+            for line in rx {
+                loop {
+                    if shell
+                        .as_mut()
+                        .map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
+                    {
+                        shell = spawn_shell(&adb, &serial);
+                    }
+                    let Some(child) = shell.as_mut() else { break };
+                    let ok = child.stdin.as_mut().map_or(false, |stdin| {
+                        stdin
+                            .write_all(line.as_bytes())
+                            .and_then(|_| stdin.write_all(b"\n"))
+                            .and_then(|_| stdin.flush())
+                            .is_ok()
+                    });
+                    if ok {
+                        break;
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    shell = None;
+                }
+            }
+            if let Some(mut c) = shell {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        });
+        Some(tx)
+    }
+
+    // --------------------------------------------------------- guest / adb
+
+    fn adb_connect(adb: &std::path::Path, serial: &str) {
+        let mut cmd = Command::new(adb);
+        cmd.args(["connect", serial])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        // Probes are never fatal: a pre-boot port is not listening yet.
+        let _ = cmd.status();
+    }
+
+    fn query_guest_size(adb: &std::path::Path, serial: &str) -> Option<(i32, i32)> {
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", serial, "shell", "wm size"]);
+        let (_status, out) =
+            crate::supervisor::run_with_timeout(&mut cmd, Duration::from_secs(10))?;
+        parse_wm_size(&out)
+    }
+
+    // -------------------------------------------------------------- pump
+
+    #[derive(Debug, Clone, Copy)]
+    struct Press {
+        x: i32,
+        y: i32,
+        t: u32,
+    }
+
+    #[derive(Default)]
+    struct Counters {
+        tap: u32,
+        swipe: u32,
+        hold: u32,
+        scroll: u32,
+    }
+
+    struct Pump {
+        hwnd: HWND,
+        guest: (i32, i32),
+        press: Option<Press>,
+        counters: Counters,
+        scroll_accum: i32,
+        scroll_dirty: bool,
+        scroll_last_tick: i64,
+        scroll_pos: (i32, i32),
+        last_find_tick: i64,
+        last_hb: i64,
+        last_events: u64,
+        last_cursor: (i32, i32),
+    }
+
+    unsafe fn screen_to_guest(p: &Pump, x: i32, y: i32) -> Option<(i32, i32)> {
+        if p.hwnd.0 == 0 {
+            return None;
+        }
+        let mut pt = POINT { x, y };
+        if !ScreenToClient(p.hwnd, &mut pt).as_bool() {
+            return None;
+        }
+        let mut cli = RECT::default();
+        if GetClientRect(p.hwnd, &mut cli).is_err() {
+            return None;
+        }
+        map_client_to_guest(
+            pt.x,
+            pt.y,
+            cli.right - cli.left,
+            cli.bottom - cli.top,
+            p.guest.0,
+            p.guest.1,
+        )
+    }
+
+    fn now_ms(start: Instant) -> i64 {
+        start.elapsed().as_millis() as i64
+    }
+
+    fn handle_event(
+        p: &mut Pump,
+        adb: &mut Adb,
+        ev: HookEvent,
+        dry_run: bool,
+        pattern: &str,
+        now: i64,
+    ) {
+        unsafe {
+            if p.hwnd.0 == 0 || !IsWindowVisible(p.hwnd).as_bool() {
+                p.hwnd = find_qemu_window(pattern);
+                set_hwnd(p.hwnd);
+                if p.hwnd.0 == 0 {
+                    p.press = None;
+                    return;
+                }
+            }
+            match ev.kind {
+                0 => {
+                    focus_qemu(p.hwnd);
+                    p.press = Some(Press {
+                        x: ev.x,
+                        y: ev.y,
+                        t: ev.data as u32,
+                    });
+                }
+                2 => {
+                    p.scroll_accum += ev.data;
+                    p.scroll_pos = (ev.x, ev.y);
+                    p.scroll_dirty = true;
+                    p.scroll_last_tick = now;
+                }
+                _ => {
+                    let Some(press) = p.press.take() else { return };
+                    let mut a = screen_to_guest(p, press.x, press.y);
+                    if a.is_none() {
+                        // Window may have been recreated since the last
+                        // pump check (QEMU restart): re-find, retry once.
+                        p.hwnd = find_qemu_window(pattern);
+                        set_hwnd(p.hwnd);
+                        a = screen_to_guest(p, press.x, press.y);
+                    }
+                    let Some(a) = a else { return };
+                    let b = screen_to_guest(p, ev.x, ev.y).unwrap_or(a);
+                    let moved = (ev.x - press.x).abs().max((ev.y - press.y).abs());
+                    let dur = wrap_duration_ms(ev.data as u32, press.t);
+                    let Some(g) = classify_gesture(moved, dur) else {
+                        return;
+                    };
+                    match g {
+                        Gesture::Tap => {
+                            p.counters.tap += 1;
+                            if dry_run {
+                                println!(
+                                    "[dry] tap #{} guest({},{}) screen({},{})",
+                                    p.counters.tap, a.0, a.1, ev.x, ev.y
+                                );
+                            } else {
+                                adb.tap(a.0, a.1);
+                                println!(
+                                    "tap #{} guest({},{}) screen({},{})",
+                                    p.counters.tap, a.0, a.1, ev.x, ev.y
+                                );
+                            }
+                        }
+                        Gesture::Drag { dur_ms } => {
+                            p.counters.swipe += 1;
+                            if dry_run {
+                                println!(
+                                    "[dry] swipe #{} guest({},{})->({},{}) {}ms",
+                                    p.counters.swipe, a.0, a.1, b.0, b.1, dur_ms
+                                );
+                            } else {
+                                adb.swipe(a.0, a.1, b.0, b.1, dur_ms);
+                                println!(
+                                    "swipe #{} guest({},{})->({},{}) {}ms",
+                                    p.counters.swipe, a.0, a.1, b.0, b.1, dur_ms
+                                );
+                            }
+                        }
+                        Gesture::Hold { dur_ms } => {
+                            p.counters.hold += 1;
+                            if dry_run {
+                                println!(
+                                    "[dry] hold #{} guest({},{}) {}ms",
+                                    p.counters.hold, a.0, a.1, dur_ms
+                                );
+                            } else {
+                                adb.swipe(a.0, a.1, a.0, a.1, dur_ms);
+                                println!(
+                                    "hold #{} guest({},{}) {}ms",
+                                    p.counters.hold, a.0, a.1, dur_ms
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ entry
+
+    /// Enable DPI awareness before any window metric is read: hook
+    /// coordinates are physical screen px, but an unaware process gets
+    /// virtualized client metrics under display scaling (taps drift
+    /// bottom-right, edge points fall outside the rect and are dropped).
+    unsafe fn enable_dpi() {
+        if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).0 == 0 {
+            let _ = SetProcessDPIAware();
+        }
+    }
+
+    unsafe fn acquire_mutex() -> Option<HANDLE> {
+        let name: Vec<u16> = MUTEX_NAME
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let handle = CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr())).ok()?;
+        let wait = WaitForSingleObject(handle, 0);
+        if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
+            Some(handle)
+        } else {
+            // Another live instance holds it: two bridges shadow each other
+            // in the LL hook chain ("alive but silent" input).
+            let _ = CloseHandle(handle);
+            None
+        }
+    }
+
+    pub(super) fn run_bridge(opts: &BridgeOptions) -> ExitCode {
+        let adb_path = match &opts.adb {
+            Some(p) => p.clone(),
+            None => match crate::supervisor::locate_adb() {
+                Some(p) => p,
+                None => {
+                    eprintln!("adb not found (pass --adb ...)");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+
+        unsafe {
+            enable_dpi();
+            let Some(mutex) = acquire_mutex() else {
+                println!("mouse-bridge: another instance holds {MUTEX_NAME} - exiting");
+                return ExitCode::SUCCESS;
+            };
+            println!(
+                "mouse-bridge: pid={} holds {MUTEX_NAME}",
+                std::process::id()
+            );
+
+            // Patient startup: the bridge may be launched before the guest
+            // is up (or before a VM restart) - retry connect + size, and the
+            // pump's window re-find handles a window that appears later.
+            let mut guest = None;
+            let mut waited_s: u64 = 0;
+            let mut next_connect_s: u64 = 0;
+            while guest.is_none() && waited_s < ADB_WAIT_S {
+                if waited_s >= next_connect_s {
+                    adb_connect(&adb_path, &opts.adb_serial);
+                    next_connect_s = waited_s + ADB_CONNECT_EVERY_S;
+                }
+                guest = query_guest_size(&adb_path, &opts.adb_serial);
+                if guest.is_none() {
+                    std::thread::sleep(Duration::from_secs(ADB_SIZE_POLL_S));
+                    waited_s += ADB_SIZE_POLL_S;
+                }
+            }
+            let Some(guest) = guest else {
+                eprintln!(
+                    "could not query guest screen size via adb ({}) within {ADB_WAIT_S}s; is the VM up?",
+                    opts.adb_serial
+                );
+                return ExitCode::FAILURE;
+            };
+            if waited_s > 0 {
+                println!("mouse-bridge: guest size acquired after {waited_s}s");
+            }
+
+            let hwnd = find_qemu_window(&opts.title_pattern);
+            set_hwnd(hwnd);
+            if hwnd.0 == 0 {
+                println!("mouse-bridge: WARNING - no QEMU window at startup; the pump will keep retrying");
+            } else {
+                println!(
+                    "mouse-bridge: target window hwnd={} dpi={} title='{}'",
+                    hwnd.0,
+                    GetDpiForWindow(hwnd),
+                    window_title(hwnd)
+                );
+            }
+
+            println!(
+                "mouse-bridge: pid={} started (Rust bridge; scripts/mouse-bridge.ps1 is superseded)",
+                std::process::id()
+            );
+            if install_hook().0 == 0 {
+                eprintln!("SetWindowsHookExW failed");
+                return ExitCode::FAILURE;
+            }
+            // One-time release of a grab that predates the bridge (best
+            // effort; only when QEMU is already foreground+grabbed).
+            if hwnd.0 != 0 && GetForegroundWindow() == hwnd && is_grabbed(hwnd) {
+                send_alt_g();
+                println!("mouse-bridge: initial grab release sent (window was foreground+grabbed)");
+            }
+            println!(
+                "mouse-bridge: guest {}x{}, window title ~ '{}', adb serial {}",
+                guest.0, guest.1, opts.title_pattern, opts.adb_serial
+            );
+            if opts.dry_run {
+                println!("mouse-bridge: DRY RUN (no taps will be sent)");
+            }
+            println!(
+                "mouse-bridge: running - click/drag/scroll inside the QEMU window \
+                 (swallowed -> adb touch gestures); Ctrl+C to stop"
+            );
+
+            let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
+            let mut adb = Adb::new(adb_path, opts.adb_serial.clone());
+            let start = Instant::now();
+            let mut p = Pump {
+                hwnd,
+                guest,
+                press: None,
+                counters: Counters::default(),
+                scroll_accum: 0,
+                scroll_dirty: false,
+                scroll_last_tick: 0,
+                scroll_pos: (0, 0),
+                last_find_tick: -WINDOW_REFIND_MS,
+                last_hb: 0,
+                last_events: 0,
+                last_cursor: (0, 0),
+            };
+            let mut msg = MSG::default();
+
+            loop {
+                if STOP.load(Ordering::SeqCst) {
+                    break;
+                }
+                // Pump: PeekMessage drains the thread queue, which is what
+                // makes WH_MOUSE_LL callbacks fire on this thread.
+                while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                // Drain swallowed events.
+                let now = now_ms(start);
+                loop {
+                    let ev = hook().queue.lock().ok().and_then(|mut q| q.pop_front());
+                    let Some(ev) = ev else { break };
+                    handle_event(&mut p, &mut adb, ev, opts.dry_run, &opts.title_pattern, now);
+                }
+
+                // Flush wheel accumulation: one touch fling per notch batch.
+                if scroll_ready(p.scroll_accum, p.scroll_dirty, p.scroll_last_tick, now) {
+                    let notches = f64::from(p.scroll_accum) / f64::from(SCROLL_UNIT);
+                    p.scroll_accum = 0;
+                    p.scroll_dirty = false;
+                    if let Some((gx, gy)) = screen_to_guest(&p, p.scroll_pos.0, p.scroll_pos.1) {
+                        let (gy2, dur) = scroll_fling(notches, gy, p.guest.1);
+                        p.counters.scroll += 1;
+                        if opts.dry_run {
+                            println!(
+                                "[dry] scroll #{} guest({},{})->({},{}) {}ms",
+                                p.counters.scroll, gx, gy, gx, gy2, dur
+                            );
+                        } else {
+                            adb.swipe(gx, gy, gx, gy2, dur);
+                            println!(
+                                "scroll #{} guest({},{})->({},{}) {}ms",
+                                p.counters.scroll, gx, gy, gx, gy2, dur
+                            );
+                        }
+                    }
+                }
+
+                // Keep the hook's window reference fresh independent of
+                // clicks (throttled to 1/s: an unthrottled EnumWindows scan
+                // every 5 ms tick starves the hook callbacks on this thread).
+                if p.hwnd.0 == 0 || !IsWindowVisible(p.hwnd).as_bool() {
+                    if since_ms(now, p.last_find_tick) >= WINDOW_REFIND_MS {
+                        p.last_find_tick = now;
+                        p.hwnd = find_qemu_window(&opts.title_pattern);
+                        set_hwnd(p.hwnd);
+                    }
+                }
+
+                // Heartbeat + hook watchdog: a silently removed WH_MOUSE_LL
+                // hook leaves NO trace; log liveness every 15 s and
+                // re-install when the cursor moved over the QEMU window but
+                // the hook saw no event since the last beat.
+                if since_ms(now, p.last_hb) >= HEARTBEAT_MS {
+                    let events = hook().events_seen.load(Ordering::SeqCst);
+                    let mut cur = POINT::default();
+                    let cur_ok = GetCursorPos(&mut cur).is_ok();
+                    let moved = cur_ok
+                        && (cur.x != p.last_cursor.0 || cur.y != p.last_cursor.1)
+                        && inside_client(p.hwnd, cur.x, cur.y);
+                    if moved && events == p.last_events {
+                        if reinstall_hook().0 == 0 {
+                            println!(
+                                "mouse-bridge: WARN hook reinstall FAILED (SetWindowsHookExW)"
+                            );
+                        } else {
+                            println!(
+                                "mouse-bridge: hook re-installed (input activity but no hook events)"
+                            );
+                        }
+                    }
+                    let queue_len = hook().queue.lock().map(|q| q.len()).unwrap_or(0);
+                    println!(
+                        "mouse-bridge: heartbeat hwnd={} events={} (+{}) queue={} taps={} swipes={} holds={} scrolls={}",
+                        p.hwnd.0,
+                        events,
+                        events - p.last_events,
+                        queue_len,
+                        p.counters.tap,
+                        p.counters.swipe,
+                        p.counters.hold,
+                        p.counters.scroll
+                    );
+                    p.last_hb = now;
+                    p.last_events = events;
+                    if cur_ok {
+                        p.last_cursor = (cur.x, cur.y);
+                    }
+                }
+
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            uninstall_hook();
+            let _ = ReleaseMutex(mutex);
+            let _ = CloseHandle(mutex);
+            println!("mouse-bridge: stopped (hook removed)");
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The 13 wheel-math checks, mirroring target/wheel-math-check.ps1
+    // (11 `Check` assertions + the 3-row fling table collapsed into 2
+    // table-driven cases). The PowerShell script asserts on source text
+    // because PS has no types; in Rust each invariant is a real value.
+
+    #[test]
+    fn wheel_check_01_decode_reads_high_word() {
+        // `(short)((d.mouseData >> 16) & 0xFFFF)`: 0x0078_0000 -> 120.
+        assert_eq!(wheel_delta(0x0078_0000), 120);
+        assert_eq!(wheel_delta(0xFF88_0000), -120);
+    }
+
+    #[test]
+    fn wheel_check_02_decode_plus_120_wheel_up() {
+        assert_eq!(wheel_delta(0x0078_0000), 120);
+    }
+
+    #[test]
+    fn wheel_check_03_decode_minus_120_wheel_down() {
+        assert_eq!(wheel_delta(0xFF88_0000), -120);
+    }
+
+    #[test]
+    fn wheel_check_04_low_word_is_zero_old_bug() {
+        // The low word is key state and always 0; decoding it (the old bug)
+        // can never see the notch.
+        assert_eq!(0x0078_0000u32 & 0xFFFF, 0);
+        assert_eq!(wheel_delta(0x0000_0078), 0);
+        assert_ne!(wheel_delta(0x0078_0000), (0x0078_0000u32 & 0xFFFF) as i32);
+    }
+
+    #[test]
+    fn wheel_check_05_distance_240_px_per_notch() {
+        // Shipped formula: `gy2 = gy + round(notches * 240)`. Wheel down
+        // (negative notches) = finger up = gy decreases; wheel up increases.
+        assert_eq!(scroll_fling(1.0, 500, 1000).0, 500 + 240);
+        assert_eq!(scroll_fling(2.0, 500, 1000).0, 500 + 480);
+        assert_eq!(scroll_fling(-1.0, 500, 1000).0, 500 - 240);
+    }
+
+    #[test]
+    fn wheel_check_06_duration_250_per_notch_clamped() {
+        assert_eq!(scroll_fling(1.0, 0, 1000).1, 250);
+        assert_eq!(scroll_fling(2.0, 0, 1000).1, 500);
+        // 3 notches would be 750 ms -> clamped to 600.
+        assert_eq!(scroll_fling(3.0, 0, 1000).1, 600);
+        // Half a notch truncates to 0 -> floor 250.
+        assert_eq!(scroll_fling(0.5, 0, 1000).1, 250);
+    }
+
+    #[test]
+    fn wheel_check_07_idle_debounce_100ms() {
+        assert!(!scroll_ready(120, true, 1000, 1099));
+        assert!(scroll_ready(120, true, 1000, 1100));
+        // Below one full notch never flushes.
+        assert!(!scroll_ready(60, true, 1000, 2000));
+        // Not dirty (already flushed) never flushes.
+        assert!(!scroll_ready(120, false, 1000, 2000));
+    }
+
+    #[test]
+    fn wheel_check_08_nowms_arithmetic_is_subtraction() {
+        // PS parsed `(Get-NowMs - $x)` as a command call, so the subtraction
+        // silently never happened. In Rust these are plain i64 subtractions;
+        // pin the semantics (including the pre-epoch/negative direction).
+        assert_eq!(since_ms(5100, 5000), 100);
+        assert_eq!(since_ms(5000, 5100), -100);
+        assert!(!scroll_ready(120, true, 5000, 4900));
+    }
+
+    #[test]
+    fn wheel_check_09_send_tap_defined() {
+        // `function Send-Tap` + the persistent shell line it writes.
+        assert_eq!(tap_command(3, 4), "input tap 3 4");
+    }
+
+    #[test]
+    fn wheel_check_10_tap_branch_uses_send_tap() {
+        // Quick press+release classifies as the tap gesture.
+        assert_eq!(classify_gesture(0, 100), Some(Gesture::Tap));
+        assert_eq!(classify_gesture(7, 399), Some(Gesture::Tap));
+    }
+
+    #[test]
+    fn wheel_check_11_shell_started_after_guest_size() {
+        // The PS check asserts `Start-AdbShell` appears after the guest-size
+        // loop. In Rust guest size is a typed precondition: mapping is
+        // impossible without it (`run_bridge` also starts the tap shell only
+        // after the size wait).
+        assert_eq!(map_client_to_guest(10, 10, 100, 100, 0, 0), None);
+        assert_eq!(map_client_to_guest(10, 10, 0, 0, 1080, 1920), None);
+        assert!(map_client_to_guest(10, 10, 100, 100, 1080, 1920).is_some());
+    }
+
+    #[test]
+    fn wheel_check_12_fling_table_1_2_3_notches() {
+        // The script's printed table: n notches -> n*240 px over
+        // clamp(n*250, 250, 600) ms.
+        for n in 1..=3 {
+            let (gy2, dur) = scroll_fling(f64::from(n), 1000, 2000);
+            assert_eq!(gy2 - 1000, n as i32 * 240, "n={n}");
+            assert_eq!(dur, i64::from(n * 250).min(600), "n={n}");
+        }
+    }
+
+    #[test]
+    fn wheel_check_13_fling_clamps_to_guest_edges() {
+        assert_eq!(scroll_fling(-10.0, 100, 1000).0, 0);
+        assert_eq!(scroll_fling(10.0, 100, 1000).0, 999);
+        assert_eq!(scroll_fling(-10.0, 0, 1000).0, 0);
+    }
+
+    // Tap/hold/drag thresholds (the same fixed semantics as the PS pump).
+
+    #[test]
+    fn gesture_thresholds() {
+        // Move threshold: 7 px is still a tap/hold, 8 px becomes a drag.
+        assert_eq!(classify_gesture(7, 100), Some(Gesture::Tap));
+        assert_eq!(
+            classify_gesture(8, 100),
+            Some(Gesture::Drag { dur_ms: 100 })
+        );
+        // Hold threshold: 399 ms is a tap, 400 ms a hold.
+        assert_eq!(classify_gesture(0, 399), Some(Gesture::Tap));
+        assert_eq!(
+            classify_gesture(0, 400),
+            Some(Gesture::Hold { dur_ms: 400 })
+        );
+        // Duration clamps.
+        assert_eq!(
+            classify_gesture(8, 10),
+            Some(Gesture::Drag {
+                dur_ms: DRAG_MIN_MS
+            })
+        );
+        assert_eq!(
+            classify_gesture(8, 4000),
+            Some(Gesture::Drag {
+                dur_ms: DRAG_MAX_MS
+            })
+        );
+        assert_eq!(
+            classify_gesture(0, 4500),
+            Some(Gesture::Hold {
+                dur_ms: HOLD_MAX_MS
+            })
+        );
+        // Stale press (>5 s) is dropped, never paired with a later release.
+        assert_eq!(classify_gesture(0, 5001), None);
+        assert_eq!(classify_gesture(0, 9999), None);
+    }
+
+    #[test]
+    fn duration_wraps_across_49_day_boundary() {
+        // press just before the u32 wrap, release just after it.
+        assert_eq!(wrap_duration_ms(100, u32::MAX - 50), 151);
+        assert_eq!(wrap_duration_ms(5000, 4000), 1000);
+    }
+
+    #[test]
+    fn guest_size_prefers_override() {
+        let out = "Physical size: 1080x1920\nOverride size: 720x1280\n";
+        assert_eq!(parse_wm_size(out), Some((720, 1280)));
+        assert_eq!(
+            parse_wm_size("Physical size: 1080x1920\n"),
+            Some((1080, 1920))
+        );
+        assert_eq!(parse_wm_size("garbage"), None);
+        // Malformed override falls back to physical.
+        assert_eq!(
+            parse_wm_size("Override size: junk\nPhysical size: 800x600\n"),
+            Some((800, 600))
+        );
+    }
+
+    #[test]
+    fn client_to_guest_mapping_is_window_relative() {
+        // Center of a 1280x720 client on a 1080x1920 guest.
+        assert_eq!(
+            map_client_to_guest(640, 360, 1280, 720, 1080, 1920),
+            Some((540, 960))
+        );
+        // Negative / oversize client coords clamp to the nearest edge.
+        assert_eq!(
+            map_client_to_guest(-100, -100, 1280, 720, 1080, 1920),
+            Some((0, 0))
+        );
+        // Bottom-right client pixel: 719/720 * 1920 rounds to 1917; the
+        // guest-height clamp is an upper bound, not a snap to the edge.
+        assert_eq!(
+            map_client_to_guest(99999, 99999, 1280, 720, 1080, 1920),
+            Some((1079, 1917))
+        );
+    }
+
+    #[test]
+    fn options_parse_like_the_ps_param_block() {
+        let args: Vec<String> = [
+            "bridge",
+            "--title-pattern",
+            "zs",
+            "--adb-serial",
+            "1.2.3.4:5555",
+            "--dry-run",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let o = parse_options(&args);
+        assert_eq!(o.title_pattern, "zs");
+        assert_eq!(o.adb_serial, "1.2.3.4:5555");
+        assert!(o.dry_run);
+        assert_eq!(o.adb, None);
+        assert_eq!(
+            parse_options(&["bridge".to_string()]),
+            BridgeOptions::default()
+        );
+    }
+}
