@@ -6,18 +6,20 @@
 //! shell original wrapped every command in `adb shell`; running inside
 //! the guest those become plain child processes.
 //!
-//! Deviations from the shell original: ring files are stamped in UTC
-//! (see [`crate::hms`]); with no FGO layer in the SurfaceFlinger list
-//! the ring loop is skipped and the tool exits 1 (the script captured N
-//! error-text files and exited 0); and the final sleep after the last
-//! ring is dropped.
+//! Deviations from the shell original: output defaults to the writable
+//! in-guest [`crate::GUEST_OUT_DIR`] instead of the cwd (`adb shell`
+//! starts in read-only `/`), and the absolute path is printed; ring
+//! files are stamped in UTC (see [`crate::hms`]); with no FGO layer in
+//! the SurfaceFlinger list the ring loop is skipped and the tool exits 1
+//! (the script captured N error-text files and exited 0); and the final
+//! sleep after the last ring is dropped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
-use crate::{hms, unix_secs};
+use crate::{ensure_dir, hms, unix_secs, GUEST_OUT_DIR};
 
 const USAGE: &str = "\
 usage: zero-sail-guest-tools census-cap [prefix] [n]
@@ -25,7 +27,9 @@ usage: zero-sail-guest-tools census-cap [prefix] [n]
 
 Captures the FGO BLAST layer's SurfaceFlinger --latency ring n times
 (default 15, 6 s apart) into <out-dir>/<prefix>-<HHMMSS>.txt, with
-pre/post screencaps and thread censuses. Runs inside the guest.";
+pre/post screencaps and thread censuses. Runs inside the guest; the
+default out-dir is /data/local/tmp/sf-loop (the cwd under adb shell is
+read-only /).";
 
 #[derive(Debug, PartialEq)]
 struct Args {
@@ -42,7 +46,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut a = Args {
         prefix: "e5".to_string(),
         n: 15,
-        out_dir: PathBuf::from("target/sf-loop"),
+        out_dir: PathBuf::from(GUEST_OUT_DIR),
         interval_secs: 6,
         layer: None,
         screencap: true,
@@ -164,7 +168,13 @@ fn run_capture(program: &str, args: &[&str]) -> std::io::Result<std::process::Ou
 
 fn print_census(label: &str) {
     println!("=== census {label} (system-wide, busiest first) ===");
-    match run_capture("top", &["-H", "-b", "-n", "2", "-d", "3"]) {
+    // The shell sent top's stderr to /dev/null; `output()` captures it,
+    // but null it explicitly so nothing can leak to the console.
+    match Command::new("top")
+        .args(["-H", "-b", "-n", "2", "-d", "3"])
+        .stderr(Stdio::null())
+        .output()
+    {
         Ok(o) => {
             let text = String::from_utf8_lossy(&o.stdout);
             for line in census_tail(&text, 40) {
@@ -248,17 +258,21 @@ pub fn run(args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let a = match parse_args(args) {
+    let mut a = match parse_args(args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("census-cap: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    if let Err(e) = fs::create_dir_all(&a.out_dir) {
-        eprintln!("census-cap: cannot create {}: {e}", a.out_dir.display());
-        return ExitCode::FAILURE;
-    }
+    a.out_dir = match ensure_dir(&a.out_dir) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("census-cap: cannot create {}: {e}", a.out_dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("census-cap: out-dir={}", a.out_dir.display());
     let mut ok = true;
 
     println!("=== pre-screencap ===");
@@ -272,11 +286,13 @@ pub fn run(args: &[String]) -> ExitCode {
     });
     let layer = layer.unwrap_or_default();
     println!("LAYER={layer}");
+    // Unconditional, like the shell's `rm -f` before the loop: a failed
+    // layer lookup must not leave stale rings behind.
+    remove_old_rings(&a.out_dir, &a.prefix);
     if layer.is_empty() {
         eprintln!("census-cap: no FGO layer in dumpsys SurfaceFlinger --list (rings skipped)");
         ok = false;
     } else {
-        remove_old_rings(&a.out_dir, &a.prefix);
         for i in 1..=a.n {
             let file = a
                 .out_dir
@@ -361,7 +377,7 @@ OtherSurface/0
         let a = parse_args(&argv).unwrap();
         assert_eq!(a.prefix, "e5");
         assert_eq!(a.n, 15);
-        assert_eq!(a.out_dir, PathBuf::from("target/sf-loop"));
+        assert_eq!(a.out_dir, PathBuf::from(GUEST_OUT_DIR));
         assert_eq!(a.interval_secs, 6);
         assert!(a.layer.is_none());
         assert!(a.screencap);
