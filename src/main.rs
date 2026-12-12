@@ -15,6 +15,7 @@ mod bridge;
 mod fps_overlay;
 mod hashing;
 mod host_tools;
+mod image;
 mod input_probe;
 mod launcher;
 mod prep;
@@ -227,6 +228,11 @@ USAGE:
                              the one-shot data-disk formatter); strace-guest
                              fetches the in-guest strace/eu-stack tools into
                              images/strace-guest/. Downloads use curl.
+  zero-sail image <subcommand>  Guest-image pipeline (docs/image-tools.md):
+                             inspect/unpack/apply/pack/tree-diff for the
+                             Bliss ISO -> system.sfs (SquashFS/zstd) ->
+                             system.img (ext4) stack, pure Rust.
+                             `zero-sail image --help` for the flags.
   zero-sail setup --help       Usage for the first-run wizard.
   zero-sail measure-fps [--port N] [--seconds S] [--interval S] [--out DIR]
                              Estimate animated FPS from a burst of QMP
@@ -1065,6 +1071,7 @@ fn main() -> ExitCode {
         "input-probe" => input_probe::run(&args),
         "fps-overlay" => fps_overlay::run(&args),
         "prep" => prep::run_prep(&args),
+        "image" => image::run_image(&args[1..]),
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
         "play" => tui::run_play(&args),
