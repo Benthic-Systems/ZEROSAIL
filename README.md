@@ -365,7 +365,9 @@ managing checkpoints, and tailing the serial log - see
 
 Release build: `cargo build --release` → `zero-sail.exe`. The first-run UX is
 a console wizard plus the `play` TUI (not a GUI shell); `zero-sail help` lists
-the `play` / `setup` / `checkpoint` entries.
+the `play` / `setup` / `checkpoint` entries. `zero-sail update` self-updates
+the exe from the repo's GitHub releases (checksum-verified zip swap; see
+[docs/packaging.md](docs/packaging.md#6-self-update-mvp-implemented-2026-12-12)).
 
 ## Non-goals
 

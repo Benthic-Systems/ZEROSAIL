@@ -336,6 +336,24 @@ release packaging (icon, installer) is planned but undecided; see
     deferred FGO rule) and ratatui `TestBackend` render/resize tests.
     No test spawns QEMU.
 
+- **Self-update (`src/update.rs`)**
+  - `zero-sail update` pulls the newest GitHub release
+    (`redivonaut/zero-sail`; pre-releases included by default,
+    `--skip-prerelease` opts out), semver-ish compares tags
+    (`0.1.0-pre.1` < `0.1.0-pre.2` < `0.1.0`), downloads
+    `zero-sail-<ver>-windows-x86_64.zip` + `SHA256SUMS.txt`, verifies
+    SHA-256, extracts `zero-sail.exe` with an in-process zip reader, and
+    swaps it in (running exe -> `zero-sail.exe.old`, new exe at the
+    original path; relaunch after - the command never spawns the new
+    exe). `--check` prints current/latest + assets and exits 0 (up to
+    date) or 1 (update available); the swap is Windows-only.
+  - `zero-sail gui` checks on startup in the background and shows an
+    "Update available: vX -> vY" banner with an Update button.
+  - Network is behind a `ReleaseSource` trait: tests inject releases,
+    build zip/sums fixtures in memory, check pre-release ordering,
+    asset selection, checksum mismatch abort, and the swap plan on
+    fake exes in a temp directory (never the real exe, never GitHub).
+
 ### Removed
 
 - **Superseded host scripts (Rust ports are the only path):** the

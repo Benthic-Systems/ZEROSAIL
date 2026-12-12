@@ -349,6 +349,38 @@ document.
 - **winget submission** — **(recommended) defer** until tagged
   releases exist and a maintainer owns per-version manifest upkeep (§1c).
 
+## 6. Self-update (MVP implemented 2026-12-12)
+
+`zero-sail update` updates the portable exe from the repo's GitHub
+releases (`redivonaut/zero-sail`), so a zip release can be upgraded
+without re-downloading by hand:
+
+- `zero-sail update --check` prints the current and latest versions
+  plus the asset names. Exit code 0 means up to date, **1 means an
+  update is available** (documented; it is not an error).
+- `zero-sail update` downloads `zero-sail-<ver>-windows-x86_64.zip` and
+  `SHA256SUMS.txt`, verifies the zip's SHA-256 against the sums file,
+  extracts `zero-sail.exe`, and swaps it in: the running exe is renamed
+  to `zero-sail.exe.old`, the new exe takes its place.
+- Pre-releases are included by default (the project has no stable
+  release yet); `--skip-prerelease` ignores them.
+- **Relaunch choice:** the command never spawns the new exe itself. It
+  exits and prints "relaunch zero-sail"; the next start uses the new
+  binary, and the old one stays at `zero-sail.exe.old` (replaced on the
+  next update). This avoids handing a fresh process the old one's GUI,
+  QEMU child or adb state.
+- The swap is Windows-only (`--check` works everywhere). Writes are
+  limited to the install directory (staged exe + `.old` backup) and
+  downloads stay in memory; a checksum mismatch aborts before anything
+  on disk is touched. The install directory must be writable.
+- `zero-sail gui` runs the check on startup in the background and shows
+  an "Update available: vX -> vY" banner with an Update button.
+
+The flow is tested without network access: `src/update.rs` puts the
+release source behind a trait, and unit tests inject release JSON, build
+in-memory zip/sums fixtures, and swap fake exes in a temp directory.
+The real exe is never overwritten in tests.
+
 ## See also
 
 - [README Packaging](../README.md#packaging) and

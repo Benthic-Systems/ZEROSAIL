@@ -1,0 +1,1139 @@
+//! Self-update (`zero-sail update` and the GUI's update banner).
+//!
+//! The launcher is a single portable exe, so updating means replacing that
+//! exe with the one from the repo's GitHub release:
+//!
+//! 1. query `https://api.github.com/repos/<repo>/releases` (pre-releases
+//!    included by default - the project's only release so far is one),
+//! 2. pick the newest tag by a small semver-ish comparator
+//!    (`0.1.0-pre.2` < `0.1.0-pre.10` < `0.1.0`; a pre-release is older
+//!    than its release),
+//! 3. download `zero-sail-<ver>-windows-x86_64.zip` and
+//!    `SHA256SUMS.txt`, verify the zip's SHA-256 against the sums file,
+//!    extract `zero-sail.exe`, and
+//! 4. swap it in: rename the running exe to `zero-sail.exe.old`, put the
+//!    new exe at the original path.
+//!
+//! **Relaunch choice:** after a successful swap the CLI does *not* spawn
+//! the new exe - it exits and tells the user to relaunch. That is the
+//! simplest safe option: the old process may still own a GUI window, a
+//! QEMU child or an adb session, and a fresh exe spawned from a dying
+//! parent would inherit none of that state cleanly. The next start picks
+//! up the new binary, and the `.old` backup is removed by the following
+//! update.
+//!
+//! Only the install directory and the system temp directory are written:
+//! the staged exe lands beside the installed exe (same volume, so the
+//! final rename is atomic) and downloads stay in memory. A checksum
+//! mismatch aborts before anything on disk is touched.
+//!
+//! Networking lives behind [`ReleaseSource`] so the whole flow is
+//! testable without GitHub: tests inject releases and asset bytes, build
+//! zip/sums fixtures in memory, and swap fake exes in a temp directory.
+
+use std::cmp::Ordering;
+use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::hashing::sha256_hex;
+
+/// GitHub repository the launcher updates from.
+pub const DEFAULT_REPO: &str = "redivonaut/zero-sail";
+
+/// The version this exe was built as (`Cargo.toml`).
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// User agent GitHub's API requires on every request.
+fn user_agent() -> String {
+    format!("zero-sail/{CURRENT_VERSION}")
+}
+
+/// The running exe's version, parsed (a `Cargo.toml` version is always
+/// valid semver-ish).
+pub fn current_version() -> Version {
+    Version::parse(CURRENT_VERSION).expect("CARGO_PKG_VERSION parses as a version")
+}
+
+// ---------------------------------------------------------------------
+// Version comparison
+// ---------------------------------------------------------------------
+
+/// One dot-separated pre-release identifier: numeric (`1`, `10`) or
+/// alphanumeric (`pre`, `rc1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreIdent {
+    Numeric(u64),
+    Alpha(String),
+}
+
+impl Ord for PreIdent {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
+            // Semver: numeric identifiers sort before alphanumeric ones.
+            (Self::Numeric(_), Self::Alpha(_)) => Ordering::Less,
+            (Self::Alpha(_), Self::Numeric(_)) => Ordering::Greater,
+            (Self::Alpha(a), Self::Alpha(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreIdent {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Small semver-ish version: `major.minor.patch` optionally followed by
+/// `-<pre-release>` identifiers. Build metadata (`+...`) is ignored.
+/// Missing minor/patch parts default to 0 (`v1` == `1.0.0`), and a
+/// leading `v` is accepted (GitHub tags are `v0.1.0-pre.1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub pre: Vec<PreIdent>,
+}
+
+impl Version {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        let s = s
+            .strip_prefix('v')
+            .or_else(|| s.strip_prefix('V'))
+            .unwrap_or(s);
+        // Build metadata never participates in ordering.
+        let s = s.split('+').next().unwrap_or(s);
+        let (core, pre) = match s.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (s, None),
+        };
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next().unwrap_or("0").parse().ok()?;
+        let patch = parts.next().unwrap_or("0").parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        let pre = match pre {
+            Some(p) if !p.is_empty() => p
+                .split('.')
+                .map(|id| match id.parse::<u64>() {
+                    Ok(n) => PreIdent::Numeric(n),
+                    Err(_) => PreIdent::Alpha(id.to_string()),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Some(Self {
+            major,
+            minor,
+            patch,
+            pre,
+        })
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.major
+            .cmp(&other.major)
+            .then_with(|| self.minor.cmp(&other.minor))
+            .then_with(|| self.patch.cmp(&other.patch))
+            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+                // A release sorts after any of its pre-releases.
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        for (i, id) in self.pre.iter().enumerate() {
+            write!(
+                f,
+                "{}{}",
+                if i == 0 { "-" } else { "." },
+                match id {
+                    PreIdent::Numeric(n) => n.to_string(),
+                    PreIdent::Alpha(s) => s.clone(),
+                }
+            )?;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------
+// GitHub release model
+// ---------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asset {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub browser_download_url: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Release {
+    #[serde(default)]
+    pub tag_name: String,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+impl Release {
+    pub fn version(&self) -> Option<Version> {
+        Version::parse(&self.tag_name)
+    }
+}
+
+/// Newest non-draft release by version. Pre-releases are included only
+/// when `include_prereleases` is set (the CLI/GUI default: the project
+/// has no stable release yet).
+pub fn latest_release(releases: &[Release], include_prereleases: bool) -> Option<&Release> {
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter(|r| include_prereleases || !r.prerelease)
+        .filter_map(|r| r.version().map(|v| (v, r)))
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, r)| r)
+}
+
+/// The Windows x86_64 zip asset (`zero-sail-<ver>-windows-x86_64.zip`).
+pub fn windows_zip_asset(release: &Release) -> Option<&Asset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-windows-x86_64.zip"))
+}
+
+/// The checksum manifest asset.
+pub fn sums_asset(release: &Release) -> Option<&Asset> {
+    release.assets.iter().find(|a| a.name == "SHA256SUMS.txt")
+}
+
+// ---------------------------------------------------------------------
+// Release source (network behind a trait)
+// ---------------------------------------------------------------------
+
+/// Where releases and their asset bytes come from. The GitHub
+/// implementation is the real one; tests inject a static source.
+pub trait ReleaseSource {
+    fn releases(&self) -> Result<Vec<Release>, String>;
+    fn download(&self, asset: &Asset) -> Result<Vec<u8>, String>;
+}
+
+/// `https://api.github.com/repos/<repo>/releases` over reqwest
+/// blocking + rustls, with the User-Agent GitHub requires.
+pub struct GitHubReleases {
+    repo: String,
+    client: reqwest::blocking::Client,
+}
+
+impl GitHubReleases {
+    pub fn new(repo: impl Into<String>) -> Result<Self, String> {
+        let builder = reqwest::Client::builder()
+            .user_agent(user_agent())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(120));
+        let client = reqwest::blocking::ClientBuilder::from(builder)
+            .build()
+            .map_err(|e| format!("cannot build the GitHub HTTP client: {e}"))?;
+        Ok(Self {
+            repo: repo.into(),
+            client,
+        })
+    }
+}
+
+impl ReleaseSource for GitHubReleases {
+    fn releases(&self) -> Result<Vec<Release>, String> {
+        let url = format!(
+            "https://api.github.com/repos/{}/releases?per_page=100",
+            self.repo
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .map_err(|e| format!("GitHub releases request failed: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!(
+                "GitHub releases request failed: HTTP {status} ({url})"
+            ));
+        }
+        let text = resp
+            .text()
+            .map_err(|e| format!("cannot read the GitHub releases response: {e}"))?;
+        serde_json::from_str::<Vec<Release>>(&text)
+            .map_err(|e| format!("cannot parse the GitHub releases response: {e}"))
+    }
+
+    fn download(&self, asset: &Asset) -> Result<Vec<u8>, String> {
+        if asset.browser_download_url.is_empty() {
+            return Err(format!("asset {} has no download URL", asset.name));
+        }
+        let resp = self
+            .client
+            .get(&asset.browser_download_url)
+            .send()
+            .map_err(|e| format!("download {} failed: {e}", asset.name))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("download {} failed: HTTP {status}", asset.name));
+        }
+        resp.bytes()
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("download {} read failed: {e}", asset.name))
+            .and_then(|bytes| {
+                if asset.size != 0 && bytes.len() as u64 != asset.size {
+                    return Err(format!(
+                        "download {} is {} bytes, expected {}",
+                        asset.name,
+                        bytes.len(),
+                        asset.size
+                    ));
+                }
+                Ok(bytes)
+            })
+    }
+}
+
+// ---------------------------------------------------------------------
+// Check / update flow
+// ---------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct CheckReport {
+    pub current: Version,
+    pub latest: Version,
+    pub update_available: bool,
+    pub release: Release,
+}
+
+#[derive(Debug)]
+pub enum UpdateResult {
+    UpToDate {
+        current: Version,
+        latest: Version,
+    },
+    Updated {
+        from: Version,
+        to: Version,
+        plan: SwapPlan,
+    },
+}
+
+/// Query the source and compare its newest release against `current`.
+pub fn check_for_update(
+    source: &dyn ReleaseSource,
+    current: &Version,
+    include_prereleases: bool,
+) -> Result<CheckReport, String> {
+    let releases = source.releases()?;
+    let release = latest_release(&releases, include_prereleases)
+        .ok_or_else(|| "no releases found".to_string())?;
+    let latest = release
+        .version()
+        .ok_or_else(|| format!("release tag {:?} is not a version", release.tag_name))?;
+    Ok(CheckReport {
+        current: current.clone(),
+        update_available: latest > *current,
+        latest,
+        release: release.clone(),
+    })
+}
+
+/// Download, verify, extract and swap in the newest release. Returns
+/// `UpToDate` without touching the install when there is nothing newer;
+/// any failure before the swap leaves the installed exe untouched.
+pub fn perform_update(
+    source: &dyn ReleaseSource,
+    current: &Version,
+    include_prereleases: bool,
+    install_exe: &Path,
+) -> Result<UpdateResult, String> {
+    let report = check_for_update(source, current, include_prereleases)?;
+    if !report.update_available {
+        return Ok(UpdateResult::UpToDate {
+            current: report.current,
+            latest: report.latest,
+        });
+    }
+    let zip_asset = windows_zip_asset(&report.release).ok_or_else(|| {
+        format!(
+            "release {} has no zero-sail-*-windows-x86_64.zip asset",
+            report.release.tag_name
+        )
+    })?;
+    let sums_asset = sums_asset(&report.release).ok_or_else(|| {
+        format!(
+            "release {} has no SHA256SUMS.txt asset",
+            report.release.tag_name
+        )
+    })?;
+
+    let zip = source.download(zip_asset)?;
+    let sums = source.download(sums_asset)?;
+    let sums_text = String::from_utf8_lossy(&sums);
+    let expected = expected_sha256(&sums_text, &zip_asset.name)?;
+    verify_sha256(&zip, &expected)?;
+    let exe = extract_zip_entry(&zip, "zero-sail.exe")?;
+    if !exe.starts_with(b"MZ") {
+        return Err("the extracted zero-sail.exe is not a Windows PE (no MZ header)".to_string());
+    }
+
+    let staged = staging_path(install_exe);
+    std::fs::write(&staged, &exe)
+        .map_err(|e| format!("cannot stage the new exe at {}: {e}", staged.display()))?;
+    let plan = SwapPlan::new(install_exe, staged);
+    match plan.apply() {
+        Ok(()) => Ok(UpdateResult::Updated {
+            from: report.current,
+            to: report.latest,
+            plan,
+        }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&plan.staged_exe);
+            Err(e)
+        }
+    }
+}
+
+/// Side-by-side staging path in the install directory (same volume as
+/// the exe, so the final rename is atomic).
+fn staging_path(install_exe: &Path) -> PathBuf {
+    let name = install_exe
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "zero-sail.exe".to_string());
+    install_exe.with_file_name(format!("{name}.new-{}", std::process::id()))
+}
+
+/// The running exe's path (the install target in real runs).
+pub fn current_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("cannot locate the running zero-sail.exe: {e}"))
+}
+
+// ---------------------------------------------------------------------
+// Checksums
+// ---------------------------------------------------------------------
+
+/// Parse a `SHA256SUMS.txt` body (`<64 hex>  <name>` or
+/// `<64 hex> *<name>`); malformed lines are skipped.
+pub fn parse_sha256sums(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (hash, rest) = line.split_once(char::is_whitespace)?;
+            if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            let name = rest.trim_start().trim_start_matches('*').trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some((hash.to_ascii_lowercase(), name.to_string()))
+        })
+        .collect()
+}
+
+/// Expected digest for `file_name` in a sums file (exact name or
+/// basename match). Missing entries are an error: never update without a
+/// checksum to verify.
+pub fn expected_sha256(sums: &str, file_name: &str) -> Result<String, String> {
+    let entries = parse_sha256sums(sums);
+    entries
+        .iter()
+        .find(|(_, name)| name == file_name || name.rsplit('/').next() == Some(file_name))
+        .map(|(hash, _)| hash.clone())
+        .ok_or_else(|| format!("SHA256SUMS.txt has no entry for {file_name}"))
+}
+
+/// Compare `data`'s SHA-256 with `expected` (case-insensitive hex).
+pub fn verify_sha256(data: &[u8], expected: &str) -> Result<(), String> {
+    let want = expected.trim().to_ascii_lowercase();
+    if want.len() != 64 || !want.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("not a sha256 hex digest: {expected:?}"));
+    }
+    let got = sha256_hex(data);
+    if got != want {
+        return Err(format!(
+            "sha256 mismatch:\n  got      {got}\n  expected {want}"
+        ));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Minimal zip reader
+// ---------------------------------------------------------------------
+
+fn u16_at(data: &[u8], at: usize) -> Result<u16, String> {
+    data.get(at..at + 2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .ok_or_else(|| "zip: truncated header".to_string())
+}
+
+fn u32_at(data: &[u8], at: usize) -> Result<u32, String> {
+    data.get(at..at + 4)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or_else(|| "zip: truncated header".to_string())
+}
+
+const SIG_EOCD: &[u8] = &[0x50, 0x4b, 0x05, 0x06];
+const SIG_CENTRAL: &[u8] = &[0x50, 0x4b, 0x01, 0x02];
+const SIG_LOCAL: &[u8] = &[0x50, 0x4b, 0x03, 0x04];
+
+/// Extract one file from a zip archive by basename (`zero-sail.exe`).
+/// Stored and deflated entries are supported; zip64 is rejected with a
+/// clear error (a ~1 MB launcher exe never needs it).
+pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
+    // End of central directory: signature PK\x05\x06, scanned from the
+    // end (it may be followed by up to 64 KiB of comment).
+    if zip.len() < 22 {
+        return Err("zip: archive too short".to_string());
+    }
+    let first = zip.len().saturating_sub(22 + 0xFFFF);
+    let eocd = (first..=zip.len() - 22)
+        .rev()
+        .find(|&i| zip.get(i..i + 4) == Some(SIG_EOCD))
+        .ok_or_else(|| "zip: end-of-central-directory record not found".to_string())?;
+    let count = u16_at(zip, eocd + 10)? as usize;
+    let cd_offset = u32_at(zip, eocd + 16)? as usize;
+
+    let mut at = cd_offset;
+    for _ in 0..count {
+        if zip.get(at..at + 4) != Some(SIG_CENTRAL) {
+            return Err("zip: bad central-directory entry".to_string());
+        }
+        let method = u16_at(zip, at + 10)?;
+        let comp_size = u32_at(zip, at + 20)? as usize;
+        let uncomp_size = u32_at(zip, at + 24)? as usize;
+        let name_len = u16_at(zip, at + 28)? as usize;
+        let extra_len = u16_at(zip, at + 30)? as usize;
+        let comment_len = u16_at(zip, at + 32)? as usize;
+        let local_offset = u32_at(zip, at + 42)? as usize;
+        let name = zip
+            .get(at + 46..at + 46 + name_len)
+            .ok_or_else(|| "zip: truncated entry name".to_string())?;
+        let name = String::from_utf8_lossy(name);
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+        if base == wanted {
+            if comp_size == u32::MAX as usize || local_offset == u32::MAX as usize {
+                return Err("zip: zip64 entries are not supported".to_string());
+            }
+            if zip.get(local_offset..local_offset + 4) != Some(SIG_LOCAL) {
+                return Err("zip: bad local file header".to_string());
+            }
+            let local_name_len = u16_at(zip, local_offset + 26)? as usize;
+            let local_extra_len = u16_at(zip, local_offset + 28)? as usize;
+            let data_at = local_offset + 30 + local_name_len + local_extra_len;
+            let compressed = zip
+                .get(data_at..data_at + comp_size)
+                .ok_or_else(|| "zip: truncated entry data".to_string())?;
+            let out = match method {
+                0 => compressed.to_vec(),
+                8 => {
+                    let mut out = Vec::with_capacity(uncomp_size);
+                    flate2::read::DeflateDecoder::new(compressed)
+                        .read_to_end(&mut out)
+                        .map_err(|e| format!("zip: deflate failed: {e}"))?;
+                    out
+                }
+                other => return Err(format!("zip: unsupported compression method {other}")),
+            };
+            if uncomp_size != 0 && uncomp_size != u32::MAX as usize && out.len() != uncomp_size {
+                return Err(format!(
+                    "zip: {} is {} bytes, expected {uncomp_size}",
+                    wanted,
+                    out.len()
+                ));
+            }
+            return Ok(out);
+        }
+        at += 46 + name_len + extra_len + comment_len;
+    }
+    Err(format!("zip: {wanted} not found in the archive"))
+}
+
+// ---------------------------------------------------------------------
+// Exe swap
+// ---------------------------------------------------------------------
+
+/// The swap steps: `install_exe` -> `install_exe.old`, then
+/// `staged_exe` -> `install_exe`. Separate from the update flow so tests
+/// can exercise it on fake files in a temp directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwapPlan {
+    pub install_exe: PathBuf,
+    pub staged_exe: PathBuf,
+    pub backup_exe: PathBuf,
+}
+
+impl SwapPlan {
+    pub fn new(install_exe: impl Into<PathBuf>, staged_exe: impl Into<PathBuf>) -> Self {
+        let install_exe = install_exe.into();
+        let mut backup = install_exe.as_os_str().to_os_string();
+        backup.push(".old");
+        Self {
+            install_exe,
+            staged_exe: staged_exe.into(),
+            backup_exe: PathBuf::from(backup),
+        }
+    }
+
+    /// One-line description of what will happen (printed by the CLI).
+    pub fn describe(&self) -> String {
+        format!(
+            "{} -> {} (backup {})",
+            self.staged_exe.display(),
+            self.install_exe.display(),
+            self.backup_exe.display()
+        )
+    }
+
+    /// Perform the swap. On failure the original exe is restored when
+    /// possible; a stale `.old` from a previous update is replaced.
+    pub fn apply(&self) -> Result<(), String> {
+        if !self.staged_exe.is_file() {
+            return Err(format!(
+                "staged exe {} is missing",
+                self.staged_exe.display()
+            ));
+        }
+        if !self.install_exe.is_file() {
+            return Err(format!(
+                "installed exe {} is missing",
+                self.install_exe.display()
+            ));
+        }
+        if self.backup_exe.exists() {
+            std::fs::remove_file(&self.backup_exe).map_err(|e| {
+                format!(
+                    "cannot remove the stale backup {}: {e}",
+                    self.backup_exe.display()
+                )
+            })?;
+        }
+        // A running Windows exe can be renamed (but not overwritten),
+        // which is why the swap goes through a backup name.
+        std::fs::rename(&self.install_exe, &self.backup_exe).map_err(|e| {
+            format!(
+                "cannot move {} to {}: {e}",
+                self.install_exe.display(),
+                self.backup_exe.display()
+            )
+        })?;
+        match std::fs::rename(&self.staged_exe, &self.install_exe) {
+            Ok(()) => Ok(()),
+            Err(rename_err) => match std::fs::copy(&self.staged_exe, &self.install_exe) {
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&self.staged_exe);
+                    Ok(())
+                }
+                Err(copy_err) => {
+                    let _ = std::fs::remove_file(&self.install_exe);
+                    let _ = std::fs::rename(&self.backup_exe, &self.install_exe);
+                    Err(format!(
+                        "cannot place the new exe at {}: rename failed ({rename_err}), \
+                         copy failed ({copy_err}); the original exe was restored",
+                        self.install_exe.display()
+                    ))
+                }
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// CLI entry point
+// ---------------------------------------------------------------------
+
+const UPDATE_USAGE: &str = "\
+zero-sail update - self-update from the project's GitHub releases
+
+USAGE:
+  zero-sail update [--check] [--skip-prerelease]
+
+Downloads the newest release's zero-sail-<ver>-windows-x86_64.zip,
+verifies its SHA-256 against SHA256SUMS.txt, extracts zero-sail.exe and
+swaps it in beside the running exe (the old one is kept as
+zero-sail.exe.old). Relaunch zero-sail afterwards - the update command
+never starts the new exe itself.
+
+  --check            Print the current and latest versions plus asset
+                     names, then exit. Exit code 0 = up to date,
+                     1 = an update is available (documented, not an
+                     error).
+  --skip-prerelease  Ignore GitHub pre-releases (they are included by
+                     default while the project has no stable release).
+
+Self-update (the swap) is Windows-only; --check works everywhere.
+";
+
+/// `zero-sail update` subcommand.
+pub fn run_update(args: &[String]) -> ExitCode {
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        print!("{UPDATE_USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let check = args.iter().skip(1).any(|a| a == "--check");
+    let include_prereleases = !args.iter().skip(1).any(|a| a == "--skip-prerelease");
+    if !check && !cfg!(windows) {
+        eprintln!(
+            "update: self-update is only supported on Windows (this host is {}); \
+             use `zero-sail update --check` to check for a release",
+            std::env::consts::OS
+        );
+        return ExitCode::FAILURE;
+    }
+    let source = match GitHubReleases::new(DEFAULT_REPO) {
+        Ok(source) => source,
+        Err(e) => {
+            eprintln!("update: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let current = current_version();
+    if check {
+        return match check_for_update(&source, &current, include_prereleases) {
+            Ok(report) => {
+                println!("current: v{}", report.current);
+                println!(
+                    "latest:  v{} (tag {})",
+                    report.latest, report.release.tag_name
+                );
+                let zip = windows_zip_asset(&report.release)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| "(missing zero-sail-*-windows-x86_64.zip)".to_string());
+                let sums = sums_asset(&report.release)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| "(missing SHA256SUMS.txt)".to_string());
+                println!("assets:  {zip}, {sums}");
+                if report.update_available {
+                    println!("update available - run `zero-sail update`");
+                    // Documented: 1 means "update available" in --check mode.
+                    ExitCode::from(1)
+                } else {
+                    println!("up to date");
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(e) => {
+                eprintln!("update check failed: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let install_exe = match current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("update: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("current: v{current}; checking {DEFAULT_REPO} ...");
+    match perform_update(&source, &current, include_prereleases, &install_exe) {
+        Ok(UpdateResult::UpToDate { current, latest }) => {
+            println!("already up to date (current v{current}, latest release v{latest})");
+            ExitCode::SUCCESS
+        }
+        Ok(UpdateResult::Updated { from, to, plan }) => {
+            println!("updated v{from} -> v{to}");
+            println!("  {}", plan.describe());
+            println!(
+                "relaunch zero-sail to use the new version \
+                 (the previous exe is kept at {})",
+                plan.backup_exe.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("update failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Tests (no network: static source, in-memory zip/sums fixtures)
+// ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn v(s: &str) -> Version {
+        Version::parse(s).unwrap_or_else(|| panic!("{s} parses"))
+    }
+
+    #[test]
+    fn version_parsing_accepts_v_prefix_and_partial_cores() {
+        assert_eq!(
+            v("0.1.0"),
+            Version {
+                major: 0,
+                minor: 1,
+                patch: 0,
+                pre: vec![]
+            }
+        );
+        assert_eq!(v("v0.1.0"), v("0.1.0"));
+        assert_eq!(v("1"), v("1.0.0"));
+        assert_eq!(v("1.2"), v("1.2.0"));
+        assert_eq!(v("0.1.0-pre.1+build.7"), v("0.1.0-pre.1"));
+        assert!(Version::parse("not-a-version").is_none());
+        assert!(Version::parse("1.2.3.4").is_none());
+    }
+
+    #[test]
+    fn version_ordering_handles_prereleases() {
+        // A pre-release is older than its release.
+        assert!(v("0.1.0-pre.1") < v("0.1.0"));
+        assert!(v("0.1.0-rc.1") < v("0.1.0"));
+        // Numeric identifiers compare numerically, not lexically.
+        assert!(v("0.1.0-pre.2") > v("0.1.0-pre.1"));
+        assert!(v("0.1.0-pre.10") > v("0.1.0-pre.2"));
+        // Numeric sorts before alphanumeric (semver).
+        assert!(v("0.1.0-1") < v("0.1.0-alpha"));
+        // Core versions dominate the pre-release suffix.
+        assert!(v("0.1.1-pre.1") > v("0.1.0"));
+        assert!(v("1.0.0") > v("0.99.99"));
+        assert_eq!(v("0.1.0"), v("0.1.0"));
+    }
+
+    fn release(tag: &str, prerelease: bool, assets: &[&str]) -> Release {
+        Release {
+            tag_name: tag.to_string(),
+            draft: false,
+            prerelease,
+            assets: assets
+                .iter()
+                .map(|name| Asset {
+                    name: name.to_string(),
+                    browser_download_url: format!("https://example.invalid/{name}"),
+                    size: 0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn latest_release_includes_prereleases_by_default() {
+        let releases = vec![
+            release("v0.1.0", false, &[]),
+            release("v0.1.1-pre.2", true, &[]),
+            release("v0.1.1-pre.1", true, &[]),
+            release("v0.2.0", true, &[]),
+        ];
+        assert_eq!(latest_release(&releases, true).unwrap().tag_name, "v0.2.0");
+        assert_eq!(latest_release(&releases, false).unwrap().tag_name, "v0.1.0");
+        // Drafts are never candidates.
+        let mut draft = release("v9.9.9", false, &[]);
+        draft.draft = true;
+        let releases = vec![release("v0.1.0", false, &[]), draft];
+        assert_eq!(latest_release(&releases, true).unwrap().tag_name, "v0.1.0");
+        assert!(latest_release(&[], true).is_none());
+    }
+
+    #[test]
+    fn asset_selection_picks_the_windows_zip_and_sums() {
+        let r = release(
+            "v0.2.0",
+            false,
+            &[
+                "zero-sail-0.2.0-linux-x86_64.tar.gz",
+                "zero-sail-0.2.0-windows-x86_64.zip",
+                "SHA256SUMS.txt",
+            ],
+        );
+        assert_eq!(
+            windows_zip_asset(&r).unwrap().name,
+            "zero-sail-0.2.0-windows-x86_64.zip"
+        );
+        assert_eq!(sums_asset(&r).unwrap().name, "SHA256SUMS.txt");
+        let bare = release("v0.2.0", false, &["SHA256SUMS.txt"]);
+        assert!(windows_zip_asset(&bare).is_none());
+        assert!(sums_asset(&release("v0.2.0", false, &[])).is_none());
+    }
+
+    #[test]
+    fn sums_parsing_and_expected_digest() {
+        let abc = sha256_hex(b"abc");
+        let text = format!(
+            "# comment\n{abc}  zero-sail-0.2.0-windows-x86_64.zip\n\
+             {abc} *SHA256SUMS.txt\nnot-a-hash  ignored.bin\n\n"
+        );
+        let entries = parse_sha256sums(&text);
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        assert_eq!(
+            expected_sha256(&text, "zero-sail-0.2.0-windows-x86_64.zip").unwrap(),
+            abc
+        );
+        // The star marker and directory prefixes are tolerated.
+        assert_eq!(expected_sha256(&text, "SHA256SUMS.txt").unwrap(), abc);
+        assert!(expected_sha256(&text, "other.zip").is_err());
+    }
+
+    #[test]
+    fn checksum_verification_accepts_match_and_rejects_mismatch() {
+        let abc = sha256_hex(b"abc");
+        verify_sha256(b"abc", &abc).unwrap();
+        verify_sha256(b"abc", &abc.to_ascii_uppercase()).unwrap();
+        let err = verify_sha256(b"abc", &sha256_hex(b"abd")).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert!(verify_sha256(b"abc", "short").is_err());
+    }
+
+    /// Minimal stored zip: local header + central directory + EOCD.
+    fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let crc = 0u32;
+        // Local file header.
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+        out.extend_from_slice(&0u32.to_le_bytes()); // time/date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        let cd_offset = out.len();
+        // Central directory.
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // made by
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method
+        out.extend_from_slice(&0u32.to_le_bytes()); // time/date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // local offset
+        out.extend_from_slice(name.as_bytes());
+        let cd_size = out.len() - cd_offset;
+        // EOCD.
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+        out.extend_from_slice(&1u16.to_le_bytes()); // entries this disk
+        out.extend_from_slice(&1u16.to_le_bytes()); // entries total
+        out.extend_from_slice(&(cd_size as u32).to_le_bytes());
+        out.extend_from_slice(&(cd_offset as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out
+    }
+
+    #[test]
+    fn zip_extracts_stored_and_deflated_entries() {
+        let zip = stored_zip("bin/zero-sail.exe", b"MZ-stored");
+        assert_eq!(
+            extract_zip_entry(&zip, "zero-sail.exe").unwrap(),
+            b"MZ-stored"
+        );
+        assert!(extract_zip_entry(&zip, "other.exe").is_err());
+
+        // Deflated entry: same layout, method 8, deflate the payload.
+        let payload = b"MZ-deflated-payload".repeat(10);
+        let mut enc =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut enc, &payload).unwrap();
+        let compressed = enc.finish().unwrap();
+        let mut zip = stored_zip("zero-sail.exe", &compressed);
+        // Patch method fields (local header +8, central directory +10)
+        // and the compressed/uncompressed sizes.
+        let cd_offset =
+            u32::from_le_bytes(zip[zip.len() - 6..zip.len() - 2].try_into().unwrap()) as usize;
+        for at in [8usize, cd_offset + 10] {
+            zip[at..at + 2].copy_from_slice(&8u16.to_le_bytes());
+        }
+        for at in [18usize, cd_offset + 20] {
+            zip[at..at + 4].copy_from_slice(&(compressed.len() as u32).to_le_bytes());
+        }
+        for at in [22usize, cd_offset + 24] {
+            zip[at..at + 4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        }
+        assert_eq!(extract_zip_entry(&zip, "zero-sail.exe").unwrap(), payload);
+    }
+
+    #[test]
+    fn swap_plan_renames_install_and_places_new_exe() {
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-swap-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&install, b"old exe").unwrap();
+        std::fs::write(&staged, b"new exe").unwrap();
+        let plan = SwapPlan::new(&install, &staged);
+        assert_eq!(plan.backup_exe, dir.join("zero-sail.exe.old"));
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"new exe");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old exe");
+        assert!(!staged.exists());
+        // A second swap replaces the stale backup.
+        std::fs::write(&staged, b"newer exe").unwrap();
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"newer exe");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"new exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// In-memory source: releases plus asset bytes by name.
+    struct StaticSource {
+        releases: Vec<Release>,
+        downloads: HashMap<String, Vec<u8>>,
+    }
+
+    impl ReleaseSource for StaticSource {
+        fn releases(&self) -> Result<Vec<Release>, String> {
+            Ok(self.releases.clone())
+        }
+
+        fn download(&self, asset: &Asset) -> Result<Vec<u8>, String> {
+            self.downloads
+                .get(&asset.name)
+                .cloned()
+                .ok_or_else(|| format!("no fixture for {}", asset.name))
+        }
+    }
+
+    fn update_fixture(zip: Vec<u8>, sums: String) -> StaticSource {
+        let r = release(
+            "v9.9.9",
+            false,
+            &["zero-sail-9.9.9-windows-x86_64.zip", "SHA256SUMS.txt"],
+        );
+        let mut downloads = HashMap::new();
+        downloads.insert("zero-sail-9.9.9-windows-x86_64.zip".to_string(), zip);
+        downloads.insert("SHA256SUMS.txt".to_string(), sums.into_bytes());
+        StaticSource {
+            releases: vec![r],
+            downloads,
+        }
+    }
+
+    #[test]
+    fn update_flow_verifies_and_swaps() {
+        let exe = b"MZ-new-launcher-binary".to_vec();
+        let zip = stored_zip("zero-sail.exe", &exe);
+        let sums = format!("{}  zero-sail-9.9.9-windows-x86_64.zip\n", sha256_hex(&zip));
+        let source = update_fixture(zip, sums);
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-update-flow-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = dir.join("zero-sail.exe");
+        std::fs::write(&install, b"MZ-old").unwrap();
+
+        let result = perform_update(&source, &v("0.1.0"), true, &install).unwrap();
+        match result {
+            UpdateResult::Updated { from, to, plan } => {
+                assert_eq!(from, v("0.1.0"));
+                assert_eq!(to, v("9.9.9"));
+                assert_eq!(std::fs::read(&install).unwrap(), exe);
+                assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"MZ-old");
+            }
+            UpdateResult::UpToDate { .. } => panic!("expected an update"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_flow_aborts_on_checksum_mismatch_without_touching_the_exe() {
+        let zip = stored_zip("zero-sail.exe", b"MZ-new");
+        let sums = format!(
+            "{}  zero-sail-9.9.9-windows-x86_64.zip\n",
+            sha256_hex(b"something else")
+        );
+        let source = update_fixture(zip, sums);
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-update-badsum-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = dir.join("zero-sail.exe");
+        std::fs::write(&install, b"MZ-old").unwrap();
+
+        let err = perform_update(&source, &v("0.1.0"), true, &install).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        assert!(!dir.join("zero-sail.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_flow_is_a_no_op_when_current_is_newest() {
+        let source = update_fixture(Vec::new(), String::new());
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-update-noop-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = dir.join("zero-sail.exe");
+        std::fs::write(&install, b"MZ-old").unwrap();
+        match perform_update(&source, &v("9.9.9"), true, &install).unwrap() {
+            UpdateResult::UpToDate { current, latest } => {
+                assert_eq!(current, v("9.9.9"));
+                assert_eq!(latest, v("9.9.9"));
+            }
+            UpdateResult::Updated { .. } => panic!("nothing newer than 9.9.9"),
+        }
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

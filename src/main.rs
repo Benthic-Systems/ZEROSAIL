@@ -23,6 +23,7 @@ mod prep;
 mod probe;
 mod supervisor;
 mod tui;
+mod update;
 mod vnc_client;
 
 use std::path::PathBuf;
@@ -161,6 +162,16 @@ USAGE:
                              (accel, audio backend, vCPUs, RAM,
                              window/headless, VirGL) plus a live serial
                              log tail. Shares the `play` settings file.
+  zero-sail update [--check] [--skip-prerelease]
+                             Self-update from the project's GitHub
+                             releases (Windows): download the newest
+                             zero-sail-<ver>-windows-x86_64.zip, verify
+                             it against SHA256SUMS.txt, and swap
+                             zero-sail.exe in place (relaunch after).
+                             --check prints current/latest + assets and
+                             exits 0 when up to date, 1 when an update
+                             is available. Pre-releases are included
+                             unless --skip-prerelease.
   zero-sail prep [--guest NAME] [--version 15|16] [--force]
                              Download/verify/extract guest images into
                              images/ (Rust prep; no Python needed).
@@ -1076,6 +1087,7 @@ fn main() -> ExitCode {
         "checkpoint" => launcher::run_checkpoint(&args),
         "play" => tui::run_play(&args),
         "gui" => gui::run_gui(&args),
+        "update" => update::run_update(&args),
         "measure-fps" => host_tools::measure_fps::run(&args),
         "watch-boot" => host_tools::watch_boot::run(&args),
         "parse-anim" => host_tools::parse_anim::run(&args),
@@ -1451,6 +1463,14 @@ mod tests {
         // alongside `play` (the TUI it shares its settings with).
         assert!(USAGE.contains("zero-sail gui"));
         assert!(USAGE.contains("zero-sail play"));
+    }
+
+    #[test]
+    fn usage_lists_self_update() {
+        // `update` is a top-level subcommand with its own documented
+        // --check exit codes; `--skip-prerelease` is the opt-out flag.
+        assert!(USAGE.contains("zero-sail update [--check] [--skip-prerelease]"));
+        assert!(USAGE.contains("exits 0 when up to date, 1 when an update"));
     }
 
     #[test]

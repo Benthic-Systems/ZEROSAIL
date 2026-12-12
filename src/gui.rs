@@ -26,6 +26,7 @@ use crate::tui::{
     apply_settings, profile_views, LauncherSettings, ProfileSettings, ProfileView, Renderer,
     VideoMode, DEFAULT_CONFIG_PATH, SERIAL_LOG_PATH,
 };
+use crate::update::{self, CheckReport, GitHubReleases, UpdateResult, DEFAULT_REPO};
 use crate::{guest_profile, platform, profile_base_config};
 
 /// QEMU's own stdout/stderr while the GUI owns no terminal: captured to
@@ -214,6 +215,43 @@ enum VmEvent {
 }
 
 // ---------------------------------------------------------------------
+// Update notice (background check, non-blocking)
+// ---------------------------------------------------------------------
+
+/// What the status-bar update banner knows right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpdateUi {
+    Idle,
+    Checking,
+    Available {
+        current: update::Version,
+        latest: update::Version,
+    },
+    Updating,
+    Updated(String),
+    Failed(String),
+}
+
+enum UpdateEvent {
+    Checked(Result<CheckReport, String>),
+    Updated(Result<UpdateResult, String>),
+}
+
+/// Banner text for an update state (`None` = show nothing).
+pub(crate) fn update_banner_text(state: &UpdateUi) -> Option<String> {
+    match state {
+        UpdateUi::Idle => None,
+        UpdateUi::Checking => Some("Checking for updates...".to_string()),
+        UpdateUi::Available { current, latest } => {
+            Some(format!("Update available: v{current} -> v{latest}"))
+        }
+        UpdateUi::Updating => Some("Updating zero-sail...".to_string()),
+        UpdateUi::Updated(v) => Some(format!("Updated to v{v} - restart zero-sail")),
+        UpdateUi::Failed(e) => Some(format!("Update failed: {e}")),
+    }
+}
+
+// ---------------------------------------------------------------------
 // App state
 // ---------------------------------------------------------------------
 
@@ -225,6 +263,8 @@ pub(crate) struct GuiApp {
     dirty: bool,
     vm: VmState,
     vm_rx: Option<Receiver<VmEvent>>,
+    update: UpdateUi,
+    update_rx: Option<Receiver<UpdateEvent>>,
     log_path: PathBuf,
     log: Vec<String>,
     last_log_poll: Instant,
@@ -250,6 +290,8 @@ impl GuiApp {
             dirty: false,
             vm: VmState::Stopped,
             vm_rx: None,
+            update: UpdateUi::Idle,
+            update_rx: None,
             log_path,
             log,
             last_log_poll: Instant::now(),
@@ -351,6 +393,45 @@ impl GuiApp {
         }
     }
 
+    /// Kick off a release check on a worker thread (never blocks the UI).
+    fn start_update_check(&mut self) {
+        if matches!(self.update, UpdateUi::Checking | UpdateUi::Updating) {
+            return;
+        }
+        self.update = UpdateUi::Checking;
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = GitHubReleases::new(DEFAULT_REPO).and_then(|source| {
+                update::check_for_update(&source, &update::current_version(), true)
+            });
+            let _ = tx.send(UpdateEvent::Checked(result));
+        });
+    }
+
+    /// Run the download/verify/swap flow on a worker thread. The banner
+    /// then asks for a restart (the running image is the old exe).
+    fn start_update(&mut self) {
+        if !matches!(self.update, UpdateUi::Available { .. }) {
+            return;
+        }
+        self.update = UpdateUi::Updating;
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let source = GitHubReleases::new(DEFAULT_REPO)?;
+                update::perform_update(
+                    &source,
+                    &update::current_version(),
+                    true,
+                    &update::current_exe()?,
+                )
+            })();
+            let _ = tx.send(UpdateEvent::Updated(result));
+        });
+    }
+
     /// Drain worker verdicts and refresh the log tail (called every
     /// frame; the log read is throttled to `POLL_INTERVAL`).
     fn poll(&mut self, now: Instant) {
@@ -392,6 +473,45 @@ impl GuiApp {
                         None => format!("{profile} stopped (exit status unknown)"),
                     };
                 }
+            }
+        }
+        let mut update_events = Vec::new();
+        let mut update_disconnected = false;
+        if let Some(rx) = &self.update_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(event) => update_events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        update_disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if update_disconnected || !update_events.is_empty() {
+            self.update_rx = None;
+        }
+        for event in update_events {
+            match event {
+                UpdateEvent::Checked(Ok(report)) => {
+                    self.update = if report.update_available {
+                        UpdateUi::Available {
+                            current: report.current,
+                            latest: report.latest,
+                        }
+                    } else {
+                        UpdateUi::Idle
+                    };
+                }
+                UpdateEvent::Checked(Err(e)) => self.update = UpdateUi::Failed(e),
+                UpdateEvent::Updated(Ok(UpdateResult::Updated { to, .. })) => {
+                    self.update = UpdateUi::Updated(to.to_string());
+                }
+                UpdateEvent::Updated(Ok(UpdateResult::UpToDate { latest, .. })) => {
+                    self.update = UpdateUi::Failed(format!("already up to date (v{latest})"));
+                }
+                UpdateEvent::Updated(Err(e)) => self.update = UpdateUi::Failed(e),
             }
         }
         if now.duration_since(self.last_log_poll) >= POLL_INTERVAL {
@@ -461,6 +581,25 @@ impl GuiApp {
                 }
             });
         });
+        if let Some(text) = update_banner_text(&self.update) {
+            let color = match self.update {
+                UpdateUi::Available { .. } => egui::Color32::YELLOW,
+                UpdateUi::Failed(_) => egui::Color32::LIGHT_RED,
+                UpdateUi::Updated(_) => egui::Color32::GREEN,
+                _ => egui::Color32::GRAY,
+            };
+            let can_update = matches!(self.update, UpdateUi::Available { .. });
+            let can_retry = matches!(self.update, UpdateUi::Failed(_));
+            ui.horizontal(|ui| {
+                ui.colored_label(color, text);
+                if can_update && ui.button("Update now").clicked() {
+                    self.start_update();
+                }
+                if can_retry && ui.button("Retry").clicked() {
+                    self.start_update_check();
+                }
+            });
+        }
     }
 
     fn profile_list(&mut self, ui: &mut egui::Ui) {
@@ -760,6 +899,9 @@ pub fn run_gui(args: &[String]) -> ExitCode {
     if let Some(note) = note {
         app.message = note;
     }
+    // Non-blocking startup check: the banner appears once the worker
+    // answers; the window never waits on the network.
+    app.start_update_check();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -874,5 +1016,29 @@ mod tests {
         assert_eq!(tail_lines("a\nb\nc\nd", 2), vec!["c", "d"]);
         assert_eq!(tail_lines("", 5), Vec::<String>::new());
         assert_eq!(fmt_uptime(Duration::from_secs(3725)), "01:02:05");
+    }
+
+    #[test]
+    fn update_banner_text_covers_states() {
+        let version = |s: &str| update::Version::parse(s).unwrap();
+        assert_eq!(update_banner_text(&UpdateUi::Idle), None);
+        assert_eq!(
+            update_banner_text(&UpdateUi::Available {
+                current: version("0.1.0"),
+                latest: version("0.2.0-pre.1"),
+            })
+            .as_deref(),
+            Some("Update available: v0.1.0 -> v0.2.0-pre.1")
+        );
+        assert_eq!(
+            update_banner_text(&UpdateUi::Updating).as_deref(),
+            Some("Updating zero-sail...")
+        );
+        assert!(update_banner_text(&UpdateUi::Failed("boom".into()))
+            .unwrap()
+            .contains("boom"));
+        assert!(update_banner_text(&UpdateUi::Updated("0.2.0".into()))
+            .unwrap()
+            .contains("0.2.0"));
     }
 }
