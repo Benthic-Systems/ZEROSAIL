@@ -21,6 +21,7 @@ samples never enter --hist (module_offset requires a path); they stay in
 the VMA table.
 """
 import argparse
+import bisect
 import collections
 import csv
 import re
@@ -63,20 +64,65 @@ def parse(path):
     return maps, samples
 
 
+class MapIndex:
+    """Address-ordered lookup over the maps section.
+
+    Lookups return the same mapping a linear scan would ("first containing
+    range wins", in the maps file order), but find it with a bisect instead
+    of walking every map. Mappings are sorted by lo once; original indices
+    are kept so overlapping ranges still resolve to the earliest one.
+    """
+
+    def __init__(self, maps):
+        self._all = list(maps)
+        self._mod_cache = {}
+        # Stable sort by lo: equal-lo mappings keep their file order.
+        self._entries = sorted(enumerate(self._all), key=lambda e: e[1][0])
+        self._los = [m[0] for _, m in self._entries]
+        # max_hi[i] = highest hi in entries[:i+1]; once it is <= rip no
+        # remaining candidate can contain rip, so a lookup can stop.
+        self._max_hi = []
+        hi = -1
+        for _, m in self._entries:
+            hi = max(hi, m[1])
+            self._max_hi.append(hi)
+
+    def find(self, rip, mod=None):
+        """First mapping (file order) containing rip, path-suffixed by mod."""
+        i = bisect.bisect_right(self._los, rip) - 1
+        best = None
+        while i >= 0 and self._max_hi[i] > rip:
+            orig, m = self._entries[i]
+            if m[0] <= rip < m[1] and (mod is None or m[2].endswith(mod)):
+                if best is None or orig < best[0]:
+                    best = (orig, m)
+            i -= 1
+        return best[1] if best else None
+
+    def for_module(self, mod):
+        """Index over only the mappings whose path ends with mod."""
+        idx = self._mod_cache.get(mod)
+        if idx is None:
+            idx = MapIndex([m for m in self._all if m[2].endswith(mod)])
+            self._mod_cache[mod] = idx
+        return idx
+
+
 def attribute(rip, maps):
-    for lo, hi, name, perm, off in maps:
-        if lo <= rip < hi:
-            return name, perm
+    m = maps.find(rip)
+    if m is not None:
+        return m[2], m[3]
     return "[unmapped]", "?"
 
 
 def module_offset(rip, maps, mod):
     """Module-relative offset of rip in the first mapping whose path ends
     with mod; None when no mapping matches. First containing range wins."""
-    for lo, hi, name, perm, off in maps:
-        if lo <= rip < hi and name.endswith(mod):
-            return off + (rip - lo)
-    return None
+    m = maps.for_module(mod).find(rip)
+    if m is None:
+        return None
+    lo, hi, name, perm, off = m
+    return off + (rip - lo)
 
 
 def collect_offsets(samples, maps, mod, comm):
@@ -91,19 +137,19 @@ def collect_offsets(samples, maps, mod, comm):
 
 
 def hist_table(offsets, size, top):
-    """(rows, total): rows = (range_start, n, pct, cum_pct), desc count."""
+    """(rows, total, counter): rows = (range_start, n, pct, cum_pct), desc count."""
     h = collections.Counter(o // size for o in offsets)
     total = sum(h.values())
     rows, cum = [], 0
     for b, n in h.most_common():
         cum += n
         rows.append((b * size, n, 100.0 * n / total, 100.0 * cum / total))
-    return rows[:top], total
+    return rows[:top], total, h
 
 
-def sub_bin_rows(offsets, page, bin_size, sub_size):
-    lo, hi = page * bin_size, (page + 1) * bin_size
-    h = collections.Counter((o - lo) // sub_size for o in offsets if lo <= o < hi)
+def sub_bin_rows(page_offsets, page, bin_size, sub_size):
+    lo = page * bin_size
+    h = collections.Counter((o - lo) // sub_size for o in page_offsets)
     total = sum(h.values())
     rows = [(lo + b * sub_size, n, 100.0 * n / total) for b, n in h.most_common()]
     return rows, total
@@ -123,6 +169,7 @@ def main():
     args = ap.parse_args()
 
     maps, samples = parse(args.path)
+    maps = MapIndex(maps)
     if not samples:
         print("attribute-pcdump: no R64 samples parsed")
         return 1
@@ -158,7 +205,7 @@ def main():
         if not offsets:
             print(f"--- HIST {mod}: no samples (comm={args.comm or 'all'})")
             continue
-        rows, total = hist_table(offsets, args.bin_size, args.top)
+        rows, total, h = hist_table(offsets, args.bin_size, args.top)
         print(f"--- HIST {mod} comm={args.comm or 'all'}: {total} samples, "
               f"bin={args.bin_size}")
         print(f"{'range':>12}  {'n':>5}  {'%':>6}  {'cum%':>6}")
@@ -168,15 +215,18 @@ def main():
                 csvw.writerow(["hist", mod, args.comm or "", args.bin_size,
                                r0, n, round(pct, 2), round(cum, 2)])
         # Pages (desc count) whose cumulative share reaches --min-cum.
-        h = collections.Counter(o // args.bin_size for o in offsets)
         pages, cum = [], 0
         for b, n in h.most_common():
             pages.append(b)
             cum += n
             if cum / total >= args.min_cum:
                 break
+        # Bucket offsets by page once instead of rescanning them per page.
+        by_page = collections.defaultdict(list)
+        for o in offsets:
+            by_page[o // args.bin_size].append(o)
         for page in pages:
-            srows, stot = sub_bin_rows(offsets, page, args.bin_size, args.sub_bin)
+            srows, stot = sub_bin_rows(by_page[page], page, args.bin_size, args.sub_bin)
             print(f"  -- sub-bin {args.sub_bin} of page {page * args.bin_size:#x} "
                   f"(n={stot}):")
             for r0, n, pct in srows[:args.top]:

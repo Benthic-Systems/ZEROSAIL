@@ -133,15 +133,26 @@ def download(url: str, dest: Path) -> Path:
     return dest
 
 
-def alpine_package_version(name: str) -> tuple[str, int]:
-    print(f"fetching Alpine APKINDEX for {name} ...")
-    req = urllib.request.Request(
-        f"{ALPINE_REPO}/APKINDEX.tar.gz", headers={"User-Agent": "fgo-emu-prep"}
-    )
+_APKINDEX_CACHE: dict[str, str] = {}
+
+
+def fetch_apkindex(url: str) -> str:
+    """APKINDEX text for url, downloaded at most once per run."""
+    index = _APKINDEX_CACHE.get(url)
+    if index is not None:
+        return index
+    print(f"fetching Alpine APKINDEX from {url} ...")
+    req = urllib.request.Request(url, headers={"User-Agent": "fgo-emu-prep"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = resp.read()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         index = tf.extractfile("APKINDEX").read().decode()
+    _APKINDEX_CACHE[url] = index
+    return index
+
+
+def alpine_package_version(name: str) -> tuple[str, int]:
+    index = fetch_apkindex(f"{ALPINE_REPO}/APKINDEX.tar.gz")
     for block in index.split("\n\n"):
         fields = {}
         for line in block.splitlines():
