@@ -842,32 +842,46 @@ pub fn run_setup(args: &[String]) -> ExitCode {
             false
         };
         if run_prep {
-            let needs_python = cmds.iter().any(|c| c.needs_python());
-            if needs_python && !python_available() {
-                println!("  python not found — install Python 3 (or run the prep commands manually)");
-                failures.push("python needed for formatter-guest prep not found".to_string());
+            // Run every action we can: a missing Python only skips the
+            // Python-backed formatter prep, never the in-process Rust
+            // guest prep queued beside it.
+            let python_ok = if cmds.iter().any(|c| c.needs_python()) {
+                if python_available() {
+                    true
+                } else {
+                    println!(
+                        "  python not found — install Python 3 (or run the formatter prep manually)"
+                    );
+                    failures.push("python needed for formatter-guest prep not found".to_string());
+                    false
+                }
             } else {
-                for cmd in &cmds {
-                    println!("  running: {}", cmd.display());
-                    if let Err(e) = cmd.run() {
-                        failures.push(format!("prep failed: {e}"));
-                    }
+                true
+            };
+            for cmd in &cmds {
+                if cmd.needs_python() && !python_ok {
+                    println!("  skipping: {} (python not found)", cmd.display());
+                    continue;
                 }
-                let mut still_missing = 0;
-                for (label, path, _) in &todo {
-                    if path.exists() {
-                        println!("  {label:<18} OK    {} (after prep)", path.display());
-                    } else {
-                        println!("  {label:<18} STILL MISSING {}", path.display());
-                        still_missing += 1;
-                    }
+                println!("  running: {}", cmd.display());
+                if let Err(e) = cmd.run() {
+                    failures.push(format!("prep failed: {e}"));
                 }
-                if still_missing > 0 {
-                    failures.push(format!(
-                        "{} guest profile file(s) still missing after prep",
-                        still_missing
-                    ));
+            }
+            let mut still_missing = 0;
+            for (label, path, _) in &todo {
+                if path.exists() {
+                    println!("  {label:<18} OK    {} (after prep)", path.display());
+                } else {
+                    println!("  {label:<18} STILL MISSING {}", path.display());
+                    still_missing += 1;
                 }
+            }
+            if still_missing > 0 {
+                failures.push(format!(
+                    "{} guest profile file(s) still missing after prep",
+                    still_missing
+                ));
             }
         } else {
             println!("  (skipped — run the prep command(s) above, then rerun `zero-sail setup`)");

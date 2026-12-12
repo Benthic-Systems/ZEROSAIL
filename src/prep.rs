@@ -180,52 +180,136 @@ fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
+/// How a post-download size mismatch is treated: ISOs fail (their size is
+/// the integrity check), the Houdini sfs only warns like the script did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SizeCheck {
+    Strict,
+    Warn,
+}
+
+/// `<dest>.part` staging path: downloads land here and are renamed into
+/// place only after size/checksum verification, so a failed transfer can
+/// never clobber an existing good file.
+fn part_path(dest: &Path) -> PathBuf {
+    let mut os = dest.as_os_str().to_owned();
+    os.push(".part");
+    PathBuf::from(os)
+}
+
 /// Idempotent cache rule shared by the ISO and the Houdini sfs: reuse
 /// `dest` when it already has `expected_size` bytes; `--force` or a size
-/// mismatch removes it and calls `download`. Returns `true` when the
-/// existing file was reused. Pure path logic with an injected downloader
-/// so unit tests never touch the network.
+/// mismatch re-downloads. The new bytes go to `dest.part`; after the size
+/// check (and the optional `verify` checksum closure) pass, the part file
+/// is renamed over `dest`. The old file is kept on any failure. Returns
+/// `true` when the existing file was reused. The downloader and verifier
+/// are injected so unit tests never touch the network.
 pub(crate) fn reuse_or_download<F>(
     dest: &Path,
     expected_size: u64,
     force: bool,
+    size_check: SizeCheck,
     mut download: F,
+    verify: Option<&dyn Fn(&Path) -> Result<(), String>>,
 ) -> Result<bool, String>
 where
     F: FnMut(&Path) -> Result<(), String>,
 {
     if dest.exists() {
         let len = file_len(dest).unwrap_or(0);
-        if force {
-            fs::remove_file(dest).map_err(|e| format!("cannot remove {}: {e}", dest.display()))?;
-            println!("--force: removed {}", dest.display());
-        } else if len == expected_size {
+        if !force && len == expected_size {
             return Ok(true);
+        }
+        if force {
+            println!("--force: re-downloading {}", dest.display());
         } else {
             println!(
                 "size mismatch for {} ({len} != {expected_size}); re-downloading",
                 dest.display()
             );
-            fs::remove_file(dest).map_err(|e| format!("cannot remove {}: {e}", dest.display()))?;
         }
     }
-    download(dest)?;
+    let part = part_path(dest);
+    if part.exists() {
+        fs::remove_file(&part)
+            .map_err(|e| format!("cannot remove stale {}: {e}", part.display()))?;
+    }
+    let result = (|| -> Result<(), String> {
+        download(&part)?;
+        let len = file_len(&part).unwrap_or(0);
+        if len != expected_size {
+            match size_check {
+                SizeCheck::Strict => {
+                    return Err(format!(
+                        "downloaded size {len} != expected {expected_size} ({})",
+                        dest.display()
+                    ))
+                }
+                SizeCheck::Warn => println!(
+                    "WARNING: downloaded size {len} != expected {expected_size} (continuing; guest will tell us)"
+                ),
+            }
+        }
+        if let Some(v) = verify {
+            v(&part)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    fs::rename(&part, dest).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        format!(
+            "cannot move {} -> {}: {e} (is the ISO in use by QEMU?)",
+            part.display(),
+            dest.display()
+        )
+    })?;
     Ok(false)
 }
 
-/// Download `url` to `dest` with the same user agent the scripts used.
-/// Streams to disk and prints a progress line every ~100 MB.
-fn download(url: &str, dest: &Path, user_agent: &str) -> Result<(), String> {
+/// HTTP client for prep downloads: user agent like the scripts, a connect
+/// timeout, and a per-read (idle) timeout so a stalled mirror cannot hang a
+/// multi-GB download forever. No total timeout: a slow but healthy
+/// download must be allowed to finish.
+fn http_client(user_agent: &str) -> Result<reqwest::blocking::Client, String> {
+    // `read_timeout` is only exposed on the async builder; the blocking
+    // builder is constructed from it (reqwest 0.12 `From` impl).
+    let builder = reqwest::Client::builder()
+        .user_agent(user_agent)
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(120));
+    reqwest::blocking::ClientBuilder::from(builder)
+        .build()
+        .map_err(|e| format!("cannot build HTTP client: {e}"))
+}
+
+/// Download `url` to `dest` (displaying `display`, the final path) with
+/// the scripts' user agent. Streams to disk and prints a progress line
+/// every ~100 MB.
+fn download(url: &str, dest: &Path, display: &Path, user_agent: &str) -> Result<(), String> {
+    let client = http_client(user_agent)?;
+    download_with(&client, url, dest, display)
+}
+
+/// The HTTP part of `download`, split out so tests can drive it against a
+/// localhost `TcpListener` with a no-proxy client.
+fn download_with(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    dest: &Path,
+    display: &Path,
+) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    println!("downloading {url}\n  -> {} (via reqwest)", dest.display());
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(user_agent)
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("cannot build HTTP client: {e}"))?;
+    println!(
+        "downloading {url}\n  -> {} (via reqwest)",
+        display.display()
+    );
     let mut resp = client
         .get(url)
         .send()
@@ -265,6 +349,10 @@ fn download(url: &str, dest: &Path, user_agent: &str) -> Result<(), String> {
 
 const ISO_SECTOR: u64 = 2048;
 const ISO_PVD_SECTOR: u64 = 16;
+/// Sanity cap for the root directory before allocating it: the PVD size
+/// field is attacker/corruption controlled (the Android ISO is only
+/// size-checked, not hashed) and must never drive a multi-GB allocation.
+const ISO_MAX_ROOT_DIR: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IsoEntry {
@@ -391,8 +479,24 @@ fn iso_root(iso: &Path) -> Result<IsoEntry, String> {
 pub(crate) fn extract_iso_files(iso: &Path, out_dir: &Path, names: &[&str]) -> Result<(), String> {
     let root = iso_root(iso)?;
     let mut f = File::open(iso).map_err(|e| format!("cannot open {}: {e}", iso.display()))?;
+    let iso_len = f
+        .metadata()
+        .map(|m| m.len())
+        .map_err(|e| format!("cannot stat {}: {e}", iso.display()))?;
+    let root_off = root
+        .extent
+        .checked_mul(ISO_SECTOR)
+        .ok_or_else(|| format!("{}: root directory offset overflows", iso.display()))?;
+    let max_dir = ISO_MAX_ROOT_DIR.min(iso_len.saturating_sub(root_off));
+    if root.size == 0 || root.size > max_dir {
+        return Err(format!(
+            "{}: implausible root directory size {} (ISO is {iso_len} bytes at offset {root_off}; cap {ISO_MAX_ROOT_DIR} bytes) — refusing to allocate",
+            iso.display(),
+            root.size
+        ));
+    }
     let mut dir = vec![0u8; root.size as usize];
-    f.seek(SeekFrom::Start(root.extent * ISO_SECTOR))
+    f.seek(SeekFrom::Start(root_off))
         .map_err(|e| format!("ISO seek failed: {e}"))?;
     f.read_exact(&mut dir)
         .map_err(|e| format!("cannot read ISO root directory: {e}"))?;
@@ -439,9 +543,26 @@ fn ensure_iso(spec: &IsoSpec, force: bool) -> Result<PathBuf, String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let reused = reuse_or_download(&paths.iso, spec.size, force, |dest| {
-        download(spec.url, dest, "zero-sail-prep")
-    })?;
+    let verify = |p: &Path| -> Result<(), String> {
+        if let Some(want) = spec.sha256 {
+            let got = sha256_file(p).map_err(|e| format!("cannot hash {}: {e}", p.display()))?;
+            check_sha256(&got, want)?;
+        }
+        Ok(())
+    };
+    let verify_ref: Option<&dyn Fn(&Path) -> Result<(), String>> = if spec.sha256.is_some() {
+        Some(&verify)
+    } else {
+        None
+    };
+    let reused = reuse_or_download(
+        &paths.iso,
+        spec.size,
+        force,
+        SizeCheck::Strict,
+        |dest| download(spec.url, dest, &paths.iso, "zero-sail-prep"),
+        verify_ref,
+    )?;
     let len = file_len(&paths.iso).unwrap_or(0);
     if reused {
         println!("ISO cached: {} ({len} bytes)", paths.iso.display());
@@ -452,6 +573,28 @@ fn ensure_iso(spec: &IsoSpec, force: bool) -> Result<PathBuf, String> {
             spec.size,
             paths.iso.display()
         ));
+    }
+    match (spec.sha256, reused) {
+        // A fresh download was already checksum-verified on the .part file.
+        (Some(want), false) => println!(
+            "ISO ok: {} sha256:{}... (verified)",
+            paths.iso.display(),
+            short_sha(want)
+        ),
+        // Cached/reused (or unpinned): hash the final file for the log;
+        // pinned specs are re-verified like the Python script did.
+        _ => {
+            let sha = sha256_file(&paths.iso)
+                .map_err(|e| format!("cannot hash {}: {e}", paths.iso.display()))?;
+            println!(
+                "ISO ok: {} sha256:{}...",
+                paths.iso.display(),
+                short_sha(&sha)
+            );
+            if let Some(want) = spec.sha256 {
+                check_sha256(&sha, want)?;
+            }
+        }
     }
     Ok(paths.iso)
 }
@@ -482,14 +625,17 @@ pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
     println!("preparing Android-x86 9.0-r2 guest ...");
     let spec = android_spec();
     let iso = ensure_iso(&spec, force)?;
-    let sha = sha256_file(&iso).map_err(|e| format!("cannot hash {}: {e}", iso.display()))?;
-    println!("ISO ok: {} sha256:{}...", iso.display(), short_sha(&sha));
     ensure_kernel_initrd(&spec, &iso)?;
 
     let houdini = PathBuf::from("images").join(HOUDINI_NAME);
-    let reused = reuse_or_download(&houdini, HOUDINI_SIZE, false, |dest| {
-        download(HOUDINI_URL, dest, "fgo-emu-prep")
-    })?;
+    let reused = reuse_or_download(
+        &houdini,
+        HOUDINI_SIZE,
+        false,
+        SizeCheck::Warn,
+        |dest| download(HOUDINI_URL, dest, &houdini, "fgo-emu-prep"),
+        None,
+    )?;
     let len = file_len(&houdini).unwrap_or(0);
     if reused {
         println!("Houdini cached: {} ({len} bytes)", houdini.display());
@@ -516,11 +662,6 @@ pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
 pub(crate) fn prepare_bliss(spec: &IsoSpec, force: bool) -> Result<(), String> {
     println!("preparing BlissOS ({}) guest ...", spec.guest);
     let iso = ensure_iso(spec, force)?;
-    let digest = sha256_file(&iso).map_err(|e| format!("cannot hash {}: {e}", iso.display()))?;
-    println!("ISO ok: {} sha256:{}...", iso.display(), short_sha(&digest));
-    if let Some(want) = spec.sha256 {
-        check_sha256(&digest, want)?;
-    }
     ensure_kernel_initrd(spec, &iso)?;
     println!(
         "\nReady. Boot it with:  zero-sail boot-android --guest {}",
@@ -610,7 +751,8 @@ pub(crate) fn run_prep(args: &[String]) -> ExitCode {
 }
 
 // ---------------------------------------------------------------------
-// Tests (no network: the downloader is injected / ISO is synthetic)
+// Tests (no external network: the downloader is injected, HTTP is a
+// loopback TcpListener, and the ISO is synthetic)
 // ---------------------------------------------------------------------
 
 #[cfg(test)]
@@ -725,7 +867,7 @@ mod tests {
         assert_eq!(ok, "a".repeat(64));
     }
 
-    // -- reuse / force logic -------------------------------------------
+    // -- reuse / force / part-file logic --------------------------------
 
     #[test]
     fn reuse_when_present_and_size_matches() {
@@ -733,10 +875,17 @@ mod tests {
         let dest = dir.join("file.bin");
         fs::write(&dest, vec![7u8; 16]).unwrap();
         let mut calls = 0;
-        let reused = reuse_or_download(&dest, 16, false, |_| {
-            calls += 1;
-            Ok(())
-        })
+        let reused = reuse_or_download(
+            &dest,
+            16,
+            false,
+            SizeCheck::Strict,
+            |_| {
+                calls += 1;
+                Ok(())
+            },
+            None,
+        )
         .unwrap();
         assert!(reused);
         assert_eq!(
@@ -752,22 +901,38 @@ mod tests {
         let dest = dir.join("file.bin");
         fs::write(&dest, vec![1u8; 4]).unwrap();
         let mut calls = 0;
-        let reused = reuse_or_download(&dest, 8, false, |p| {
-            calls += 1;
-            fs::write(p, vec![2u8; 8]).unwrap();
-            Ok(())
-        })
+        let reused = reuse_or_download(
+            &dest,
+            8,
+            false,
+            SizeCheck::Strict,
+            |p| {
+                calls += 1;
+                assert_eq!(p, part_path(&dest), "download must stage in .part");
+                fs::write(p, vec![2u8; 8]).unwrap();
+                Ok(())
+            },
+            None,
+        )
         .unwrap();
         assert!(!reused);
         assert_eq!(calls, 1);
         assert_eq!(fs::metadata(&dest).unwrap().len(), 8);
+        assert!(!part_path(&dest).exists());
 
         // --force re-downloads even when the size already matches.
-        let reused = reuse_or_download(&dest, 8, true, |p| {
-            calls += 1;
-            fs::write(p, vec![3u8; 8]).unwrap();
-            Ok(())
-        })
+        let reused = reuse_or_download(
+            &dest,
+            8,
+            true,
+            SizeCheck::Strict,
+            |p| {
+                calls += 1;
+                fs::write(p, vec![3u8; 8]).unwrap();
+                Ok(())
+            },
+            None,
+        )
         .unwrap();
         assert!(!reused);
         assert_eq!(calls, 2);
@@ -776,12 +941,228 @@ mod tests {
     }
 
     #[test]
+    fn failed_redownload_keeps_existing_good_file() {
+        let dir = scratch_dir("keep-good");
+        let dest = dir.join("file.bin");
+        let good = vec![9u8; 8];
+        fs::write(&dest, &good).unwrap();
+
+        // Download error after writing a partial .part.
+        let err = reuse_or_download(
+            &dest,
+            8,
+            true,
+            SizeCheck::Strict,
+            |p| {
+                fs::write(p, vec![1u8; 3]).unwrap();
+                Err("connection reset".to_string())
+            },
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("connection reset"), "{err}");
+        assert_eq!(fs::read(&dest).unwrap(), good);
+        assert!(!part_path(&dest).exists());
+
+        // Short download: the post-download size check fails.
+        let err = reuse_or_download(
+            &dest,
+            8,
+            true,
+            SizeCheck::Strict,
+            |p| {
+                fs::write(p, vec![2u8; 4]).unwrap();
+                Ok(())
+            },
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("downloaded size 4 != expected 8"), "{err}");
+        assert_eq!(fs::read(&dest).unwrap(), good);
+        assert!(!part_path(&dest).exists());
+
+        // Checksum verification fails.
+        let verify = |p: &Path| -> Result<(), String> {
+            assert_eq!(fs::metadata(p).unwrap().len(), 8);
+            Err("sha256 mismatch".to_string())
+        };
+        let err = reuse_or_download(
+            &dest,
+            8,
+            true,
+            SizeCheck::Strict,
+            |p| {
+                fs::write(p, vec![4u8; 8]).unwrap();
+                Ok(())
+            },
+            Some(&verify),
+        )
+        .unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert_eq!(fs::read(&dest).unwrap(), good);
+        assert!(!part_path(&dest).exists());
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn warn_size_check_installs_short_file() {
+        // Houdini parity: a size mismatch warns but still lands the file
+        // (the next run re-downloads it).
+        let dir = scratch_dir("warn-size");
+        let dest = dir.join("houdini.sfs");
+        let reused = reuse_or_download(
+            &dest,
+            8,
+            false,
+            SizeCheck::Warn,
+            |p| {
+                fs::write(p, vec![5u8; 4]).unwrap();
+                Ok(())
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!reused);
+        assert_eq!(fs::read(&dest).unwrap(), vec![5u8; 4]);
+        remove_scratch(&dir);
+    }
+
+    #[test]
     fn downloader_error_propagates() {
         let dir = scratch_dir("dl-err");
         let dest = dir.join("nope.bin");
-        let err =
-            reuse_or_download(&dest, 8, false, |_| Err("network down".to_string())).unwrap_err();
+        let err = reuse_or_download(
+            &dest,
+            8,
+            false,
+            SizeCheck::Strict,
+            |_| Err("network down".to_string()),
+            None,
+        )
+        .unwrap_err();
         assert!(err.contains("network down"));
+        assert!(!dest.exists());
+        remove_scratch(&dir);
+    }
+
+    // -- HTTP download path (localhost TcpListener, no external network) --
+
+    fn http_response(status: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
+        let mut r = format!("HTTP/1.1 {status}\r\n").into_bytes();
+        for (k, v) in headers {
+            r.extend_from_slice(format!("{k}: {v}\r\n").as_bytes());
+        }
+        r.extend_from_slice(
+            format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        r.extend_from_slice(body);
+        r
+    }
+
+    /// Serve `responses` in order on a loopback listener; returns the URL
+    /// and the server thread.
+    fn serve_http(responses: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<()>) {
+        use std::net::TcpListener;
+        use std::time::Instant;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for response in responses {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("accept failed: {e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                stream.write_all(&response).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        (format!("http://{addr}/file.bin"), handle)
+    }
+
+    fn test_client() -> reqwest::blocking::Client {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn http_download_writes_body() {
+        let dir = scratch_dir("http-ok");
+        let body = b"hello from a tiny localhost server";
+        let (url, server) = serve_http(vec![http_response("200 OK", &[], body)]);
+        let dest = dir.join("out.bin");
+        download_with(&test_client(), &url, &dest, &dest).unwrap();
+        server.join().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body);
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn http_download_follows_redirect() {
+        let dir = scratch_dir("http-redirect");
+        let body = b"redirected body";
+        let (url, server) = serve_http(vec![
+            http_response("302 Found", &[("Location", "/file.bin")], b""),
+            http_response("200 OK", &[], body),
+        ]);
+        let dest = dir.join("out.bin");
+        download_with(&test_client(), &url, &dest, &dest).unwrap();
+        server.join().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body);
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn http_error_status_is_an_error() {
+        let dir = scratch_dir("http-404");
+        let (url, server) = serve_http(vec![http_response("404 Not Found", &[], b"")]);
+        let dest = dir.join("out.bin");
+        let err = download_with(&test_client(), &url, &dest, &dest).unwrap_err();
+        server.join().unwrap();
+        assert!(err.contains("HTTP 404"), "{err}");
+        assert!(!dest.exists());
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn http_truncated_body_is_an_error() {
+        let dir = scratch_dir("http-truncated");
+        // Content-Length promises more than the server sends.
+        let response =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort".to_vec();
+        let (url, server) = serve_http(vec![response]);
+        let dest = dir.join("out.bin");
+        let err = download_with(&test_client(), &url, &dest, &dest).unwrap_err();
+        server.join().unwrap();
+        assert!(err.contains("read failed"), "{err}");
         remove_scratch(&dir);
     }
 
@@ -875,6 +1256,31 @@ mod tests {
         let err = extract_iso_files(&iso, &out, &["system.sfs"]).unwrap_err();
         assert!(err.contains("system.sfs not found"), "{err}");
         assert!(err.contains("KERNEL"), "{err}");
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn implausible_root_dir_size_is_rejected_before_allocating() {
+        let dir = scratch_dir("iso-rootcap");
+        let iso = synthetic_iso(&dir, &[("KERNEL", 21, b"x")]);
+        let pvd = (ISO_PVD_SECTOR * ISO_SECTOR) as usize;
+        let root_size = pvd + 156 + 10;
+        let root_extent = pvd + 156 + 2;
+
+        // ~4 GB claimed by the PVD: capped before any allocation.
+        let mut img = fs::read(&iso).unwrap();
+        img[root_size..root_size + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        fs::write(&iso, &img).unwrap();
+        let err = extract_iso_files(&iso, &dir.join("out"), &["kernel"]).unwrap_err();
+        assert!(err.contains("implausible root directory size"), "{err}");
+
+        // Plausible size but past the end of the ISO: checked against
+        // the file length too.
+        img[root_extent..root_extent + 4].copy_from_slice(&31u32.to_le_bytes());
+        img[root_size..root_size + 4].copy_from_slice(&4096u32.to_le_bytes());
+        fs::write(&iso, &img).unwrap();
+        let err = extract_iso_files(&iso, &dir.join("out"), &["kernel"]).unwrap_err();
+        assert!(err.contains("implausible root directory size"), "{err}");
         remove_scratch(&dir);
     }
 
