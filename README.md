@@ -125,18 +125,18 @@ cargo run -- check-qemu       # find QEMU + version
 cargo run -- plan             # dry-run: print the QEMU command line
 cargo run -- smoke            # spawn QEMU (no guest), QMP check, clean quit
 cargo run -- smoke --window   # same, with an SDL window (Phase 3)
-python scripts/prepare-linux-smoke.py   # fetch tiny Linux guest into images/
+python scripts/prepare-linux-smoke.py   # fetch tiny Linux guest into images/ (formatter guest)
 cargo run -- boot-linux       # boot it headless; PASS = serial-log marker seen
-python scripts/prepare-android.py       # fetch Android-x86 9.0-r2 ISO + kernel/initrd
+cargo run -- prep --guest android-x86   # fetch Android-x86 9.0-r2 ISO + kernel/initrd (Rust; no Python)
 cargo run -- boot-android     # boot Android headless; PASS = adb sys.boot_completed=1 ([--window] [--no-grab])
 cargo run -- fgo-test         # Phase 4: install splits from images/fgo/armeabi_v7a,
                               # launch FGO, screendumps + logcat to images/fgo-test/
                               # (--rounds N shortens late observation; default 8)
 python scripts/prepare-strace-guest.py  # fetch in-guest strace tools (+ build
                               # tools/pcdump per that script's docstring)
-# Bliss guests (profiles built in; prep downloads+verifies+extracts):
-python scripts/prepare-bliss.py            # Bliss 15.9.2 (Houdini bridge)
-python scripts/prepare-bliss.py --version 16  # Bliss 16.9.7 (ndk_translation)
+# Bliss guests (profiles built in; prep downloads+verifies+extracts in Rust):
+cargo run -- prep --guest bliss            # Bliss 15.9.2 (Houdini bridge)
+cargo run -- prep --guest bliss16          # Bliss 16.9.7 (ndk_translation)
 cargo run -- boot-android --guest bliss
 cargo run -- fgo-test --guest bliss --rounds 6 --window  # --window: interactive SDL window — first click in it grabs the pointer, Ctrl+Alt+G releases
 # Experimental touch path (windowed only): --usb-tablet attaches qemu-xhci +
@@ -185,8 +185,9 @@ dialog (1.37 GB) → title → login/tutorial.
 ### Blockers fixed along the way
 
 1. **Houdini 9 (Android-x86 9 only).** Its ISO ships a 0-byte
-   `/system/lib/libhoudini.so` placeholder; `prepare-android.py` fetches
-   `houdini9_y.sfs` and the harness pushes it into the guest, after which
+   `/system/lib/libhoudini.so` placeholder; `zero-sail prep --guest
+   android-x86` fetches `houdini9_y.sfs` and the harness pushes it into
+   the guest, after which
    Houdini 9 loads (`Found /system/lib/libhoudini.so version 3`).
 2. **Audio.** With no guest sound device,
    `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null and FGO's CRIWARE init

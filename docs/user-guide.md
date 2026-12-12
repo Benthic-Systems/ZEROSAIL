@@ -98,19 +98,21 @@ cargo run -- plan         # dry-run: print the QEMU command line
 
 ## 2. Prepare a guest image
 
-Run the prep script for the profile you want, once. Each downloads
+Run the prep command for the profile you want, once. Each downloads
 and extracts into `images/` (gitignored, never committed):
 
 ```bash
+cargo run -- prep --guest android-x86   # Android-x86 9.0-r2 (default profile)
+cargo run -- prep --guest bliss         # Bliss 15.9.2 (Houdini bridge)
+cargo run -- prep --guest bliss16       # Bliss 16.9.7 (ndk_translation)
 python scripts/prepare-linux-smoke.py   # tiny Linux guest; also the one-shot DATA= disk formatter
-python scripts/prepare-android.py       # Android-x86 9.0-r2 (default profile)
-python scripts/prepare-bliss.py         # Bliss 15.9.2 (Houdini bridge)
-python scripts/prepare-bliss.py --version 16   # Bliss 16.9.7 (ndk_translation)
 ```
 
+Android-x86/Bliss prep is Rust (`zero-sail prep`) and needs no Python;
+the formatter guest still uses the Python helper.
 Profiles, per-guest kernel/initrd/ISO/data-disk paths and accel/CPU
-constraints are tabulated in [guests.md](guests.md); prep-script
-details are in [guests.md prep scripts](guests.md#prep-scripts-host-side-into-images).
+constraints are tabulated in [guests.md](guests.md); prep
+details are in [guests.md prep](guests.md#prep-host-side-into-images).
 On the first boot with a blank data disk, the supervisor runs the
 formatter guest automatically and later boots reuse the disk
 untouched (see

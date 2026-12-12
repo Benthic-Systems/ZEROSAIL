@@ -23,9 +23,10 @@ release process; still planned).
 
 Guest runs follow the prep-then-run pattern; the full command list
 (Bliss variants, snapshot examples, `--rounds`) is in
-[README Usage](../README.md#usage). In short: run the guest's
-`scripts/prepare-*.py` once (see [guests.md](guests.md#prep-scripts-host-side-into-images)),
-then `cargo run -- boot-android [--guest ...]` or
+[README Usage](../README.md#usage). In short: run
+`cargo run -- prep --guest <profile>` once (see
+[guests.md](guests.md#prep-host-side-into-images)), then
+`cargo run -- boot-android [--guest ...]` or
 `cargo run -- fgo-test [--guest ... --apk-dir DIR]`.
 
 > **Tip — isolated target dir:** if a live `cargo run` guest session
@@ -43,8 +44,9 @@ then `cargo run -- boot-android [--guest ...]` or
 | `src/launcher.rs` | Phase 5 first-run UX: the `setup` prereq/guest-prep/splits wizard and `checkpoint save/list/restore` (disk-file checkpoints with sha256 records; see [packaging.md](packaging.md)). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
 | `scripts/prepare-linux-smoke.py` | Fetches the tiny Alpine/BusyBox guest into `images/`; the same initramfs doubles as the one-shot data-disk formatter. Also houses the APK fetch helpers reused by the strace prep. |
-| `scripts/prepare-android.py` | Android-x86 9.0-r2 ISO + kernel/initrd, plus the Houdini 9 sfs. |
-| `scripts/prepare-bliss.py` | Bliss 15.9.2 (default) / 16.9.7 (`--version 16`) ISO + kernel/initrd. |
+| `src/prep.rs` | Rust port of the Android-x86/Bliss prep (`zero-sail prep`): ISO download/cache, sha256 verification, in-process ISO9660 kernel/initrd extraction, Houdini 9 sfs fetch. |
+| `scripts/prepare-android.py` | Reference (kept until the Rust prep path is verified live): Android-x86 9.0-r2 ISO + kernel/initrd, plus the Houdini 9 sfs. |
+| `scripts/prepare-bliss.py` | Reference: Bliss 15.9.2 (default) / 16.9.7 (`--version 16`) ISO + kernel/initrd. |
 | `scripts/prepare-strace-guest.py` | In-guest strace/eu-stack tools + libs into `images/strace-guest/`. |
 | `scripts/input-probe.ps1` | Host-side window-input probe (PowerShell 5.1): finds the QEMU SDL window by title prefix, positions via `SetCursorPos` (exact on multi-monitor hosts), synthesizes clicks/drags/keys, verifies with before/after pixel diffs (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
 | `scripts/mouse-bridge.ps1` | Seamless mouse→touch bridge (PowerShell 5.1): a `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), maps client→guest px via `wm size` (override-aware), and injects `adb input tap`/`swipe` — quick tap, drag-swipe, timed hold (≥400 ms), wheel-fling scroll — plus click-to-focus (Alt + `SetForegroundWindow`). Auto-spawned alongside QEMU for `--window` runs (`--bridge`/`--no-bridge` override); patient startup (adb retry + window re-find) follows VM restarts. The working input path for FGO's touch-only UI (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |

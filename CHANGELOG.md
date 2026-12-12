@@ -36,9 +36,12 @@ installer) is planned but undecided; see
     and Bliss 16.9.7 (Android 13, `ndk_translation`) as built-in
     `--guest` profiles with per-guest kernel/initrd/ISO/data-disk
     paths (see [docs/guests.md](docs/guests.md)).
-  - Host-side prep scripts downloading/verifying/extracting each
-    guest ISO into `images/` (`prepare-android.py`,
-    `prepare-bliss.py`, with `--version 16` for Bliss 16).
+  - Host-side prep is Rust (`zero-sail prep`, `src/prep.rs`):
+    downloads/caches each guest ISO, sha256-verifies the Bliss pins,
+    and extracts kernel/initrd with an in-process ISO9660 reader
+    (no tar, no Python); `zero-sail setup` runs it in-process. The
+    legacy `prepare-android.py` / `prepare-bliss.py` stay as
+    reference until the Rust path is verified live.
   - Houdini 9 sideload for Android-x86 9 (the ISO ships a 0-byte
     `/system/lib/libhoudini.so` placeholder): the harness fetches
     `houdini9_y.sfs` and pushes it into the guest before launching
