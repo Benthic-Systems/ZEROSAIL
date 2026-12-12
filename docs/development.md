@@ -52,7 +52,8 @@ Guest runs follow the prep-then-run pattern; the full command list
 | `src/prep.rs` | Rust host-side guest prep (`zero-sail prep`): Android-x86/Bliss ISO download/cache, sha256 verification, in-process ISO9660 kernel/initrd extraction, Houdini 9 sfs fetch; plus `prep linux-smoke` / `prep strace-guest`: APKINDEX lookup, APK download/cache, multi-member gzip + tar extraction, kernel/config/sd_mod.ko and formatter extras, deterministic cpio.gz initramfs, strace/eu-stack collection with in-package symlink resolution. Parsing/archive/compression logic is pure and unit-tested. |
 | `src/hashing.rs` | SHA-256 helpers shared by prep (file fingerprints) and fps-overlay (frame digests). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
-| `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Guest-side shell helpers: they drive adb against Android (head-ordered census, pcdump driving), where no Rust toolchain exists — they stay shell. |
+| `tools/guest-tools/` | Separate small Rust crate: the in-guest ports of the last shell helpers — `zero-sail-guest-tools census-cap` / `dso-attr` — cross-built as a static x86_64 musl binary. `dso-attr` includes `src/host_tools/pcattr.rs` by path, so host and guest attribution are one implementation (see [diagnostics.md](diagnostics.md#build-guest-tools)). |
+| `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Legacy guest-side shell helpers, kept only until the `tools/guest-tools` binaries are verified on-device. New work uses `zero-sail-guest-tools census-cap\|dso-attr`. |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |
 

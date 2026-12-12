@@ -143,8 +143,8 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
    ├─ docs/            (user-guide, guests, snapshots, troubleshooting,
    │                    faq, development, diagnostics, architecture,
    │                    compatibility, optimization, packaging — text only)
-   ├─ scripts/         (guest-side shell helpers only: census-cap.sh,
-   │                    dso-attr.sh)
+   ├─ scripts/         (legacy guest-side shell helpers: census-cap.sh,
+   │                    dso-attr.sh — superseded by tools/guest-tools)
    └─ images/
       └─ README.txt    (placeholder shipped in the zip; see below)
 ```
@@ -166,8 +166,9 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
   nothing here is bundled or downloaded by Zero Sail; back up or keep
   this folder across upgrades; deleting a data disk/snapshot loses
   that guest's state.
-- **Not in the zip:** `tools/pcdump` (separate in-guest crate, not part
-  of the main binary — [development.md repo layout](development.md#repo-layout)),
+- **Not in the zip:** `tools/pcdump` and `tools/guest-tools` (separate
+  in-guest crates, not part of the main binary —
+  [development.md repo layout](development.md#repo-layout)),
   any QEMU/adb binaries, any guest ISO or FGO data, and any real
   `images/` content from the build machine.
 - **Documented install instruction:** "Extract to a writable folder

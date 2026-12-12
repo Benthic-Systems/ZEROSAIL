@@ -381,6 +381,9 @@ summary and the details not restated there:
 - **`tools/pcdump` SEIZE sampler:** `pcdump <pid> [samples] [delay_ms]`
   samples RIP/SP/BP + stack via ptrace; `fgo-test` pulls its samples to
   `images/fgo-test/fgo-pc.txt`.
+- **`tools/guest-tools` in-guest helpers:** `census-cap` / `dso-attr`
+  (static musl binary pushed to `/data/local/tmp/`); build recipe in
+  [diagnostics.md](diagnostics.md#build-guest-tools).
 - **smaps captures:** `fgo-test` records `fgo-smaps-<label>.txt` /
   `fgo-maps-<label>.txt` at 45 s, each drive tap, and late rounds
   (needs adb root or a permissive guest).

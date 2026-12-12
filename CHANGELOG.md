@@ -148,8 +148,9 @@ release packaging (icon, installer) is planned but undecided; see
     `--bin`/`--sub-bin`/`--top`/`--min-cum` and `--csv`; the
     `measure-fps` summary block is pinned to a Python-generated
     reference in a unit test (only the header names the subcommand).
-  - `scripts/census-cap.sh` and `scripts/dso-attr.sh` stay shell:
-    they run inside Android, where no Rust toolchain exists.
+  - `scripts/census-cap.sh` and `scripts/dso-attr.sh` stayed shell at
+    this point (they run inside Android); both are now ported to the
+    in-guest Rust `tools/guest-tools` crate (see below).
   - Review follow-up: `--bin 0`/`--sub-bin 0` are rejected instead of
     dividing by zero; `measure-fps` installs a Ctrl-C handler (first
     event finishes the partial summary and exits 130, second
@@ -159,6 +160,22 @@ release packaging (icon, installer) is planned but undecided; see
     `--flag=value` and `-h/--help` work on the new subcommands; and
     the burst/screendump-fallback and watch-boot poll loop are tested
     against a fake QMP server / fake adb (no QEMU or adb spawned).
+
+- **In-guest Rust tools (`tools/guest-tools`, 2026-12-12)**
+  - The last two shell helpers are ported to one Rust binary that runs
+    *inside* Android: `zero-sail-guest-tools census-cap` (was
+    `scripts/census-cap.sh`) and `zero-sail-guest-tools dso-attr` (was
+    `scripts/dso-attr.sh`). No adb wrapper and no `cargo run` on the
+    device: `census-cap` captures the BLAST `--latency` ring, pre/post
+    screencaps, the head-ordered `top -H` census and the
+    meminfo/vmstat/HWC footer; `dso-attr` drives
+    `/data/local/tmp/stc/pcdump` and attributes the dump with the same
+    `pcattr` core as `zero-sail attribute-pcdump` (shared by path, not
+    duplicated).
+  - Cross-built as a static x86_64 Linux musl binary from Windows
+    (`rustup target add x86_64-unknown-linux-musl`; `rust-lld` linker)
+    and pushed to `/data/local/tmp/`. The `.sh` originals stay until
+    the guest binaries are verified on-device.
 
 - **Snapshot flags**
   - `--snapshot-after-boot <tag>` and `--loadvm <tag>`: internal

@@ -8,9 +8,11 @@
 //! | `parse-anim` | SurfaceFlinger `--latency` ring captures → frame-interval/FPS stats |
 //! | `attribute-pcdump` | pcdump RIP attribution to DSOs + hot-region histograms |
 //!
-//! The guest-side shell helpers (`scripts/census-cap.sh`,
-//! `scripts/dso-attr.sh`) stay shell: they run inside Android, where no
-//! Rust toolchain exists.
+//! In-guest equivalents of the old shell helpers live in the separate
+//! `tools/guest-tools` crate (`census-cap`, `dso-attr`): it includes
+//! [`pcattr`] by path and cross-builds as a static musl binary for
+//! Android. The `scripts/*.sh` originals stay until the guest binaries
+//! are verified on-device.
 //!
 //! The `.py` originals stay in the tree until the ports are verified
 //! against recorded captures (parity checked on the sample data in the
@@ -19,7 +21,10 @@
 pub mod attribute_pcdump;
 pub mod measure_fps;
 pub mod parse_anim;
+pub mod pcattr;
 pub mod watch_boot;
+
+pub use pcattr::{py_str_repr, split_flag};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -155,49 +160,10 @@ pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Split an argparse-style `--flag=value` argument into
-/// `("--flag", Some("value"))`; anything else (including a bare
-/// `--flag`) is returned unchanged with `None`. Positional arguments
-/// containing `=` are left alone (only `--` flags split).
-pub fn split_flag(arg: &str) -> (&str, Option<&str>) {
-    match arg.split_once('=') {
-        Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
-        _ => (arg, None),
-    }
-}
-
 /// Lowercase hex of a byte slice (measure-fps hashes print lowercase,
 /// unlike the uppercase checkpoint records).
 pub fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Python `repr(str)` for the simple ASCII values the tools log
-/// (`'1'`, `''`): single quotes with backslash escaping.
-pub fn py_str_repr(s: &str) -> String {
-    let mut out = String::from("'");
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            _ => out.push(c),
-        }
-    }
-    out.push('\'');
-    out
-}
-
-/// Python `repr(float)` shape for CSV cells: shortest round-trip
-/// digits, but integral values keep a `.0` (`50.0`, not `50`).
-pub fn py_float_repr(x: f64) -> String {
-    if x.is_finite() && x == x.trunc() {
-        format!("{x:.1}")
-    } else {
-        format!("{x}")
-    }
 }
 
 #[cfg(windows)]
@@ -293,8 +259,8 @@ mod tests {
         assert_eq!(py_str_repr("1"), "'1'");
         assert_eq!(py_str_repr(""), "''");
         assert_eq!(py_str_repr("a'b"), "'a\\'b'");
-        assert_eq!(py_float_repr(50.0), "50.0");
-        assert_eq!(py_float_repr(33.33), "33.33");
+        assert_eq!(pcattr::py_float_repr(50.0), "50.0");
+        assert_eq!(pcattr::py_float_repr(33.33), "33.33");
     }
 
     #[test]
