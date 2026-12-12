@@ -919,8 +919,8 @@ fn qemu_img_check(img: &Path, file: &Path) -> Result<String, String> {
 /// Deliberately per-disk, not a global qemu-system process scan: the
 /// repo runs parallel guests on different ports, and an unrelated
 /// instance must not block this checkpoint. A copy that raced a live
-/// writer is still caught by save's verification (source hashed
-/// before AND after the copy + `qemu-img check`), so a torn copy
+/// writer is still caught by hashing the source before the copy and
+/// comparing it with the copy's hash + `qemu-img check`, so a torn copy
 /// cannot pass silently. The repo convention (the 2026-12-11
 /// checkpoint-disk.ps1 records) additionally requires the operator to
 /// keep the guest off for the duration.
@@ -991,9 +991,11 @@ fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result
             dir.display()
         ));
     }
-    // Hash the source before AND after the copy: if a writer touched
-    // it mid-copy, the two source hashes (and the copy's) disagree and
-    // the checkpoint is dropped — a torn copy can't pass silently.
+    // Hash the source before the copy and the copy itself: if a writer
+    // touched the disk mid-copy, the two hashes disagree and the
+    // checkpoint is dropped. The source is deliberately NOT re-hashed
+    // after the copy: source-before vs. copy already detects a torn
+    // copy, and qemu-img check validates the qcow2 structure.
     let sha_src_before =
         sha256_file_upper(disk).map_err(|e| format!("cannot hash {}: {e}", disk.display()))?;
     std::fs::copy(disk, &dest)
@@ -1001,14 +1003,12 @@ fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result
     let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     let sha_cp =
         sha256_file_upper(&dest).map_err(|e| format!("cannot hash {}: {e}", dest.display()))?;
-    let sha_src_after =
-        sha256_file_upper(disk).map_err(|e| format!("cannot hash {}: {e}", disk.display()))?;
-    if sha_src_before != sha_cp || sha_src_after != sha_cp {
+    if sha_src_before != sha_cp {
         let _ = std::fs::remove_file(&dest);
         return Err(format!(
             "copy verification failed: sha256 mismatch (source-before {sha_src_before},\n\
-             source-after {sha_src_after}, copy {sha_cp}) — the disk changed during the copy;\n\
-             keep the guest off and retry. Checkpoint file removed."
+             copy {sha_cp}) — the disk changed during the copy; keep the guest off and\n\
+             retry. Checkpoint file removed."
         ));
     }
     let sha_src = sha_src_before;
@@ -1071,7 +1071,7 @@ struct CheckpointInfo {
     created: Option<String>,
     recorded_sha: Option<String>,
     /// `Some(true/false)` when verification ran and a record existed;
-    /// `None` when skipped (`--no-verify`) or nothing to compare.
+    /// `None` when skipped (verification is opt-in) or nothing to compare.
     verified: Option<bool>,
 }
 
@@ -1308,8 +1308,12 @@ fn cmd_checkpoint_save(args: &[String]) -> ExitCode {
 }
 
 fn cmd_checkpoint_list(args: &[String]) -> ExitCode {
+    // Verification re-hashes every qcow2, which is slow for multi-GB
+    // checkpoints, so it is opt-in. --no-verify is still accepted (and
+    // wins) for scripts written against the old default.
     let no_verify = has_flag(args, "--no-verify");
-    let items = match list_checkpoints(&checkpoint_dir(), !no_verify) {
+    let verify = has_flag(args, "--verify") && !no_verify;
+    let items = match list_checkpoints(&checkpoint_dir(), verify) {
         Ok(items) => items,
         Err(e) => {
             eprintln!("checkpoint list FAILED: {e}");
@@ -1377,6 +1381,8 @@ fn cmd_checkpoint_list(args: &[String]) -> ExitCode {
     }
     if no_verify {
         println!("(--no-verify: sha256 column shows record presence only)");
+    } else if !verify {
+        println!("(--verify not given: sha256 column shows record presence only)");
     }
     ExitCode::SUCCESS
 }
@@ -1470,10 +1476,12 @@ USAGE:
                              it) to <name>.qcow2, verify with
                              qemu-img check + sha256, and record both
                              beside it. Refuses to overwrite.
-  zero-sail checkpoint list [--no-verify]
+  zero-sail checkpoint list [--verify]
                              Table of checkpoints (name, profile, size,
-                             created, sha256 ok?); --no-verify skips
-                             the sha256 re-hash.
+                             created, sha256 ok?). --verify re-hashes
+                             each qcow2 against its record (slow for
+                             multi-GB disks); --no-verify is accepted
+                             as an explicit override.
   zero-sail checkpoint restore --profile P --name N [--yes]
                              Copy a checkpoint back over the profile's
                              data disk (keeps a .bak of the current

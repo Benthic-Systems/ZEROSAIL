@@ -36,6 +36,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Everything needed to build one QEMU command line (see `build_args`):
@@ -521,6 +522,9 @@ pub struct QemuInfo {
     pub version_line: String,
 }
 
+/// Probe one candidate's `--version`. Only reached through the memoized
+/// `locate_qemu`/`locate_adb` below, so each candidate is probed at most
+/// once per process.
 fn version_of(candidate: &Path) -> Option<String> {
     let mut cmd = Command::new(candidate);
     cmd.arg("--version");
@@ -543,7 +547,14 @@ fn version_of(candidate: &Path) -> Option<String> {
 /// PATH, then well-known installs (`C:\Program Files\qemu\...` on
 /// Windows; `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin` elsewhere).
 /// The first candidate whose `--version` succeeds wins; `None` if none do.
+/// Memoized: the probe is done at most once per process.
+static QEMU_INFO: OnceLock<Option<QemuInfo>> = OnceLock::new();
+
 pub fn locate_qemu() -> Option<QemuInfo> {
+    QEMU_INFO.get_or_init(probe_qemu).clone()
+}
+
+fn probe_qemu() -> Option<QemuInfo> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     for var in ["ZERO_SAIL_QEMU", "FGO_EMU_QEMU"] {
@@ -1377,7 +1388,14 @@ pub(crate) fn run_with_timeout(
 /// `Google.PlatformTools*` package under
 /// `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...\platform-tools\`. The
 /// first candidate whose `--version` succeeds wins; `None` if none do.
+/// Memoized: the probe is done at most once per process.
+static ADB_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
 pub fn locate_adb() -> Option<PathBuf> {
+    ADB_PATH.get_or_init(probe_adb).clone()
+}
+
+fn probe_adb() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     for var in ["ZERO_SAIL_ADB", "FGO_EMU_ADB"] {
         if let Ok(p) = std::env::var(var) {
