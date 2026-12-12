@@ -27,6 +27,15 @@
 #          is replayed as a touch drag, never a mouse/scroll event. Wheel down
 #          moves content up = finger up.
 #
+# ROBUSTNESS (2026-12-12): the window handle has ONE source of truth
+# (Set-QemuWindow) shared by the hook, the pump and the coordinate mapper,
+# so they can never disagree after a QEMU restart. The pump logs a 15 s
+# heartbeat and re-installs the hook when the mouse moved but the hook saw
+# no event, so a silently removed WH_MOUSE_LL hook can never leave an empty
+# log again. A named mutex stops a second instance from shadowing this one
+# in the hook chain, and the process is DPI-aware so hook (physical screen)
+# and client coordinates agree at any display scaling.
+#
 # A one-time grab release is still attempted at startup (in case the window
 # was grabbed before the bridge started); the swallow keeps it released
 # afterwards. If the very first clicks still read center, press Ctrl+Alt+G
@@ -50,6 +59,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
 using System.Text;
+using System.Threading;
+using System.Diagnostics;
 
 public static class WinBridge {
     [StructLayout(LayoutKind.Sequential)]
@@ -81,6 +92,11 @@ public static class WinBridge {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int EnumWindows(EnumWindowsProc proc, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     public const int WH_MOUSE_LL = 14;
@@ -91,10 +107,12 @@ public static class WinBridge {
     public const int WM_MBUTTONDOWN = 0x0207;
     public const int WM_MBUTTONUP   = 0x0208;
     public const int WM_MOUSEWHEEL = 0x020A;
+    public const int WM_LBUTTONDBLCLK = 0x0203;
     public const uint PM_REMOVE = 0x0001;
 
     public static readonly ConcurrentQueue<int[]> Clicks = new ConcurrentQueue<int[]>();
     public static IntPtr QemuHwnd = IntPtr.Zero;   // set by startup/pump; read by the hook
+    public static long EventsSeen = 0;             // every mouse event the hook received (liveness probe)
     private static HookProc _proc;
     private static IntPtr _hook = IntPtr.Zero;
 
@@ -113,15 +131,16 @@ public static class WinBridge {
 
     private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
         if (nCode >= 0) {
+            Interlocked.Increment(ref EventsSeen);
             int msg = (int)wParam;
-            if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
+            if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_LBUTTONUP ||
                 msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
                 msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP) {
                 MSLLHOOKSTRUCT d = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 if (IsInsideQemuClient(d.pt.X, d.pt.Y)) {
                     // kind: 0 = left press, 1 = left release; aux = tick time.
                     // The pump pairs press/release into tap/swipe/hold.
-                    if (msg == WM_LBUTTONDOWN) {
+                    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
                         Clicks.Enqueue(new int[] { d.pt.X, d.pt.Y, (int)d.time, 0 });
                     } else if (msg == WM_LBUTTONUP) {
                         Clicks.Enqueue(new int[] { d.pt.X, d.pt.Y, (int)d.time, 1 });
@@ -159,6 +178,44 @@ public static class WinBridge {
     public static void Uninstall() {
         if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
     }
+    public static IntPtr Reinstall() {
+        // Windows silently removes a WH_MOUSE_LL hook whose callback misses
+        // LowLevelHooksTimeout (the pump thread stalled under memory pressure,
+        // etc). There is no API to query a hook's liveness, so the pump's
+        // watchdog calls this when the mouse moved but the hook saw nothing
+        // since the last heartbeat. Install the new hook BEFORE unhooking the
+        // old one: unhooking first leaves a gap where a click reaches QEMU
+        // and can engage its pointer grab.
+        IntPtr old = _hook;
+        IntPtr fresh = Install();          // overwrites _hook
+        if (fresh == IntPtr.Zero) { _hook = old; return IntPtr.Zero; }
+        if (old != IntPtr.Zero) UnhookWindowsHookEx(old);
+        return fresh;
+    }
+    public static bool EnableDpi() {
+        // Hook coordinates are physical screen px, but an unaware
+        // powershell.exe gets virtualized client metrics under display
+        // scaling: taps drift toward the bottom-right and edge points fall
+        // outside the rect and are dropped. PMv2 first, legacy fallback.
+        try { return SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero; }
+        catch { return SetProcessDPIAware(); }
+    }
+    public static void StartDetached(string file, string[] args) {
+        // Fast, fire-and-forget child process. Keeps the pump thread (the one
+        // that services the LL hook) out of PowerShell's Start-Process
+        // overhead. The child inherits our std handles, so adb errors still
+        // land in the bridge log.
+        StringBuilder sb = new StringBuilder();
+        foreach (string a in args) {
+            if (sb.Length > 0) sb.Append(' ');
+            if (a.IndexOf(' ') >= 0) sb.Append('"').Append(a.Replace("\"", "\\\"")).Append('"');
+            else sb.Append(a);
+        }
+        ProcessStartInfo psi = new ProcessStartInfo(file, sb.ToString());
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        Process.Start(psi);
+    }
 }
 "@
 
@@ -171,14 +228,35 @@ function Find-QemuWindow {
         $title = $sb.ToString()
         if ($title -and [WinBridge]::IsWindowVisible($hWnd) -and
             $title.StartsWith($script:TitlePattern, [StringComparison]::OrdinalIgnoreCase)) {
-            $script:foundHwnd = $hWnd
-            return $false
+            # A title prefix can collide (e.g. a console titled "QEMU ..."):
+            # only accept a window owned by a qemu-system-* process.
+            $procId = [uint32]0
+            [void][WinBridge]::GetWindowThreadProcessId($hWnd, [ref]$procId)
+            $pname = ''
+            try { $pname = (Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch {}
+            if ($pname -like 'qemu-system-*') {
+                $script:foundHwnd = $hWnd
+                return $false
+            }
         }
         return $true
     }
     [void][WinBridge]::EnumWindows($cb, [IntPtr]::Zero)
     if ($script:foundHwnd) { return $script:foundHwnd }
     return [IntPtr]::Zero
+}
+
+function Set-QemuWindow {
+    # Single source of truth for the QEMU window handle. The hook, the pump
+    # and the coordinate mapper must never disagree: a stale handle here is
+    # SILENT - the hook keeps swallowing clicks, Convert-ScreenToGuest returns
+    # $null for every event and the pump skips them without logging. That is
+    # exactly the "input dead, empty log" failure after a QEMU restart (the
+    # window is recreated, the pump re-finds it for the hook, but the mapper
+    # kept the startup snapshot).
+    param([IntPtr]$h)
+    $script:hwnd = $h
+    [WinBridge]::QemuHwnd = $h
 }
 
 function Get-GuestSize {
@@ -228,9 +306,13 @@ function Convert-ScreenToGuest {
     [void][WinBridge]::GetClientRect($script:hwnd, [ref]$cliRect)
     $cw = $cliRect.Right - $cliRect.Left
     $ch = $cliRect.Bottom - $cliRect.Top
-    if ($pt.X -lt 0 -or $pt.X -ge $cw -or $pt.Y -lt 0 -or $pt.Y -ge $ch -or $cw -le 0 -or $ch -le 0) { return $null }
-    $fx = $pt.X / $cw
-    $fy = $pt.Y / $ch
+    if ($cw -le 0 -or $ch -le 0) { return $null }
+    # Clamp instead of dropping: a drag released outside the window must
+    # land on the nearest edge, not collapse to a same-point swipe.
+    $px = [Math]::Max(0, [Math]::Min($cw - 1, $pt.X))
+    $py = [Math]::Max(0, [Math]::Min($ch - 1, $pt.Y))
+    $fx = $px / $cw
+    $fy = $py / $ch
     $gx = [Math]::Max(0, [Math]::Min($guest.W - 1, [int][Math]::Round($fx * $guest.W)))
     $gy = [Math]::Max(0, [Math]::Min($guest.H - 1, [int][Math]::Round($fy * $guest.H)))
     return @{ Gx = $gx; Gy = $gy }
@@ -239,6 +321,23 @@ function Convert-ScreenToGuest {
 if (-not (Test-Path $Adb)) {
     Write-Error "adb not found at $Adb (pass -Adb ...)"
 }
+
+# Single-instance guard: two bridges shadow each other in the LL hook chain
+# (the newest swallows first), which shows up as "alive but silent" input
+# plus the PID churn seen in earlier logs. Local\ needs no admin rights and
+# is per-session. Taken BEFORE the 300 s adb wait so a duplicate exits early.
+$mutexName = "Local\zero-sail-mouse-bridge"
+$mutexOwned = $false
+$mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$mutexOwned)
+if (-not $mutexOwned) {
+    try { $mutexOwned = $mutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] { $mutexOwned = $true }  # previous instance died
+    if (-not $mutexOwned) {
+        Write-Host "mouse-bridge: another instance holds $mutexName - exiting"
+        exit 0
+    }
+}
+Write-Host "mouse-bridge: pid=$PID holds $mutexName"
 # Patient startup: the bridge may be launched before the guest is up (or
 # before a VM restart) - retry the size query, and the pump's window
 # re-find handles a window that appears later. One resident bridge can
@@ -297,9 +396,12 @@ function Focus-Qemu {
 
 # Find the window and publish its hwnd to the hook BEFORE installing, so the
 # very first swallowed click is evaluated against the right window.
+Write-Host ("mouse-bridge: pid={0} started {1}" -f $PID, (Get-Date -Format "yyyy-MM-dd HH:mm:ss"))
+# DPI awareness before any window metric is read: the LL hook reports
+# physical pixels while an unaware process gets virtualized client rects.
+[void][WinBridge]::EnableDpi()
 $hwnd = Find-QemuWindow
-$script:hwnd = $hwnd
-[WinBridge]::QemuHwnd = $hwnd
+Set-QemuWindow $hwnd
 if ($hwnd -eq [IntPtr]::Zero) {
     Write-Host "mouse-bridge: WARNING - no QEMU window at startup; the pump will keep retrying"
 } else {
@@ -332,6 +434,12 @@ $scrollAccum = 0          # wheel delta units accumulated since last flush
 $scrollDirty = $false
 $scrollPos = @(0, 0)      # screen px of the latest wheel event
 $msg = New-Object WinBridge+MSG
+$lastHb = [Environment]::TickCount64
+$lastEvents = [WinBridge]::EventsSeen
+$lastCursor = New-Object WinBridge+POINT
+[void][WinBridge]::GetCursorPos([ref]$lastCursor)
+$lastCursorX = $lastCursor.X
+$lastCursorY = $lastCursor.Y
 
 try {
     while ($true) {
@@ -346,11 +454,11 @@ try {
         $ev = $null
         while ([WinBridge]::Clicks.TryDequeue([ref]$ev)) {
             $c = $ev
-            if ($hwnd -eq [IntPtr]::Zero) { $hwnd = Find-QemuWindow; [WinBridge]::QemuHwnd = $hwnd }
-            if ($hwnd -eq [IntPtr]::Zero) { continue }
+            if ($hwnd -eq [IntPtr]::Zero) { $hwnd = Find-QemuWindow; Set-QemuWindow $hwnd }
+            if ($hwnd -eq [IntPtr]::Zero) { $press = $null; continue }
             if (-not [WinBridge]::IsWindowVisible($hwnd)) {
-                $hwnd = Find-QemuWindow; [WinBridge]::QemuHwnd = $hwnd
-                if ($hwnd -eq [IntPtr]::Zero) { continue }
+                $hwnd = Find-QemuWindow; Set-QemuWindow $hwnd
+                if ($hwnd -eq [IntPtr]::Zero) { $press = $null; continue }
             }
             # The hook swallowed this event, so Windows never activated the
             # window; re-create click-to-focus (no-op if already focused).
@@ -374,11 +482,25 @@ try {
             $press = $null
             if (-not $p) { continue }
             $a = Convert-ScreenToGuest $p.X $p.Y
+            if (-not $a) {
+                # The window may have been recreated since the last pump
+                # check (QEMU restart): re-find and retry once before
+                # dropping the gesture.
+                $hwnd = Find-QemuWindow; Set-QemuWindow $hwnd
+                $a = Convert-ScreenToGuest $p.X $p.Y
+            }
             if (-not $a) { continue }
             $b = Convert-ScreenToGuest $c[0] $c[1]
             if (-not $b) { $b = $a }
             $movedHost = [Math]::Max([Math]::Abs($c[0] - $p.X), [Math]::Abs($c[1] - $p.Y))
-            $durMs = [int]$c[2] - [int]$p.T
+            # d.time is ms-since-boot truncated to int: the raw difference can
+            # go negative across the 49.7-day uint wrap.
+            $durMs = [int64]$c[2] - [int64]$p.T
+            if ($durMs -lt 0) { $durMs += 4294967296 }
+            # A press that never paired (window loss, swallow gap) must not
+            # consume the next unrelated release: hold gestures clamp at
+            # 3000 ms, so anything beyond 5 s is stale.
+            if ($durMs -lt 0 -or $durMs -gt 5000) { continue }
             if ($movedHost -ge 8) {
                 # drag -> touch swipe (duration = hold time, clamped)
                 $dur = [Math]::Max(30, [Math]::Min(2000, $durMs))
@@ -386,10 +508,10 @@ try {
                 if ($DryRun) {
                     Write-Host ("[dry] swipe #{0} guest({1},{2})->({3},{4}) {5}ms" -f $swipeNo, $a.Gx, $a.Gy, $b.Gx, $b.Gy, $dur)
                 } else {
-                    # async adb: Start-Process returns immediately so the pump
+                    # async adb: StartDetached returns immediately so the pump
                     # (and the LL hook it drives) is never stalled by the
                     # ~50-150 ms adb round trip.
-                    Start-Process -FilePath $Adb -ArgumentList @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($b.Gx)", "$($b.Gy)", "$dur") -NoNewWindow
+                    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($b.Gx)", "$($b.Gy)", "$dur"))
                     Write-Host ("swipe #{0} guest({1},{2})->({3},{4}) {5}ms" -f $swipeNo, $a.Gx, $a.Gy, $b.Gx, $b.Gy, $dur)
                 }
             } elseif ($durMs -ge 400) {
@@ -399,7 +521,7 @@ try {
                 if ($DryRun) {
                     Write-Host ("[dry] hold #{0} guest({1},{2}) {3}ms" -f $holdNo, $a.Gx, $a.Gy, $dur)
                 } else {
-                    Start-Process -FilePath $Adb -ArgumentList @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($a.Gx)", "$($a.Gy)", "$dur") -NoNewWindow
+                    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($a.Gx)", "$($a.Gy)", "$dur"))
                     Write-Host ("hold #{0} guest({1},{2}) {3}ms" -f $holdNo, $a.Gx, $a.Gy, $dur)
                 }
             } else {
@@ -407,7 +529,7 @@ try {
                 if ($DryRun) {
                     Write-Host ("[dry] tap #{0} guest({1},{2}) from screen({3},{4})" -f $tapNo, $a.Gx, $a.Gy, $c[0], $c[1])
                 } else {
-                    Start-Process -FilePath $Adb -ArgumentList @("-s", $AdbSerial, "shell", "input", "tap", "$($a.Gx)", "$($a.Gy)") -NoNewWindow
+                    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "tap", "$($a.Gx)", "$($a.Gy)"))
                     Write-Host ("tap #{0} guest({1},{2}) screen({3},{4})" -f $tapNo, $a.Gx, $a.Gy, $c[0], $c[1])
                 }
             }
@@ -431,7 +553,7 @@ try {
                 if ($DryRun) {
                     Write-Host ("[dry] scroll #{0} guest({1},{2})->({1},{3}) {4}ms" -f $scrollNo, $a.Gx, $a.Gy, $gy2, $dur)
                 } else {
-                    Start-Process -FilePath $Adb -ArgumentList @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($a.Gx)", "$gy2", "$dur") -NoNewWindow
+                    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "swipe", "$($a.Gx)", "$($a.Gy)", "$($a.Gx)", "$gy2", "$dur"))
                     Write-Host ("scroll #{0} guest({1},{2})->({1},{3}) {4}ms" -f $scrollNo, $a.Gx, $a.Gy, $gy2, $dur)
                 }
             }
@@ -445,7 +567,33 @@ try {
         # deadlock that made clicks do nothing.
         if (($hwnd -eq [IntPtr]::Zero) -or (-not [WinBridge]::IsWindowVisible($hwnd))) {
             $hwnd = Find-QemuWindow
-            [WinBridge]::QemuHwnd = $hwnd
+            Set-QemuWindow $hwnd
+        }
+
+        # Heartbeat + hook watchdog. A silently removed WH_MOUSE_LL hook used
+        # to leave NO trace at all (empty log, dead input). Log liveness every
+        # 15 s; if the session saw input activity but the hook saw no mouse
+        # event since the last beat, re-install the hook (there is no API to
+        # query a hook's liveness).
+        if (([Environment]::TickCount64 - $lastHb) -ge 15000) {
+            $events = [WinBridge]::EventsSeen
+            # Mouse activity only: GetLastInputInfo also counts KEYBOARD
+            # input, which caused false re-installs while typing.
+            $cur = New-Object WinBridge+POINT
+            $curOk = [WinBridge]::GetCursorPos([ref]$cur)
+            $moved = $curOk -and (($cur.X -ne $lastCursorX) -or ($cur.Y -ne $lastCursorY))
+            if ($moved -and ($events -eq $lastEvents)) {
+                $newHook = [WinBridge]::Reinstall()
+                if ($newHook -eq [IntPtr]::Zero) {
+                    Write-Host "mouse-bridge: WARN hook reinstall FAILED (SetWindowsHookExW)"
+                } else {
+                    Write-Host "mouse-bridge: hook re-installed (input activity but no hook events)"
+                }
+            }
+            Write-Host ("mouse-bridge: heartbeat hwnd={0} events={1} (+{2}) queue={3} taps={4} swipes={5} holds={6} scrolls={7}" -f $hwnd.ToInt64(), $events, ($events - $lastEvents), [WinBridge]::Clicks.Count, $tapNo, $swipeNo, $holdNo, $scrollNo)
+            $lastHb = [Environment]::TickCount64
+            $lastEvents = $events
+            if ($curOk) { $lastCursorX = $cur.X; $lastCursorY = $cur.Y }
         }
         } catch {
             Write-Host ("warn: pump error: " + $_.Exception.Message)
@@ -455,4 +603,6 @@ try {
 }
 finally {
     [WinBridge]::Uninstall()
+    if ($mutexOwned) { try { $mutex.ReleaseMutex() } catch {} }
+    if ($mutex) { $mutex.Dispose() }
 }
