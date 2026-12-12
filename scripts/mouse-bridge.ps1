@@ -352,8 +352,6 @@ if (-not $guest) {
     Write-Error "could not query guest screen size via adb ($AdbSerial) within 300s; is the VM up?"
 }
 if ($guestWaitS -gt 0) { Write-Host "mouse-bridge: guest size acquired after ${guestWaitS}s" }
-# adb is connected now: open the persistent tap shell.
-Start-AdbShell
 
 function Test-Grabbed {
     if ($script:hwnd -eq [IntPtr]::Zero) { return $false }
@@ -438,6 +436,11 @@ function Send-Tap([int]$gx, [int]$gy) {
     }
     [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "tap", "$gx", "$gy"))
 }
+
+# adb is connected and the functions exist now: open the persistent tap shell.
+# (This call MUST stay after Start-AdbShell's definition - PowerShell executes
+# top-to-bottom, and an earlier call site caused a live CommandNotFoundException.)
+Start-AdbShell
 
 # Find the window and publish its hwnd to the hook BEFORE installing, so the
 # very first swallowed click is evaluated against the right window.
