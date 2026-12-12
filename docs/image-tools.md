@@ -76,10 +76,11 @@ Two modes, with different guarantees:
   content digest). Not preserved: xattrs (incl. SELinux labels), file
   timestamps, inode numbers, the original ext4 feature set/UUID and
   device nodes (recorded in the manifest, skipped with a note). Output
-  defaults to `<img>.new`; `--size` overrides the target size (default:
-  the input image's size). Every rebuild is verified by re-reading it and
-  diffing the manifest (`--no-verify` skips that, at the cost of the
-  guarantee).
+  defaults to `<img>.new`; `--size` pins the exact image size (the writer
+  fails cleanly if the tree does not fit), otherwise the size is the
+  larger of the input image and fstool's conservative plan. Every rebuild
+  is verified by re-reading it and diffing the manifest (`--no-verify`
+  skips that, at the cost of the guarantee).
 * **in place** (`--in-place`): copies the image to `<img>.custom` (or
   `--out`) and overwrites only *existing* regular files and symlinks
   whose new content fits the blocks already allocated to them (same or

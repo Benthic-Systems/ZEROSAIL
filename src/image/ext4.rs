@@ -246,6 +246,9 @@ pub(crate) struct Ext4Inode {
     pub size: u64,
     pub links: u16,
     pub flags: u32,
+    /// i_blocks (in 512-byte units, or fs blocks with huge_file) - a fast
+    /// symlink has none.
+    pub blocks: u32,
     pub block: [u8; 60],
     /// Byte offset of this inode on disk (for in-place field updates).
     pub inode_off: u64,
@@ -411,6 +414,7 @@ impl Ext4Reader {
             size: size_lo | (size_hi << 32),
             links: le16(&raw, 26),
             flags: le32(&raw, 32),
+            blocks: le32(&raw, 28),
             block,
             inode_off: off,
         })
@@ -610,7 +614,7 @@ impl Ext4Reader {
     }
 
     pub(crate) fn symlink_target(&mut self, inode: &Ext4Inode) -> Result<Vec<u8>, String> {
-        if inode.size < 60 && inode.flags & EXTENTS_FL == 0 {
+        if inode.size < 60 && inode.blocks == 0 {
             Ok(inode.block[..inode.size as usize].to_vec())
         } else {
             self.read_small(inode, 4096)
@@ -882,7 +886,7 @@ impl Ext4Reader {
             let inode = self.read_inode(ino)?;
             match (e.kind, inode.kind()) {
                 (EntryKind::Symlink, EntryKind::Symlink) => {
-                    if new_size <= 60 && inode.flags & EXTENTS_FL == 0 {
+                    if new_size <= 60 && inode.blocks == 0 {
                         plans.push((e.clone(), Plan::Data { ino, new_size, fast_symlink: true }));
                     } else if self.fits(&inode, new_size)? {
                         plans.push((e.clone(), Plan::Data { ino, new_size, fast_symlink: false }));
@@ -908,6 +912,18 @@ impl Ext4Reader {
             .iter()
             .filter(|(_, p)| matches!(p, Plan::Unsupported(_)))
             .count();
+        if unsupported > 0 {
+            let mut reasons: std::collections::BTreeMap<String, u64> =
+                std::collections::BTreeMap::new();
+            for (_, p) in &plans {
+                if let Plan::Unsupported(why) = p {
+                    *reasons.entry(why.clone()).or_insert(0) += 1;
+                }
+            }
+            for (why, n) in reasons {
+                eprintln!("  in-place unsupported x{n}: {why}");
+            }
+        }
         if unsupported > 0 && !allow_partial {
             let lines: Vec<String> = plans
                 .iter()

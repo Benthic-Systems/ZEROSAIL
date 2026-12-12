@@ -241,34 +241,36 @@ fn cmd_unpack(args: &[String]) -> Result<(), String> {
     if let Some(img) = flag_value(args, "--img") {
         img_path = PathBuf::from(img);
     } else {
-        let (sfs_path, offset, keep_sfs_to): (PathBuf, u64, Option<PathBuf>) =
-            if let Some(iso) = flag_value(args, "--iso") {
-                let iso = PathBuf::from(iso);
-                let mut r = iso::IsoReader::open(&iso)?;
-                let e = r.lookup("system.sfs")?;
-                if e.is_dir {
-                    return Err(format!("/system.sfs is a directory in {}", iso.display()));
-                }
-                let keep_to = if keep { Some(out.join("system.sfs")) } else { None };
-                if let Some(p) = &keep_to {
-                    refuse_existing(p, force)?;
-                    let mut w = File::create(p)
-                        .map_err(|err| format!("cannot create {}: {err}", p.display()))?;
-                    r.copy_file(&e, &mut w)?;
-                    println!("  wrote {} ({} bytes)", p.display(), e.size);
-                }
-                (iso, e.extent * iso::ISO_SECTOR, keep_to)
-            } else {
-                let sfs = PathBuf::from(flag_value(args, "--sfs").unwrap());
-                let keep_to = if keep { Some(out.join("system.sfs")) } else { None };
-                if let Some(p) = &keep_to {
-                    refuse_existing(p, force)?;
-                    copy_stream(&sfs, p)?;
-                    println!("  wrote {} ({} bytes)", p.display(), fs::metadata(p).map(|m| m.len()).unwrap_or(0));
-                }
-                (sfs, 0, keep_to)
-            };
-        let _ = keep_sfs_to;
+        let (sfs_path, offset): (PathBuf, u64) = if let Some(iso) = flag_value(args, "--iso") {
+            let iso = PathBuf::from(iso);
+            let mut r = iso::IsoReader::open(&iso)?;
+            let e = r.lookup("system.sfs")?;
+            if e.is_dir {
+                return Err(format!("/system.sfs is a directory in {}", iso.display()));
+            }
+            if keep {
+                let p = out.join("system.sfs");
+                refuse_existing(&p, force)?;
+                let mut w =
+                    File::create(&p).map_err(|err| format!("cannot create {}: {err}", p.display()))?;
+                r.copy_file(&e, &mut w)?;
+                println!("  wrote {} ({} bytes)", p.display(), e.size);
+            }
+            (iso, e.extent * iso::ISO_SECTOR)
+        } else {
+            let sfs = PathBuf::from(flag_value(args, "--sfs").unwrap());
+            if keep {
+                let p = out.join("system.sfs");
+                refuse_existing(&p, force)?;
+                copy_stream(&sfs, &p)?;
+                println!(
+                    "  wrote {} ({} bytes)",
+                    p.display(),
+                    fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
+                );
+            }
+            (sfs, 0)
+        };
         let fs_reader = squash::open_at(&sfs_path, offset)?;
         let node = squash::find(&fs_reader, "system.img")
             .ok_or_else(|| format!("no system.img inside the SquashFS of {}", sfs_path.display()))?;
@@ -320,6 +322,7 @@ fn build_ext4(
     entries: &[TreeEntry],
     out: &Path,
     min_size: u64,
+    exact_size: bool,
     label: &str,
 ) -> Result<u64, String> {
     use fstool::block::FileBackend;
@@ -344,7 +347,11 @@ fn build_ext4(
     }
     let mut opts = plan.to_format_opts();
     let min_blocks = (min_size / block_size as u64) as u32;
-    if opts.blocks_count < min_blocks {
+    if exact_size {
+        // An explicit --size is the contract: write exactly that geometry
+        // (the ext writer fails cleanly if the tree does not fit).
+        opts.blocks_count = min_blocks;
+    } else if opts.blocks_count < min_blocks {
         opts.blocks_count = min_blocks;
     }
     opts.mtime = 0;
@@ -515,19 +522,19 @@ fn cmd_apply(args: &[String]) -> Result<(), String> {
             return Err("refusing to overwrite the input image; pass --out with a new path".to_string());
         }
         refuse_existing(&out, force)?;
-        let min_size = flag_value(args, "--size")
-            .and_then(|v| v.parse::<u64>().ok())
+        let size_arg = flag_value(args, "--size").and_then(|v| v.parse::<u64>().ok());
+        let min_size = size_arg
             .or_else(|| fs::metadata(&img).ok().map(|m| m.len()))
             .unwrap_or(0);
         let label = flag_value(args, "--label").unwrap_or("system");
         println!(
-            "  rebuilding ext4 from {} ({} entries, min size {} bytes) -> {}",
+            "  rebuilding ext4 from {} ({} entries, {} bytes) -> {}",
             tree.display(),
             entries.len(),
-            min_size,
+            if size_arg.is_some() { format!("exact size {min_size}") } else { format!("min size {min_size}") },
             out.display()
         );
-        let size = build_ext4(&tree, &entries, &out, min_size, label)?;
+        let size = build_ext4(&tree, &entries, &out, min_size, size_arg.is_some(), label)?;
         println!("  wrote {} ({size} bytes)", out.display());
         if !has_flag(args, "--no-verify") {
             let mut r = Ext4Reader::open(&out)?;
@@ -824,7 +831,7 @@ mod tests {
         let tree = dir.join("tree");
         let entries = make_tree(&tree);
         let img = dir.join("system.img");
-        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, "test").unwrap();
+        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, false, "test").unwrap();
         assert!(fs::metadata(&img).unwrap().len() >= 8 * 1024 * 1024);
 
         let mut r = Ext4Reader::open(&img).unwrap();
@@ -845,7 +852,7 @@ mod tests {
         let tree = dir.join("tree");
         let entries = make_tree(&tree);
         let img = dir.join("system.img");
-        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, "test").unwrap();
+        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, false, "test").unwrap();
 
         // Change one file (smaller), one file (same size), add one file.
         let app2 = b"#!/bin/sh\necho v2\n".to_vec();
@@ -909,7 +916,7 @@ mod tests {
         let tree = dir.join("tree");
         let entries = make_tree(&tree);
         let img = dir.join("system.img");
-        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, "test").unwrap();
+        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, false, "test").unwrap();
 
         let sfs = dir.join("system.sfs");
         squash::write_sfs(&sfs, &img).unwrap();
