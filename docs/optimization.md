@@ -299,8 +299,9 @@ The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11
 research report ranked the next candidates for getting from the
 ~0.7 sampled FPS TCG baseline toward playable. None of the guest-tuple
 entries below (P1–P9) is adopted yet (P1 tested 2026-12-11, negative;
-P8 tested 2026-12-12 — battle-dwell parity at 30.57 FPS,
-attack-animation measurement pending; the harness boot-speedup patch
+P8 tested 2026-12-12 — battle-dwell parity at 30.57 FPS, animation
+window not captured for the ssd=off variable (the 2026-12-12 field log
+below measures animation on the ssd-on VirGL route); the harness boot-speedup patch
 noted next is in tree, commit `f1b8c12`) — they are proposals to
 test one variable at a time, in rank order, with the same
 single-variable discipline as Phase 1. Gain figures in the report
@@ -339,7 +340,7 @@ established or locally verified fix.
 | P1 | Post-fix QEMU binary via `ZERO_SAIL_QEMU` for Bliss16 WHPX + F16C | The two commits above fix WHPX XSAVE get/set and CPUID[0xD] size reporting that make XSAVE/VEX models fail on 11.1.0–11.1.3; if Hyper-V then delivers the VEX F16C convert, `libndk_translation`'s hard `kHasF16C` check passes *and executes*. | **Tested 2026-12-11 — negative** (main-session live run; evidence `images/fgo-test-p1-weil/fgo-logcat-live.txt`): Weil `qemu-w64-setup-20261211` (self-reports QEMU 11.1.93 / v11.2.0-rc3-12140-g4b87b3e9ee; SHA-512 verified against publisher, installed side-by-side at `C:\qemu-weil12`, selected via `ZERO_SAIL_QEMU`) boots Bliss 16 WHPX (cpu `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+x2apic,+f16c,+xsave`, smp4/8192/q35) with no XSAVE VP-exit — only repeated `WHPX: Failed to set register 00002095, hr=c0350005` warnings — so the upstream XSAVE-state fix works for boot. But FGO still SIGILLs identically (`ndk_translation` init 20:20:05; `Cannot process signal 4` at `ConvertF16F32+15` 20:20:09; SIGABRT `UnityGfxDeviceW` ~5 s after Unity init): VEX F16C execution remains broken under WHPX on this Ryzen 5700X3D host, Bliss 16 arm64 stays TCG-only here, matching the #5031 pattern (messages vanish, crash persists). No code change — `locate_qemu()` already honors `ZERO_SAIL_QEMU`; do not `--loadvm` old snapshots under the new binary. |
 | P2 | Runtime `wm size`/`wm density` downscale (TCG snapshots; the override is accelerator-independent) | SwiftShader rasterization, SurfaceFlinger composition, and screendump cost scale with framebuffer pixels; supervisor taps are fractions of the runtime size, so the harness keeps driving correctly, and the tuple is unchanged so snapshots stay valid. | Untried on a restored session; a mid-battle `wm size 640x480` attempt on the Bliss 15 WHPX route only letterboxed because Unity's surface does not resize live ([diagnostics.md](diagnostics.md#title-screen-fps-method-sf---latency--thread-census-2026-12-11)) — invalid as a raster test. Correct method: set size/density **before** app launch. Plausibly 1.5–2.5× render-bound gain *(est., unmeasured)* at 640×480 vs 1024×768 — iteration speed on TCG, not playability alone. Treat as a per-boot runtime setting (override persistence across reboot unverified) and reapply after restore. |
 | P3 | Bliss `ANGLE=1` append | Bliss cmdline docs: `nomodeset ANGLE=1` or `HWACCEL=0 ANGLE=1` in a VM selects SwiftShader-Vulkan via ANGLE (SwANGLE) instead of the legacy SwiftShader EGL fork. | Untried; append-only (no code change) but needs a cold boot, so the login snapshot cannot be reused. Unknown sign/magnitude *(no perf data found)* — falsify cheaply and verify the renderer actually changed (`dumpsys SurfaceFlinger` / `ro.hardware.egl`). |
-| P4 | VirGL `virtio-vga-gl` + `HWC=drm_minigbm`/`GRALLOC=minigbm_arcvm` | Guest Mesa virgl forwards GLES to the host `libvirglrenderer`/ANGLE GPU (the research report notes the host DLLs are present in the installed QEMU), removing SwiftShader from the guest CPU path; needs modeset, so drop `nomodeset HWACCEL=0`, plus `video=<res>` in the append. | **Research update 2026-12-11; headless smoke PASSed, FGO-under-VirGL pending, arm64 r1 NEVER-LAUNCHED** — status, evidence and TODOs in [P4 - VirGL deep-dive](#p4---virgl-deep-dive). |
+| P4 | VirGL `virtio-vga-gl` + `HWC=drm_minigbm`/`GRALLOC=minigbm_arcvm` | Guest Mesa virgl forwards GLES to the host `libvirglrenderer`/ANGLE GPU (the research report notes the host DLLs are present in the installed QEMU), removing SwiftShader from the guest CPU path; needs modeset, so drop `nomodeset HWACCEL=0`, plus `video=<res>` in the append. | **Verified shape in combat 2026-12-12** — FGO-under-VirGL measured on arm64 (field log below); arm32 still pending — status, evidence and TODOs in [P4 - VirGL deep-dive](#p4---virgl-deep-dive). |
 | P5 | TCG `tb-size=2048`, separately `--smp 8`, as sustained-FPS single variables | `tb-size=2048` delays full TB-cache flush/retranslation of hot Unity+`ndk_translation` code; `--smp 8` gives job/render workers more vCPUs. Boot time is not the metric (Phase 1 E3/E1 already boot slower — see the results table above). | Untried for *sustained* FPS; modest at best *(est. 0–50%)* and each is a tuple change that invalidates snapshots, so only after P2/P3. Never combine the two. |
 | P6 | Bridge-version identification props | Query Bliss15's in-system Houdini version (`ro.dalvik.vm.native.bridge` / logcat `Found … libhoudini.so`) and Bliss16's `ro.ndk_translation.version` to select the correct transplant candidate. | Diagnostic only, trivial cost — grab during any scheduled run; Bliss15's Houdini version is currently unrecorded locally. De-risks P7. |
 | P7 | Houdini 13 transplant into Bliss16 | Intel Houdini 13.0.0a (WSA13, `wsa-13` branch) replaces `libndk_translation` and has no documented F16C requirement, avoiding the F16C gate entirely; needs props + binfmt_misc registration and a repacked/overlay system image (Bliss `system.sfs` is read-only). | Licensing-gated — do not bundle or commit the blobs; treated like the user-local `houdini9_y.sfs` precedent at most, and there is no official endpoint for Houdini 13. Maintainer decision required before this leaves the documented-option state; staged smoke test (Houdini loads, test binary runs) before any FGO attempt. |
@@ -360,11 +361,54 @@ QMP screendump under `egl-headless` + `virtio-vga-gl` fails `no surface` determi
 
 QEMU exited `0xc0000005` after the smoke (supervisor had already recorded boot-android OK, **Rank S**) — watch item.
 
-FGO-under-VirGL remains **pending/TODO** on both bundles.
+FGO-under-VirGL is **measured on arm64** (2026-12-12 — see the field log
+below); arm32 remains pending/TODO.
 
 The arm64 r1 run (2026-12-11 evening; `GRALLOC=minigbm`, `HWC=drm_minigbm`, `video=1280x720`) was **NEVER-LAUNCHED**: Unity hardware-warning → "Unable to initialize the Unity Engine Graphics API"; 52× `SET_SCANOUT` (ctrl `0x103` / error `0x1203`; same root-cause family as the ARM32 hang, error-exit manifestation); supervisor VNC+QMP screendumps all failed (0 frames; driver adb screencaps worked); QEMU exited `0xc0000005` (access violation) at the end of r1. That falsifies the simple "drop `_arcvm`" fix for arm64.
 
 Next candidate V2 `HWC=drmfb` is prepped temp-only (**TODO** live; not run).
+
+### VirGL combat field log (2026-12-12)
+
+The verified VirGL shape ran FGO combat end-to-end on Bliss 15 arm64
+(WHPX, 8 GiB, `-smp 4`, windowed `sdl,gl=on` + `-device virtio-vga-gl`,
+append `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no
+`nomodeset HWACCEL=0`; exact invocation shape in
+`target/handoff-bridge-fps.md` "Current state"). Rings:
+`scripts/census-cap.sh` (pre/post screencaps + head-ordered `top -H`
+census + SF `--latency` BLAST ring, ~5–6 s cadence), parsed with
+`scripts/parse-anim.py`. Caveats: ~42% of raw >50 ms ring "spikes" are
+recaptures of the same frame (dedupe before quoting totals), and the
+quoted dwell median is a tail statistic — both in
+[diagnostics.md](diagnostics.md). Per-file medians shift ±1 ms between
+parse-filter generations; every A/B below is same-generation.
+
+| Ring | Variable | Result |
+|---|---|---|
+| `e5` | baseline, MT rendering | 15 files; per-file medians 32.1–54.6 ms (med-of-med ≈35 ms ≈ 28 FPS); attack-phase files worst (54.6 ms), spikes to 925 ms; 15 raw >400 ms spikes. Guest at 8 GiB: `MemAvailable` ≈5.3 GiB, `pswpin`/`pswpout` 0 — no guest-side paging signal |
+| `e4` | `--memory 6144` A/B | **INVALID** — wrong append launched SwiftShader (no `/dev/dri`); confounded with the RAM change. Its combat band ≈ the VirGL band, which is itself evidence the bottleneck is guest-side |
+| `e5d` | `-force-gfx-direct` | **REJECTED** — med-of-med 34.9 vs 35.7 ms: no gain; attack worst file 59.1 vs 54.6 ms: worse; first launch died at 10 s (ART GC SIGSEGV, HeapTaskDaemon, `tombstone_18`). Flag verified applied (census: no `UnityGfxDeviceW`; UnityMain 96.5% R). The fence/MT-handoff theory is dead — UnityMain is compute-bound in R state |
+| `e5e` | in-game 低解像度 | **NO GAIN** — med-of-med 34.6 vs 35.7 ms: noise; attack files 43.3–56.2 ms, spikes to 931 ms, 29 raw >400 ms spikes in 12 files (vs 15 in 15). Toggle visually verified (soft 3D, crisp UI). Fill rate is not the wall |
+
+**DSO attribution** (pcdump under `adb root` + Permissive, pid 3493,
+combat load — census minutes before: UnityMain 93.7% R,
+UnityGfxDeviceW 18.7%): UnityMain 250 samples = **80.4% `libhoudini.so` +
+2.4% `libtcb.so` + 10.8% JIT arena (`[anon:Mem_0x20000000]`) + 6.0%
+`libc.so` + 0.4% `libart.so`**; zero samples in libunity/Mesa/virgl/SF
+libs. The pegged vCPU (UnityMain 93–96% R) is the Houdini translator
+runtime plus its translated code (~93% combined). The JIT arena is
+saturated but stable (Rss 9312/10752 kB flat across snapshots 6 s apart)
+— recompilation thrash ruled out.
+
+**Net reading:** normal combat phases sit at FGO's internal 30 FPS cap
+(per-file medians ≈32–36 ms); attack effects run ~5–16 FPS windows and
+are translation-bound. Every cheap lever measured flat or negative
+(P8 `ssd=off` dwell parity, `-force-gfx-direct`, 低解像度;
+`VIRGL_DISABLE_MT` is a Windows no-op; mid-battle `wm size` invalid,
+pre-launch downscale untried but deprioritized — fill is not the wall).
+The only remaining 2×-scale path is translator replacement (P7); a P7
+desk study + `libhoudini.so` hot-region analysis + G1/G2 closure ranking
+were commissioned 2026-12-12 (research handoff Task 3).
 
 ### Confirmed dead ends (do not retry)
 
@@ -397,6 +441,17 @@ Next candidate V2 `HWC=drmfb` is prepped temp-only (**TODO** live; not run).
   undercount of Unity's surface (see
   [diagnostics.md](diagnostics.md)); use `scripts/measure-fps.py`
   bursts on animated screens only.
+- **`-force-gfx-direct` for combat FPS** — tested 2026-12-12 (ring
+  `e5d`): no gain (34.9 vs 35.7 ms med-of-med), attack worst-frame worse
+  (59.1 vs 54.6 ms), one ART-GC SIGSEGV boot crash. UnityMain is
+  compute-bound in R state; removing the render-thread handoff does not
+  help. Do not retry.
+- **Resolution/fill-rate levers for combat FPS** — in-game 低解像度
+  tested 2026-12-12 (ring `e5e`, toggle visually verified): med-of-med
+  flat (34.6 vs 35.7 ms). Attribution shows translator-runtime
+  dominance, so fill-rate reduction cannot be the lever; host-GPU
+  saturation is formally unmeasured, but the guest-side wall is direct
+  evidence.
 
 ## Risks and notes
 

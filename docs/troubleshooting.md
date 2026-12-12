@@ -338,6 +338,15 @@ User-verified 2026-12-12: taps land at true varied positions and the
 window focuses on click — no Ctrl+Alt+G, no title-bar clicking.
 Usage: [user-guide](user-guide.md).
 
+**Known issue — wheel scroll delivers a zero delta (root-caused; fix
+parked).** The bridge's `WM_MOUSEWHEEL` branch reads the notch delta
+from the **low** word of `MSLLHOOKSTRUCT.mouseData`
+(`d.mouseData & 0xFFFF`, `scripts/mouse-bridge.ps1`); the signed
+±120-per-notch delta lives in the **high** word, so every enqueued
+fling carries delta 0 and in-guest scroll never moves. Root-caused
+2026-12-12; the one-word fix (`(short)((d.mouseData >> 16) & 0xFFFF)`)
+is parked per user request — not yet applied.
+
 **Diagnosing a suspected input failure.** Three layers, cheapest
 first: (1) guest — `adb shell getevent -l` (needs `adb root` on
 Bliss) while clicking: motion without buttons points at the

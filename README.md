@@ -14,8 +14,10 @@ Not a finished product; see the rank scale below.
 - **Headline:** Android boots (**Rank S**) on every guest tried and FGO
   launches (**Rank A**). Best result per guest:
   - **Bliss 15 arm64, WHPX:** **Rank EX** (2026-12-11 r4) — title rendered,
-    login completed, tutorial battle entered and combat resolved. Dwell
-    30.57 FPS; attack animation 7.3–13.1 FPS.
+    login completed, tutorial battle entered and combat resolved. On the
+    verified VirGL route (2026-12-12): combat dwell hits FGO's internal
+    30 FPS cap (≈35 ms medians); attack effects are translation-bound
+    (Houdini runtime ≈80% of the pegged UnityMain vCPU).
   - **Bliss 16, TCG:** **Rank B + Rank D** (title rendered + touch verified;
     login reached and tutorial flow entered through `BattleScene` setup).
     Rank EX not claimed.
@@ -171,7 +173,7 @@ dialog (1.37 GB) → title → login/tutorial.
 |---|---|---|---|---|
 | Android-x86 9.0-r2 | armeabi-v7a | WHPX | Disclaimer (Rank A) | Post-disclaimer stall, see below |
 | Bliss 15.9.2 (Android 12) | armeabi-v7a | WHPX | Download complete (Rank C+) | Title-load crash: 32-bit VA exhaustion |
-| Bliss 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4) | Bare `qemu64` dies instantly (`0xdead0000`); VirGL arm64 r1 never launched |
+| Bliss 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4); VirGL combat measured 2026-12-12 | Bare `qemu64` dies instantly (`0xdead0000`); VirGL arm64 r1 never launched (superseded — the `_arcvm`/1024×768 shape works) |
 | Bliss 16.9.7 (Android 13) | arm64-v8a | WHPX | Installs only | `ndk_translation` F16C check; SIGILL if VEX exposed |
 | Bliss 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached — tutorial flow to `BattleScene` setup (Rank B + Rank D) | TCG load times (~15 min title LOADING); WHPX arm64 blocked upstream |
 
@@ -249,10 +251,16 @@ deterministic crash while loading the title screen on the graphics thread
   **Attack animation (r5/r6):** r5 period-avg **8.83 FPS (113.2 ms)**,
   tail-median 13.10, full-window median 18.3; r6 same-session baseline
   period 7.34 FPS (136.2 ms) / median 11.46. Zero frames ≤20 ms → never
-  at the cap during combat; raster/CPU-bound, not vsync-bound.
+  at the cap during combat; raster/CPU-bound, not vsync-bound (2026-12-12
+  attribution: the CPU cost is the Houdini translator runtime — 80% of
+  UnityMain samples in `libhoudini.so`; field log in
+  [optimization.md](docs/optimization.md)).
   **VirGL arm64 r1 never launched** ("Unable to initialize the Unity
   Engine Graphics API"), with 52× SET_SCANOUT (ctrl `0x103` / error
-  `0x1203`); QEMU exited `0xc0000005`. See
+  `0x1203`); QEMU exited `0xc0000005` — superseded 2026-12-12 by the
+  `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm` shape, which
+  runs FGO combat end-to-end (dwell at the internal 30 FPS cap; attack
+  effects translation-bound). See
   [optimization.md P4](docs/optimization.md).
 
 ### Bliss 16 — x86_64 guest; arm64 bundle needs TCG on this host
