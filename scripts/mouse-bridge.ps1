@@ -493,10 +493,17 @@ $press = $null            # @{ X; Y; T } screen px + tick of the pending press
 $scrollAccum = 0          # wheel delta units accumulated since last flush
 $scrollDirty = $false
 $lastFindTick = [int64]-1000   # throttle for the per-tick window re-find
-$scrollLastTick = 0       # TickCount64 of the latest notch (idle debounce)
+# Monotonic ms clock. Environment.TickCount64 does NOT exist on .NET Framework
+# (PS 5.1): the member access yields $null silently, so every diff gate built on
+# it dies - wheel flush debounce (0 -ge 100 never true => scroll never flushed),
+# the 15 s heartbeat, and the re-find throttle. Stopwatch ElapsedMilliseconds is
+# monotonic, wrap-free, and identical on PS 5.1 and PS 7.
+$script:MonoSw = [System.Diagnostics.Stopwatch]::StartNew()
+function Get-NowMs { $script:MonoSw.ElapsedMilliseconds }
+$scrollLastTick = 0       # Get-NowMs of the latest notch (idle debounce)
 $scrollPos = @(0, 0)      # screen px of the latest wheel event
 $msg = New-Object WinBridge+MSG
-$lastHb = [Environment]::TickCount64
+$lastHb = Get-NowMs
 $lastEvents = [WinBridge]::EventsSeen
 $lastCursor = New-Object WinBridge+POINT
 [void][WinBridge]::GetCursorPos([ref]$lastCursor)
@@ -537,7 +544,7 @@ try {
                 $scrollAccum += $c[2]
                 $scrollPos = @($c[0], $c[1])
                 $scrollDirty = $true
-                $scrollLastTick = [Environment]::TickCount64
+                $scrollLastTick = Get-NowMs
                 continue
             }
             # kind 1: left release -> complete the pending press's gesture
@@ -604,7 +611,7 @@ try {
         # burst coalesces into ONE fling instead of overlapping swipes that
         # jitter the list.
         if ($scrollDirty -and [Math]::Abs($scrollAccum) -ge 120 -and
-            (([Environment]::TickCount64 - $scrollLastTick) -ge 100)) {
+            ((Get-NowMs - $scrollLastTick) -ge 100)) {
             $notches = $scrollAccum / 120.0
             $scrollAccum = 0
             $scrollDirty = $false
@@ -636,8 +643,8 @@ try {
         # up (or between restarts), and an unthrottled EnumWindows scan every
         # 5 ms tick starves the hook callbacks on this thread.
         if (($hwnd -eq [IntPtr]::Zero) -or (-not [WinBridge]::IsWindowVisible($hwnd))) {
-            if (([Environment]::TickCount64 - $lastFindTick) -ge 1000) {
-                $lastFindTick = [Environment]::TickCount64
+            if ((Get-NowMs - $lastFindTick) -ge 1000) {
+                $lastFindTick = Get-NowMs
                 $hwnd = Find-QemuWindow
                 Set-QemuWindow $hwnd
             }
@@ -648,7 +655,7 @@ try {
         # 15 s; if the session saw input activity but the hook saw no mouse
         # event since the last beat, re-install the hook (there is no API to
         # query a hook's liveness).
-        if (([Environment]::TickCount64 - $lastHb) -ge 15000) {
+        if ((Get-NowMs - $lastHb) -ge 15000) {
             $events = [WinBridge]::EventsSeen
             # Mouse activity only: GetLastInputInfo also counts KEYBOARD
             # input, which caused false re-installs while typing.
@@ -668,7 +675,7 @@ try {
                 }
             }
             Write-Host ("mouse-bridge: heartbeat hwnd={0} events={1} (+{2}) queue={3} taps={4} swipes={5} holds={6} scrolls={7}" -f $hwnd.ToInt64(), $events, ($events - $lastEvents), [WinBridge]::Clicks.Count, $tapNo, $swipeNo, $holdNo, $scrollNo)
-            $lastHb = [Environment]::TickCount64
+            $lastHb = Get-NowMs
             $lastEvents = $events
             if ($curOk) { $lastCursorX = $cur.X; $lastCursorY = $cur.Y }
         }
