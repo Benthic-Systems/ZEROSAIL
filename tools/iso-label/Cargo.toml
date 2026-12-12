@@ -1,0 +1,8 @@
+[package]
+name = "iso-label"
+version = "0.1.0"
+edition = "2021"
+description = "Read or rewrite ISO9660 volume identifiers (PVD + Joliet) to an Android-safe storage volume name"
+
+[profile.release]
+opt-level = 2
