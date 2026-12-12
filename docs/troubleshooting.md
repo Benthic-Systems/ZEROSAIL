@@ -368,6 +368,40 @@ guest sees nothing, a Windows low-level mouse hook (`WH_MOUSE_LL`)
 script shows whether Windows receives the injected buttons at the
 right coordinates at all.
 
+## MediaProvider crash-loop on the ISO volume label (`Invalid volume name`)
+
+- **Symptom:** FGO asks to re-download its data although the data disk
+  is intact and `/data/media` still holds the files. `/storage/emulated`
+  and `/sdcard` are gone, so `adb shell ls /sdcard/Android/data` fails.
+  It varies per boot (works on some) because it depends on a boot race.
+- **Cause:** On the Bliss 15 guest, MediaProvider crash-loops with
+  `java.lang.IllegalArgumentException: Invalid volume name:
+  blissos-15.9.2_(x86_64)` (thrown by
+  `MediaStore.checkArgumentVolumeName`). The name is derived from the
+  boot ISO's volume label `BlissOS-15.9.2 (x86_64)` (vold logs
+  `LABEL="BlissOS-15.9.2 (x86_64)" TYPE="iso9660"`); parentheses and
+  dots are not valid in an Android volume name. When MediaProvider dies,
+  the FUSE `/sdcard` mount dies with it and `/storage/emulated`
+  disappears. This kernel has no sdcardfs fallback
+  (`persist.sys.sdcardfs=force_off`, `ro.sys.sdcardfs=false`), so
+  nothing re-mounts it.
+- **Workaround:** Reboot until `/sdcard` mounts, or accept the in-game
+  re-download.
+- **Durable fix:** Rename the ISO volume identifier to an Android-valid
+  name such as `BLISSOS_15` in both the primary volume descriptor (PVD,
+  sector 16, ASCII) and the Joliet supplementary volume descriptor
+  (SVD, sector 18, UTF-16BE, 32 bytes at offset +40). A Rust tool
+  `tools/iso-label` is being built for this on another branch.
+- **Verify `/sdcard/Android/data` is mounted:**
+  - `adb shell ls -d /sdcard/Android/data /storage/emulated/0/Android/data`
+    prints both paths (a broken boot fails with "No such file or
+    directory").
+  - `adb shell mount | grep -i fuse` shows the FUSE mount backing
+    `/storage/emulated`.
+  - `adb logcat -d | grep -E 'Invalid volume name|MediaProvider'` is
+    clean on a boot that mounted; the crash-loop lines appear on a
+    broken boot.
+
 ## Diagnostic tooling pointers
 
 Tooling notes live in README's [Diagnostics tooling](../README.md#diagnostics-tooling)

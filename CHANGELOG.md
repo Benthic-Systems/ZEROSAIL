@@ -512,5 +512,11 @@ release packaging (icon, installer) is planned but undecided; see
   tightened Phase 4 prose, diagnostics tooling in a collapsible
   section with its heading preserved for anchors; Usage commands
   unchanged.
+- **Storage troubleshooting entry (2026-12-12):** MediaProvider
+  crash-loop on the boot ISO volume label
+  (`Invalid volume name: blissos-15.9.2_(x86_64)`) kills the FUSE
+  `/sdcard` mount and triggers FGO's redownload prompt; symptoms,
+  workaround and the PVD/Joliet label-rename fix are recorded in
+  [docs/troubleshooting.md](docs/troubleshooting.md).
 - This changelog, grouped by theme under Unreleased; release
   process TBD (see the note at the top of this file).
