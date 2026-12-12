@@ -32,6 +32,13 @@ eframe = "=0.29.1"
 # compression (flate2) and frame/apk file digests (sha2). Both were already
 # in the dependency graph's registry cache; no networking crate is added.
 flate2 = "1"
+
+# Guest-image pipeline (`zero-sail image`): pure-Rust SquashFS
+# reading/writing (backhand; zstd + gzip codecs only - the xz default
+# would pull a C liblzma) and ext4 building (fstool's ext backend; only
+# the `ext` feature, not its archive/container kitchen sink).
+backhand = { version = "0.25", default-features = false, features = ["zstd", "gzip"] }
+fstool = { version = "0.5", default-features = false, features = ["std", "ext"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -47,6 +54,7 @@ windows = { version = "0.52", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",

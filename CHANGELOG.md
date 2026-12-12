@@ -176,6 +176,26 @@ release packaging (icon, installer) is planned but undecided; see
     (`rustup target add x86_64-unknown-linux-musl`; `rust-lld` linker)
     and pushed to `/data/local/tmp/`. The `.sh` originals stay until
     the guest binaries are verified on-device.
+- **Guest-image pipeline (`zero-sail image`, `src/image.rs`)**
+  - Tier 1 of the "own Bliss OS" plan: unpack/modify/repack the Bliss
+    guest image without an AOSP build. `inspect` prints the ISO layout,
+    the `system.sfs` SquashFS (version/compression/layout) and the
+    `system.img` ext4 superblock; `unpack` streams ISO9660 ->
+    `system.sfs` (zstd SquashFS) -> `system.img` (ext4) and extracts the
+    tree with a sidecar manifest (guest path, host path, kind, mode,
+    uid/gid, size, inode, sha256/target); `apply` rebuilds the ext4 from
+    the tree (fstool's ext backend) or patches existing files in place
+    (same-or-smaller content only, preserving SELinux xattrs);
+    `pack` rebuilds the zstd SquashFS and a plain ISO9660 with the
+    original kernel/initrd; `cat`/`tree-diff` help verify.
+  - Pure Rust end to end: hand-written ISO9660 reader/writer and ext4
+    reader (a port of the LDPlayer-teardown `ext4walk.py`), SquashFS via
+    `backhand`, ext4 rebuild via `fstool`. Adds those two dependencies.
+  - Verified round trip on the real Bliss 15.9.2 ISO: unpack (16,568
+    tree entries) -> pack -> unpack -> `tree-diff` identical; the
+    generated ISO re-unpacks to the same tree. Windows-host tree names
+    are `%XX`-encoded where NTFS forbids them and mapped back through
+    the manifest.
 
 - **Snapshot flags**
   - `--snapshot-after-boot <tag>` and `--loadvm <tag>`: internal
