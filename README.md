@@ -164,7 +164,8 @@ cargo run -- checkpoint restore --profile bliss --name post-download
 cargo run -- measure-fps --seconds 30 --interval 0.25   # QMP screendump burst → sampled FPS
 cargo run -- watch-boot --timeout 900                   # poll adb until sys.boot_completed=1
 cargo run -- parse-anim a1                             # SF --latency captures → frame-interval stats
-cargo run -- attribute-pcdump target/synthetic-pcdump.txt --hist libtest.so
+cargo run -- attribute-pcdump <local-pcdump-capture.txt> --hist libtest.so
+                              # (any pcdump dump you saved locally, e.g. under images/)
 cargo test                    # unit tests (accel selection, QEMU args)
 ```
 

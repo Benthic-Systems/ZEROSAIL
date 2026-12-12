@@ -156,6 +156,17 @@ pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Split an argparse-style `--flag=value` argument into
+/// `("--flag", Some("value"))`; anything else (including a bare
+/// `--flag`) is returned unchanged with `None`. Positional arguments
+/// containing `=` are left alone (only `--` flags split).
+pub fn split_flag(arg: &str) -> (&str, Option<&str>) {
+    match arg.split_once('=') {
+        Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+        _ => (arg, None),
+    }
+}
+
 /// Lowercase hex of a byte slice (measure-fps hashes print lowercase,
 /// unlike the uppercase checkpoint records).
 pub fn hex_lower(bytes: &[u8]) -> String {
@@ -290,5 +301,14 @@ mod tests {
     #[test]
     fn hex_lower_matches_sha256_style() {
         assert_eq!(hex_lower(&[0x00, 0xab, 0xff]), "00abff");
+    }
+
+    #[test]
+    fn split_flag_only_splits_long_flags() {
+        assert_eq!(split_flag("--port=4444"), ("--port", Some("4444")));
+        assert_eq!(split_flag("--port"), ("--port", None));
+        assert_eq!(split_flag("a=b.txt"), ("a=b.txt", None));
+        assert_eq!(split_flag("-x=1"), ("-x=1", None));
+        assert_eq!(split_flag("--out="), ("--out", Some("")));
     }
 }

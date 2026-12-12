@@ -16,6 +16,12 @@
 //! comm (default: all comms). `--csv FILE` writes the tables as CSV.
 //! JIT-arena samples never enter `--hist` (module_offset requires a
 //! path); they stay in the VMA table.
+//!
+//! Deliberate deviations from the Python original: a maps line whose hex
+//! fields fail to parse is skipped instead of raising `ValueError`
+//! (malformed captures still yield whatever parsed), a malformed `R64`
+//! register is skipped the same way, and `--bin 0` / `--sub-bin 0` are
+//! rejected up front (the script panics with `ZeroDivisionError`).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -247,10 +253,12 @@ fn attribute(rip: u64, maps: &MapIndex) -> (String, String) {
 }
 
 /// Module-relative offset of rip in the first mapping whose path ends
-/// with `mod`; None when no mapping matches.
+/// with `mod`; None when no mapping matches or the offset would exceed
+/// u64 (Python's big ints would keep it; a crafted maps offset cannot
+/// panic the port).
 fn module_offset(rip: u64, maps: &mut MapIndex, mod_suffix: &str) -> Option<u64> {
     let m = maps.for_module(mod_suffix).find(rip, None)?;
-    Some(m.offset + (rip - m.lo))
+    m.offset.checked_add(rip - m.lo)
 }
 
 fn collect_offsets(
@@ -413,15 +421,19 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut csv = None;
     let mut i = 1; // args[0] is the subcommand
     while i < args.len() {
+        let (flag, inline) = crate::host_tools::split_flag(&args[i]);
         let next = args.get(i + 1);
         let take = |i: &mut usize| -> Result<String, String> {
+            if let Some(v) = inline {
+                return Ok(v.to_string());
+            }
             let v = next
                 .cloned()
-                .ok_or_else(|| format!("{} needs a value", args[*i]))?;
+                .ok_or_else(|| format!("{flag} needs a value"))?;
             *i += 1;
             Ok(v)
         };
-        match args[i].as_str() {
+        match flag {
             "--hist" => hist.push(take(&mut i)?),
             "--comm" => comm = Some(take(&mut i)?),
             "--bin" => {
@@ -457,6 +469,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         }
         i += 1;
     }
+    if bin_size == 0 {
+        return Err("--bin must be > 0".to_string());
+    }
+    if sub_bin == 0 {
+        return Err("--sub-bin must be > 0".to_string());
+    }
     Ok(Args {
         path: path.ok_or_else(|| "missing pcdump output path".to_string())?,
         hist,
@@ -469,7 +487,17 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     })
 }
 
+/// Python's `if comm:`: an empty `--comm` means "all", not a filter
+/// for the empty comm.
+fn comm_filter(comm: Option<&str>) -> Option<&str> {
+    comm.filter(|s| !s.is_empty())
+}
+
 pub fn run(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let a = match parse_args(args) {
         Ok(a) => a,
         Err(e) => {
@@ -566,8 +594,10 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 
     for mod_suffix in &a.hist {
-        let offsets = collect_offsets(&samples, &mut maps, mod_suffix, a.comm.as_deref());
-        let comm_label = a.comm.as_deref().unwrap_or("all");
+        // Python's `if comm:`: an empty --comm means "all".
+        let comm_filter = comm_filter(a.comm.as_deref());
+        let offsets = collect_offsets(&samples, &mut maps, mod_suffix, comm_filter);
+        let comm_label = comm_filter.unwrap_or("all");
         if offsets.is_empty() {
             let _ = writeln!(out, "--- HIST {mod_suffix}: no samples (comm={comm_label})");
             continue;
@@ -724,6 +754,33 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
     }
 
     #[test]
+    fn module_offset_does_not_overflow_on_crafted_offsets() {
+        // offset + in-mapping delta exceeds u64: dropped, never panics.
+        let maps = vec![Map {
+            lo: 0x1000,
+            hi: 0x2000,
+            name: "/a/lib.so".into(),
+            perm: "r-xp".into(),
+            offset: u64::MAX - 0x100,
+        }];
+        let mut idx = MapIndex::new(maps);
+        assert_eq!(module_offset(0x1800, &mut idx, "lib.so"), None);
+        // A near-max offset that still fits is kept.
+        let maps = vec![Map {
+            lo: 0x1000,
+            hi: 0x2000,
+            name: "/a/lib.so".into(),
+            perm: "r-xp".into(),
+            offset: u64::MAX - 0x800,
+        }];
+        let mut idx = MapIndex::new(maps);
+        assert_eq!(module_offset(0x1800, &mut idx, "lib.so"), Some(u64::MAX));
+        assert_eq!(comm_filter(Some("")), None);
+        assert_eq!(comm_filter(Some("UnityMain")), Some("UnityMain"));
+        assert_eq!(comm_filter(None), None);
+    }
+
+    #[test]
     fn hist_and_sub_bins_match_python_shape() {
         let offsets = vec![0x10000, 0x10010, 0x10100, 0x18000];
         let (rows, total, h) = hist_table(&offsets, 4096, 15);
@@ -774,5 +831,19 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
         assert_eq!(a.sub_bin, 256);
         assert_eq!(a.min_cum, 0.80);
         assert!(parse_args(&argv[..1]).is_err());
+        // --flag=value form, and zero bin sizes are rejected up front.
+        let eq: Vec<String> = ["attribute-pcdump", "dump.txt", "--bin=1024", "--sub-bin=64", "--top=2"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let a = parse_args(&eq).unwrap();
+        assert_eq!((a.bin_size, a.sub_bin, a.top), (1024, 64, 2));
+        for bad in ["--bin=0", "--sub-bin=0"] {
+            let v: Vec<String> = ["attribute-pcdump", "dump.txt", bad]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            assert!(parse_args(&v).is_err(), "{bad}");
+        }
     }
 }

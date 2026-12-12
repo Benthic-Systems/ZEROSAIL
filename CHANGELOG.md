@@ -120,6 +120,15 @@ installer) is planned but undecided; see
     reference in a unit test (only the header names the subcommand).
   - `scripts/census-cap.sh` and `scripts/dso-attr.sh` stay shell:
     they run inside Android, where no Rust toolchain exists.
+  - Review follow-up: `--bin 0`/`--sub-bin 0` are rejected instead of
+    dividing by zero; `measure-fps` installs a Ctrl-C handler (first
+    event finishes the partial summary and exits 130, second
+    terminates); an empty `--comm` means "all"; `watch-boot` judges
+    adbd answers from stdout/stderr separately (not the merged text),
+    like the script; module-offset arithmetic is overflow-checked;
+    `--flag=value` and `-h/--help` work on the new subcommands; and
+    the burst/screendump-fallback and watch-boot poll loop are tested
+    against a fake QMP server / fake adb (no QEMU or adb spawned).
 
 - **Snapshot flags**
   - `--snapshot-after-boot <tag>` and `--loadvm <tag>`: internal

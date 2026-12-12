@@ -266,7 +266,19 @@ fn report(n_files: usize, per_file: &PerFile, stats: &Stats) -> String {
     out
 }
 
+const USAGE: &str = "\
+usage: zero-sail parse-anim [PREFIX]
+
+Parse SurfaceFlinger --latency ring captures under target/sf-loop/
+(<prefix>-*.txt, default prefix sf3) into dwell and animation-window
+frame-interval/FPS statistics (zero timestamps and >1000 ms intervals
+are filtered; runs never stitch across files).";
+
 pub fn run(args: &[String]) -> ExitCode {
+    if args.iter().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     // The script takes argv[1] as the prefix, default "sf3".
     let prefix = args.get(1).map(|s| s.as_str()).unwrap_or("sf3");
     let files = capture_files(prefix);
