@@ -236,7 +236,9 @@ const SHA256_K: [u32; 64] = [
 /// Streaming SHA-256. Hand-rolled because the repo keeps dependencies
 /// minimal (serde/serde_json/sysinfo) and checkpoint records need a
 /// sha256 beside each qcow2. Unit-tested against the standard vectors.
-struct Sha256 {
+/// `pub(crate)` so the host-side `measure-fps` tool (which hashes
+/// screendump bytes) shares this one implementation.
+pub(crate) struct Sha256 {
     state: [u32; 8],
     buf: [u8; 64],
     buflen: usize,
@@ -244,7 +246,7 @@ struct Sha256 {
 }
 
 impl Sha256 {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -257,7 +259,7 @@ impl Sha256 {
     }
 
     /// Feed bytes, tracking the total length (block buffering only).
-    fn update(&mut self, mut data: &[u8]) {
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
         self.len += data.len() as u64;
         if self.buflen > 0 {
             let take = std::cmp::min(64 - self.buflen, data.len());
@@ -283,7 +285,7 @@ impl Sha256 {
     }
 
     /// Pad + finalize; returns the 32-byte digest (big-endian).
-    fn finalize(mut self) -> [u8; 32] {
+    pub(crate) fn finalize(mut self) -> [u8; 32] {
         let rem = (self.len % 64) as usize;
         let zeros = if rem < 56 { 55 - rem } else { 119 - rem };
         let mut tail = vec![0u8; zeros + 9];

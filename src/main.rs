@@ -11,6 +11,7 @@
 //! `probe` / `check-qemu` / `plan` never spawn QEMU; with no subcommand,
 //! `probe` runs.
 
+mod host_tools;
 mod launcher;
 mod probe;
 mod supervisor;
@@ -179,6 +180,29 @@ USAGE:
                              Interactive confirmation unless --yes.
   zero-sail checkpoint --help  Usage for the checkpoint actions.
   zero-sail setup --help       Usage for the first-run wizard.
+  zero-sail measure-fps [--port N] [--seconds S] [--interval S] [--out DIR]
+                             Estimate animated FPS from a burst of QMP
+                             screendumps: SHA-256 each frame and report
+                             distinct hashes / elapsed time. Attaches to a
+                             running guest's QMP (default 127.0.0.1:4444) and
+                             never shuts it down. Optimistic sampled-frame
+                             estimate, not renderer-reported FPS.
+  zero-sail watch-boot [--addr A] [--interval S] [--adb PATH] [--timeout S]
+                             Poll adb until the guest reports
+                             sys.boot_completed=1 (exit 0; exit 2 on timeout,
+                             exit 1 when adb is not found). Start it just
+                             before launching QEMU: elapsed time is measured
+                             from this command's start.
+  zero-sail parse-anim [PREFIX]
+                             Parse SurfaceFlinger --latency ring captures
+                             (target/sf-loop/<prefix>-*.txt, default prefix
+                             sf3) into dwell and animation-window FPS stats.
+  zero-sail attribute-pcdump <FILE> [--hist MODULE]... [--comm NAME]
+                             [--bin N] [--sub-bin N] [--top N]
+                             [--min-cum F] [--csv FILE]
+                             Attribute pcdump RIP samples to DSOs/VMA buckets;
+                             optional per-module hot-region histograms at
+                             --bin/--sub-bin granularity and CSV export.
   zero-sail help               This text
 
 With no subcommand, `probe` runs.
@@ -1005,6 +1029,10 @@ fn main() -> ExitCode {
         }
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
+        "measure-fps" => host_tools::measure_fps::run(&args),
+        "watch-boot" => host_tools::watch_boot::run(&args),
+        "parse-anim" => host_tools::parse_anim::run(&args),
+        "attribute-pcdump" => host_tools::attribute_pcdump::run(&args),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             ExitCode::SUCCESS

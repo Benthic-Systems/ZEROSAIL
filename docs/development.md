@@ -11,6 +11,9 @@ cargo run -- check-qemu       # locate QEMU + version
 cargo run -- plan             # dry-run: print the QEMU command line
 cargo run -- smoke            # spawn QEMU (no guest), QMP check, clean quit
 cargo run -- smoke --window   # same, with an SDL window
+cargo run -- parse-anim a1    # host-side analysis tools, ported from scripts/*.py:
+                             # measure-fps / watch-boot / parse-anim / attribute-pcdump
+                             # (src/host_tools/; see the table below)
 cargo run -- help             # full CLI usage text
 ```
 
@@ -41,6 +44,7 @@ then `cargo run -- boot-android [--guest ...]` or
 | `src/probe.rs` | Phase 0 hardware/OS probe and the pure, unit-tested `recommend_accel()`. |
 | `src/supervisor.rs` | QEMU location/args (`QemuConfig::build_args`), QMP client, serial socket, adb driving (`AndroidSession`), `boot-linux`/`boot-android`/`fgo-test` flows, data-disk formatter trigger, snapshot hooks, in-harness diagnostics. |
 | `src/launcher.rs` | Phase 5 first-run UX: the `setup` prereq/guest-prep/splits wizard and `checkpoint save/list/restore` (disk-file checkpoints with sha256 records; see [packaging.md](packaging.md)). |
+| `src/host_tools/` | Host-side analysis tools ported from `scripts/*.py`: `measure-fps` (QMP screendump burst → SHA-256 frame hashes → sampled-FPS summary), `watch-boot` (adb `sys.boot_completed` poller), `parse-anim` (SurfaceFlinger `--latency` → frame-interval/FPS stats), `attribute-pcdump` (RIP → DSO attribution + hot-region histograms). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
 | `scripts/prepare-linux-smoke.py` | Fetches the tiny Alpine/BusyBox guest into `images/`; the same initramfs doubles as the one-shot data-disk formatter. Also houses the APK fetch helpers reused by the strace prep. |
 | `scripts/prepare-android.py` | Android-x86 9.0-r2 ISO + kernel/initrd, plus the Houdini 9 sfs. |
@@ -48,7 +52,11 @@ then `cargo run -- boot-android [--guest ...]` or
 | `scripts/prepare-strace-guest.py` | In-guest strace/eu-stack tools + libs into `images/strace-guest/`. |
 | `scripts/input-probe.ps1` | Host-side window-input probe (PowerShell 5.1): finds the QEMU SDL window by title prefix, positions via `SetCursorPos` (exact on multi-monitor hosts), synthesizes clicks/drags/keys, verifies with before/after pixel diffs (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
 | `scripts/mouse-bridge.ps1` | Seamless mouse→touch bridge (PowerShell 5.1): a `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), maps client→guest px via `wm size` (override-aware), and injects `adb input tap`/`swipe` — quick tap, drag-swipe, timed hold (≥400 ms), wheel-fling scroll — plus click-to-focus (Alt + `SetForegroundWindow`). Auto-spawned alongside QEMU for `--window` runs (`--bridge`/`--no-bridge` override); patient startup (adb retry + window re-find) follows VM restarts. The working input path for FGO's touch-only UI (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
-| `scripts/parse-anim.py` | Parses SurfaceFlinger `--latency` ring captures into attack-animation frame intervals + FPS (drops zeros/>1000 ms, stitches runs across files, chronological); the metric behind the combat-animation figures: r5 attack-animation period-avg 8.83 FPS (113.2 ms) and tail-median 13.10; r6 same-session baseline period-avg 7.34 FPS (136.2 ms) and median 11.46. |
+| `scripts/parse-anim.py` | Parses SurfaceFlinger `--latency` ring captures into attack-animation frame intervals + FPS (drops zeros/>1000 ms, stitches runs across files, chronological); the metric behind the combat-animation figures: r5 attack-animation period-avg 8.83 FPS (113.2 ms) and tail-median 13.10; r6 same-session baseline period-avg 7.34 FPS (136.2 ms) and median 11.46. Ported to `zero-sail parse-anim` (`src/host_tools/parse_anim.rs`, byte-identical output on the recorded `sf-loop` captures). |
+| `scripts/measure-fps.py` | QMP screendump burst → SHA-256 frame hashes → sampled-FPS summary (optimistic estimate; gfxinfo undercounts Unity's surface). Ported to `zero-sail measure-fps` (`src/host_tools/measure_fps.rs`). |
+| `scripts/watch-boot.py` | Polls adb `getprop sys.boot_completed` until boot (exit 0), timeout (2) or no adb (1); elapsed measured from start, so start it just before QEMU. Ported to `zero-sail watch-boot` (`src/host_tools/watch_boot.rs`). |
+| `scripts/attribute-pcdump.py` | Attributes pcdump RIP samples to DSOs/anon VMAs via the maps section, with per-module hot-region histograms (`--hist`, `--bin`/`--sub-bin`, `--min-cum`) and CSV export. Ported to `zero-sail attribute-pcdump` (`src/host_tools/attribute_pcdump.rs`; byte-identical text/CSV on the synthetic capture). |
+| `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Guest-side shell helpers: they run inside Android (head-ordered census, pcdump driving), where no Rust toolchain exists — they stay shell. |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |
 

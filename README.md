@@ -160,6 +160,11 @@ cargo run -- setup --guest bliss --yes
 cargo run -- checkpoint save --profile bliss --name post-download
 cargo run -- checkpoint list
 cargo run -- checkpoint restore --profile bliss --name post-download
+# Host-side analysis tools ported from scripts/*.py (one binary now):
+cargo run -- measure-fps --seconds 30 --interval 0.25   # QMP screendump burst → sampled FPS
+cargo run -- watch-boot --timeout 900                   # poll adb until sys.boot_completed=1
+cargo run -- parse-anim a1                             # SF --latency captures → frame-interval stats
+cargo run -- attribute-pcdump target/synthetic-pcdump.txt --hist libtest.so
 cargo test                    # unit tests (accel selection, QEMU args)
 ```
 

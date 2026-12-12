@@ -102,6 +102,25 @@ installer) is planned but undecided; see
     r5 vs 7.34 FPS same-session baseline r6; tail-medians 13.10 /
     11.46).
 
+- **Host-side analysis tools in Rust (`src/host_tools/`, 2026-12-12)**
+  - The user directive "everything needs to be in Rust": the four
+    host-side Python analysis tools are now subcommands of the one
+    binary, with the same flags and output formats:
+    `zero-sail measure-fps` (`scripts/measure-fps.py`),
+    `zero-sail watch-boot` (`scripts/watch-boot.py`),
+    `zero-sail parse-anim` (`scripts/parse-anim.py`) and
+    `zero-sail attribute-pcdump` (`scripts/attribute-pcdump.py`).
+    The `.py` originals stay in the tree until verified.
+  - Parity checked against the originals on recorded captures:
+    `parse-anim` output is byte-identical for the `sf-loop/a1` and
+    `a1b` prefixes; `attribute-pcdump` text and CSV are identical on
+    `synthetic-pcdump.txt` across default, `--hist`, `--comm`,
+    `--bin`/`--sub-bin`/`--top`/`--min-cum` and `--csv`; the
+    `measure-fps` summary block is pinned to a Python-generated
+    reference in a unit test (only the header names the subcommand).
+  - `scripts/census-cap.sh` and `scripts/dso-attr.sh` stay shell:
+    they run inside Android, where no Rust toolchain exists.
+
 - **Snapshot flags**
   - `--snapshot-after-boot <tag>` and `--loadvm <tag>`: internal
     qcow2 `savevm` capture after boot, restore instead of
