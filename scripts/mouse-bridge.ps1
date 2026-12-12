@@ -139,8 +139,10 @@ public static class WinBridge {
                 if (IsInsideQemuClient(d.pt.X, d.pt.Y)) {
                     // SWALLOW too: SDL never forwards wheel without a grab
                     // anyway; the pump replays notches as a touch fling.
-                    // aux = signed wheel delta (120 per notch).
-                    short delta = (short)(d.mouseData & 0xFFFF);
+                    // aux = signed wheel delta (120 per notch). The signed
+                    // delta lives in the HIGH word of mouseData; the low
+                    // word is key state - reading it always yields 0.
+                    short delta = (short)((d.mouseData >> 16) & 0xFFFF);
                     Clicks.Enqueue(new int[] { d.pt.X, d.pt.Y, delta, 2 });
                     return (IntPtr)1;
                 }
@@ -420,7 +422,11 @@ try {
             $a = Convert-ScreenToGuest $scrollPos[0] $scrollPos[1]
             if ($a) {
                 $gy2 = [Math]::Max(0, [Math]::Min($guest.H - 1, $a.Gy + [int][Math]::Round($notches * 120)))
-                $dur = [Math]::Max(60, [Math]::Min(300, [int][Math]::Abs($notches) * 100))
+                # Slower than the old 100 ms/notch fling: FGO ignored a
+                # 120 px / 100 ms swipe as scroll (too fast/short for its
+                # list physics). 250 ms/notch keeps velocity constant
+                # (0.48 px/ms) while distance grows with the batch.
+                $dur = [Math]::Max(250, [Math]::Min(600, [int][Math]::Abs($notches) * 250))
                 $scrollNo++
                 if ($DryRun) {
                     Write-Host ("[dry] scroll #{0} guest({1},{2})->({1},{3}) {4}ms" -f $scrollNo, $a.Gx, $a.Gy, $gy2, $dur)
