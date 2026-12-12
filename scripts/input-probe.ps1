@@ -233,6 +233,36 @@ namespace InputProbeWin32
             input.u.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0u;
             return Native.SendInput(1, new INPUT[] { input }, InputSize) == 1;
         }
+
+        // Percentage of pixels whose R/G/B channels differ by more than
+        // 'threshold' (0 = any difference; alpha is ignored). Rounded to 3
+        // decimals with Math.Round's default banker's rounding.
+        public static double DiffPercent(IntPtr scanA, IntPtr scanB, int width, int height, int stride, int threshold)
+        {
+            long total = (long)width * height;
+            if (total <= 0) return 0.0;
+            int length = stride * height;
+            byte[] bufA = new byte[length];
+            byte[] bufB = new byte[length];
+            Marshal.Copy(scanA, bufA, 0, length);
+            Marshal.Copy(scanB, bufB, 0, length);
+            long changed = 0;
+            for (int y = 0; y < height; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < width; x++)
+                {
+                    int i = row + (x * 4);
+                    if (Math.Abs(bufA[i] - bufB[i]) > threshold ||
+                        Math.Abs(bufA[i + 1] - bufB[i + 1]) > threshold ||
+                        Math.Abs(bufA[i + 2] - bufB[i + 2]) > threshold)
+                    {
+                        changed++;
+                    }
+                }
+            }
+            return Math.Round(((double)changed / total) * 100.0, 3);
+        }
     }
 }
 '@
@@ -359,16 +389,13 @@ function Get-DiffPercent {
         $width = $bmpA.Width
         $height = $bmpA.Height
         $rect = New-Object System.Drawing.Rectangle 0, 0, $width, $height
-        $strideA = $width * 4
         $fmt = [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
         $dataA = $bmpA.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
         try {
             $dataB = $bmpB.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
             try {
-                $bufA = New-Object byte[] $strideA
-                $bufB = New-Object byte[] $strideA
-                [Runtime.InteropServices.Marshal]::Copy($dataA.Scan0, $bufA, 0, $strideA)
-                [Runtime.InteropServices.Marshal]::Copy($dataB.Scan0, $bufB, 0, $strideA)
+                # Compare R/G/B only (alpha ignored); threshold 0 = any difference.
+                return [InputProbeWin32.Helpers]::DiffPercent($dataA.Scan0, $dataB.Scan0, $width, $height, $dataA.Stride, 0)
             }
             finally {
                 $bmpB.UnlockBits($dataB)
@@ -377,19 +404,6 @@ function Get-DiffPercent {
         finally {
             $bmpA.UnlockBits($dataA)
         }
-        $changed = 0
-        $total = $width * $height
-        for ($y = 0; $y -lt $height; $y++) {
-            $row = $y * $strideA
-            for ($x = 0; $x -lt $width; $x++) {
-                $i = $row + ($x * 4)
-                # Compare R/G/B only; ignore the alpha channel.
-                if ($bufA[$i] -ne $bufB[$i] -or $bufA[$i + 1] -ne $bufB[$i + 1] -or $bufA[$i + 2] -ne $bufB[$i + 2]) {
-                    $changed++
-                }
-            }
-        }
-        return [math]::Round(($changed / $total) * 100.0, 3)
     }
     finally {
         $bmpA.Dispose()
