@@ -14,6 +14,7 @@
 //! `QemuConfig` step. Unit tests cover those without starting QEMU or
 //! opening a window.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -267,6 +268,11 @@ pub(crate) struct GuiApp {
     update_rx: Option<Receiver<UpdateEvent>>,
     log_path: PathBuf,
     log: Vec<String>,
+    /// Auto-scroll the log console to the newest line.
+    follow: bool,
+    /// Serial-file length at the last Clear: older lines stay hidden
+    /// even though the file itself keeps growing.
+    cleared_at: Option<u64>,
     last_log_poll: Instant,
     message: String,
 }
@@ -294,6 +300,8 @@ impl GuiApp {
             update_rx: None,
             log_path,
             log,
+            follow: true,
+            cleared_at: None,
             last_log_poll: Instant::now(),
             message: String::new(),
         }
@@ -516,11 +524,56 @@ impl GuiApp {
         }
         if now.duration_since(self.last_log_poll) >= POLL_INTERVAL {
             self.last_log_poll = now;
-            let text = supervisor::read_text_tail(&self.log_path, SERIAL_LOG_TAIL_BYTES);
+            let text = self.read_log_text();
             if !text.is_empty() {
                 self.log = tail_lines(&text, MAX_LOG_LINES);
             }
         }
+    }
+
+    /// Serial-log tail to display: normally the last
+    /// `SERIAL_LOG_TAIL_BYTES`, but after Clear only what has been
+    /// appended since (the file is not truncated - QEMU keeps it open).
+    fn read_log_text(&mut self) -> String {
+        let Some(cleared) = self.cleared_at else {
+            return supervisor::read_text_tail(&self.log_path, SERIAL_LOG_TAIL_BYTES);
+        };
+        let Ok(mut file) = std::fs::File::open(&self.log_path) else {
+            return String::new();
+        };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < cleared {
+            // The file was truncated/rotated (a new run): show it whole.
+            self.cleared_at = None;
+            return supervisor::read_text_tail(&self.log_path, SERIAL_LOG_TAIL_BYTES);
+        }
+        if len == cleared {
+            return String::new();
+        }
+        let start = cleared.max(len.saturating_sub(SERIAL_LOG_TAIL_BYTES));
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return String::new();
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return String::new();
+        }
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if start > cleared {
+            // The tail window starts mid-line: drop the partial first line.
+            if let Some(nl) = text.find('\n') {
+                text.drain(..=nl);
+            } else {
+                text.clear();
+            }
+        }
+        text
+    }
+
+    /// Hide everything written so far; new serial output still appears.
+    fn clear_log(&mut self) {
+        self.log.clear();
+        self.cleared_at = std::fs::metadata(&self.log_path).ok().map(|m| m.len());
     }
 }
 
@@ -551,34 +604,349 @@ impl Drop for GuiApp {
 }
 
 // ---------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------
+
+/// One dark palette for the whole window: neutral slate surfaces, a
+/// single cool accent, and the VM state colors.
+mod palette {
+    use eframe::egui::Color32;
+
+    pub const BG: Color32 = Color32::from_rgb(16, 18, 22);
+    pub const PANEL: Color32 = Color32::from_rgb(21, 24, 29);
+    pub const CARD: Color32 = Color32::from_rgb(28, 32, 39);
+    pub const CARD_HOVER: Color32 = Color32::from_rgb(35, 40, 49);
+    pub const CONSOLE: Color32 = Color32::from_rgb(11, 13, 16);
+    pub const STROKE: Color32 = Color32::from_rgb(45, 51, 61);
+    pub const TEXT: Color32 = Color32::from_rgb(226, 232, 240);
+    pub const MUTED: Color32 = Color32::from_rgb(139, 150, 165);
+    pub const LOG_TEXT: Color32 = Color32::from_rgb(170, 181, 194);
+    pub const ACCENT: Color32 = Color32::from_rgb(94, 197, 214);
+    pub const ON_ACCENT: Color32 = Color32::from_rgb(9, 28, 32);
+    pub const GREEN: Color32 = Color32::from_rgb(74, 222, 128);
+    pub const AMBER: Color32 = Color32::from_rgb(250, 204, 21);
+    pub const RED: Color32 = Color32::from_rgb(248, 113, 113);
+}
+
+/// Install the launcher theme once at window creation: dark visuals,
+/// the palette above, tighter spacing and a five-step type scale.
+fn install_style(ctx: &egui::Context) {
+    use egui::{FontFamily, FontId, TextStyle};
+
+    let mut style = (*ctx.style()).clone();
+    style.visuals = visuals();
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 5.0);
+    style.spacing.menu_margin = egui::Margin::same(8.0);
+    style.spacing.window_margin = egui::Margin::same(12.0);
+    style.spacing.indent = 16.0;
+    style.spacing.interact_size.y = 24.0;
+    style.spacing.slider_width = 180.0;
+    style.spacing.combo_width = 170.0;
+    style.text_styles = [
+        (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+    ]
+    .into();
+    style.animation_time = 0.12;
+    ctx.set_style(style);
+}
+
+fn visuals() -> egui::Visuals {
+    use egui::{Color32, Rounding, Shadow, Stroke, Vec2};
+
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = palette::BG;
+    v.window_fill = palette::PANEL;
+    v.extreme_bg_color = palette::CONSOLE;
+    v.faint_bg_color = palette::CARD;
+    v.window_stroke = Stroke::new(1.0_f32, palette::STROKE);
+    v.window_rounding = Rounding::same(12.0);
+    v.menu_rounding = Rounding::same(8.0);
+    v.window_shadow = Shadow {
+        offset: Vec2::new(0.0, 8.0),
+        blur: 24.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(120),
+    };
+    v.popup_shadow = Shadow {
+        offset: Vec2::new(0.0, 4.0),
+        blur: 14.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(110),
+    };
+    v.selection.bg_fill = palette::ACCENT.gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0_f32, palette::ACCENT);
+    v.hyperlink_color = palette::ACCENT;
+    v.warn_fg_color = palette::AMBER;
+    v.error_fg_color = palette::RED;
+
+    let w = &mut v.widgets;
+    w.noninteractive.bg_fill = palette::PANEL;
+    w.noninteractive.weak_bg_fill = palette::PANEL;
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, palette::STROKE);
+    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, palette::MUTED);
+    w.inactive.bg_fill = palette::CARD;
+    w.inactive.weak_bg_fill = palette::CARD;
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, palette::STROKE);
+    w.inactive.fg_stroke = Stroke::new(1.0_f32, palette::TEXT);
+    w.inactive.rounding = Rounding::same(7.0);
+    w.hovered.bg_fill = palette::CARD_HOVER;
+    w.hovered.weak_bg_fill = palette::CARD_HOVER;
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, palette::ACCENT.gamma_multiply(0.7));
+    w.hovered.fg_stroke = Stroke::new(1.0_f32, palette::TEXT);
+    w.hovered.rounding = Rounding::same(7.0);
+    w.active.bg_fill = palette::ACCENT.gamma_multiply(0.30);
+    w.active.weak_bg_fill = palette::ACCENT.gamma_multiply(0.30);
+    w.active.bg_stroke = Stroke::new(1.0_f32, palette::ACCENT);
+    w.active.fg_stroke = Stroke::new(1.0_f32, palette::TEXT);
+    w.active.rounding = Rounding::same(7.0);
+    w.open.bg_fill = palette::CARD;
+    w.open.weak_bg_fill = palette::CARD;
+    w.open.bg_stroke = Stroke::new(1.0_f32, palette::ACCENT);
+    w.open.fg_stroke = Stroke::new(1.0_f32, palette::TEXT);
+    w.open.rounding = Rounding::same(7.0);
+    v
+}
+
+// ---------------------------------------------------------------------
+// Small text/style helpers
+// ---------------------------------------------------------------------
+
+fn title_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(21.0)
+        .strong()
+        .color(palette::TEXT)
+}
+
+fn section_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(11.0)
+        .strong()
+        .color(palette::MUTED)
+}
+
+fn muted_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).size(11.5).color(palette::MUTED)
+}
+
+fn mono_muted(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .monospace()
+        .size(11.0)
+        .color(palette::MUTED)
+}
+
+fn status_color(status: VmStatus) -> egui::Color32 {
+    match status {
+        VmStatus::Stopped => palette::MUTED,
+        VmStatus::Starting | VmStatus::Stopping => palette::AMBER,
+        VmStatus::Running => palette::GREEN,
+    }
+}
+
+/// A small filled dot (with a soft halo) used for VM/profile state.
+fn status_dot(ui: &mut egui::Ui, color: egui::Color32, radius: f32) {
+    let size = egui::vec2(radius * 2.0 + 4.0, radius * 2.0 + 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let center = rect.center();
+    ui.painter()
+        .circle_filled(center, radius + 2.5, color.gamma_multiply(0.20));
+    ui.painter().circle_filled(center, radius, color);
+}
+
+/// Rounded, tinted label for state/uptime/adb/readiness values.
+fn chip(ui: &mut egui::Ui, text: impl Into<String>, color: egui::Color32) {
+    egui::Frame::none()
+        .fill(color.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0_f32, color.gamma_multiply(0.40)))
+        .rounding(egui::Rounding::same(6.0))
+        .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(10.5)
+                    .monospace()
+                    .color(color),
+            );
+        });
+}
+
+fn status_pill(ui: &mut egui::Ui, status: VmStatus) {
+    let color = status_color(status);
+    egui::Frame::none()
+        .fill(color.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0_f32, color.gamma_multiply(0.45)))
+        .rounding(egui::Rounding::same(20.0))
+        .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                status_dot(ui, color, 3.5);
+                ui.label(
+                    egui::RichText::new(status.label())
+                        .size(12.5)
+                        .strong()
+                        .color(color),
+                );
+            });
+        });
+}
+
+fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let fill = if enabled {
+        palette::ACCENT
+    } else {
+        palette::CARD
+    };
+    let color = if enabled {
+        palette::ON_ACCENT
+    } else {
+        palette::MUTED
+    };
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).strong().color(color))
+            .fill(fill)
+            .rounding(egui::Rounding::same(8.0))
+            .min_size(egui::vec2(104.0, 30.0)),
+    )
+}
+
+fn secondary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let color = if enabled {
+        palette::TEXT
+    } else {
+        palette::MUTED
+    };
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).color(color))
+            .fill(palette::CARD)
+            .stroke(egui::Stroke::new(1.0_f32, palette::STROKE))
+            .rounding(egui::Rounding::same(8.0))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+}
+
+/// A labeled card: section label plus content on a rounded surface.
+fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::none()
+        .fill(palette::CARD)
+        .stroke(egui::Stroke::new(1.0_f32, palette::STROKE))
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(section_text(title));
+            ui.add_space(8.0);
+            add(ui)
+        })
+        .inner
+}
+
+/// One settings row: fixed-width label (with an optional tooltip) and
+/// the widget that edits the value.
+fn setting_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    tooltip: &str,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        let response = ui
+            .allocate_ui_with_layout(
+                egui::vec2(120.0, 24.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(egui::RichText::new(label).size(13.5).color(palette::TEXT));
+                },
+            )
+            .response;
+        if !tooltip.is_empty() {
+            response.on_hover_text(tooltip);
+        }
+        add(ui);
+    });
+    ui.add_space(2.0);
+}
+
+/// Middle-ellipsis for paths that would overflow a narrow column.
+fn elide_middle(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let head = keep / 2;
+    let tail = keep - head;
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{start}...{end}")
+}
+
+fn log_line_color(line: &str) -> egui::Color32 {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("error") || lower.contains("failed") || lower.contains("panic") {
+        palette::RED
+    } else if lower.contains("warning") || lower.contains("warn:") {
+        palette::AMBER
+    } else {
+        palette::LOG_TEXT
+    }
+}
+
+/// Tinted, wrapping message strip for VM verdicts and readiness notes.
+fn banner(ui: &mut egui::Ui, marker: &str, color: egui::Color32, text: &str) {
+    egui::Frame::none()
+        .fill(color.gamma_multiply(0.10))
+        .stroke(egui::Stroke::new(1.0_f32, color.gamma_multiply(0.40)))
+        .rounding(egui::Rounding::same(8.0))
+        .inner_margin(egui::Margin::symmetric(10.0, 7.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(marker).strong().color(color));
+                ui.label(egui::RichText::new(text).size(12.5).color(palette::TEXT));
+            });
+        });
+}
+
+// ---------------------------------------------------------------------
 // egui UI
 // ---------------------------------------------------------------------
 
 impl GuiApp {
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let status = self.vm.status();
-        let color = match status {
-            VmStatus::Stopped => egui::Color32::GRAY,
-            VmStatus::Starting | VmStatus::Stopping => egui::Color32::YELLOW,
-            VmStatus::Running => egui::Color32::GREEN,
-        };
+    fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Zero Sail");
-            ui.separator();
-            ui.colored_label(color, format!("VM: {}", status.label()));
+            ui.vertical(|ui| {
+                ui.label(title_text("Zero Sail"));
+                ui.label(muted_text("graphical launcher"));
+            });
+            ui.add_space(18.0);
+            let status = self.vm.status();
+            status_pill(ui, status);
             if let Some(profile) = self.vm.profile() {
-                ui.label(profile);
+                chip(ui, profile, status_color(status));
             }
             if let Some(started) = self.vm.started() {
-                ui.label(format!("up {}", fmt_uptime(started.elapsed())));
+                chip(
+                    ui,
+                    format!("up {}", fmt_uptime(started.elapsed())),
+                    palette::MUTED,
+                );
             }
             if status == VmStatus::Running {
-                ui.label("adb 127.0.0.1:5555");
+                chip(ui, "adb 127.0.0.1:5555", palette::ACCENT);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Quit").clicked() {
+                if secondary_button(ui, "Quit", true).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                ui.label(muted_text("Ctrl+Q"));
             });
         });
         if let Some(text) = update_banner_text(&self.update) {
@@ -603,72 +971,245 @@ impl GuiApp {
     }
 
     fn profile_list(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Guest profiles");
         ui.add_space(4.0);
+        ui.label(section_text("GUEST PROFILES"));
+        ui.add_space(6.0);
         for i in 0..self.profiles.len() {
-            let profile = &self.profiles[i];
-            let readiness = if profile.boot_ready {
-                "images ready"
-            } else {
-                "images missing"
-            };
-            let label = format!("{}  ({readiness})", profile.name);
-            if ui.selectable_label(self.selected == i, label).clicked() {
-                self.selected = i;
-            }
-            if self.selected == i {
-                ui.indent(("profile-files", i), |ui| {
-                    for (label, present) in &profile.files {
-                        let mark = if *present { "ok" } else { "missing" };
-                        ui.small(format!("{label}: {mark}"));
-                    }
-                    ui.small(&profile.fgo_detail);
-                });
-            }
+            self.profile_card(ui, i);
+            ui.add_space(6.0);
         }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         ui.separator();
-        ui.label(format!("settings: {}", self.settings_path.display()));
-        ui.label("shared with `zero-sail play`");
+        ui.add_space(6.0);
+        ui.label(section_text("SETTINGS FILE"));
+        let path = self.settings_path.display().to_string();
+        let path_chars = (ui.available_width() / 6.6) as usize;
+        ui.add(egui::Label::new(mono_muted(elide_middle(&path, path_chars))).wrap())
+            .on_hover_text(&path);
+        ui.label(muted_text("shared with `zero-sail play`"));
+    }
+
+    fn profile_card(&mut self, ui: &mut egui::Ui, i: usize) {
+        let selected = self.selected == i;
+        let status = self.vm.status();
+        let vm_here = self.vm.profile() == Some(self.profiles[i].name.as_str());
+        let dot = if vm_here {
+            status_color(status)
+        } else {
+            palette::STROKE
+        };
+        let profile = &self.profiles[i];
+        let fill = if selected {
+            palette::CARD_HOVER
+        } else {
+            palette::CARD
+        };
+        let stroke = if selected {
+            egui::Stroke::new(1.0_f32, palette::ACCENT)
+        } else {
+            egui::Stroke::new(1.0_f32, palette::STROKE)
+        };
+        let response = egui::Frame::none()
+            .fill(fill)
+            .stroke(stroke)
+            .rounding(egui::Rounding::same(8.0))
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    status_dot(ui, dot, 3.5);
+                    ui.label(
+                        egui::RichText::new(&profile.name)
+                            .size(14.0)
+                            .strong()
+                            .color(if selected {
+                                palette::ACCENT
+                            } else {
+                                palette::TEXT
+                            }),
+                    );
+                    if vm_here {
+                        ui.label(
+                            egui::RichText::new(status.label())
+                                .size(10.5)
+                                .color(status_color(status)),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (text, color) = if profile.boot_ready {
+                            ("ready", palette::GREEN)
+                        } else {
+                            ("missing", palette::RED)
+                        };
+                        ui.label(egui::RichText::new(text).size(10.5).color(color));
+                    });
+                });
+                if selected {
+                    ui.add_space(6.0);
+                    egui::Grid::new(("profile-files", i))
+                        .num_columns(2)
+                        .spacing([10.0, 2.0])
+                        .show(ui, |ui| {
+                            for (n, (label, present)) in profile.files.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(mono_muted(format!("{label:>6}")));
+                                    let (mark, color) = if *present {
+                                        ("ok", palette::GREEN)
+                                    } else {
+                                        ("missing", palette::RED)
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(mark)
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(color),
+                                    );
+                                });
+                                if n % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    ui.add_space(4.0);
+                    ui.label(muted_text(&profile.fgo_detail));
+                }
+            })
+            .response;
+        let response = response.interact(egui::Sense::click());
+        if response.clicked() {
+            self.selected = i;
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
     }
 
     fn settings_panel(&mut self, ui: &mut egui::Ui) {
         let name = self.selected_profile().name.clone();
+        let cpu_default = self.selected_profile().cpu_default.clone();
         let before = self.settings.for_profile(&name);
         let mut s = before.clone();
         let mut changed = false;
 
-        ui.heading(format!("{name} settings"));
-        ui.add_space(4.0);
-
-        egui::Grid::new("gui-settings-grid")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Accelerator");
-                let mut accel = s.accel.clone().unwrap_or_default();
-                egui::ComboBox::from_id_salt("accel")
-                    .selected_text(if accel.is_empty() {
-                        format!("auto ({})", platform::default_accel())
-                    } else {
-                        accel.clone()
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut accel, String::new(), "auto (probe)");
-                        for value in ["whpx", "kvm", "hvf", "tcg"] {
-                            ui.selectable_value(&mut accel, value.to_string(), value);
-                        }
-                    });
-                let accel = if accel.is_empty() { None } else { Some(accel) };
-                if accel != s.accel {
-                    s.accel = accel;
-                    changed = true;
+        ui.horizontal(|ui| {
+            ui.label(title_text(&name));
+            ui.label(muted_text("guest profile"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.dirty {
+                    chip(ui, "unsaved changes", palette::AMBER);
                 }
-                ui.end_row();
+            });
+        });
+        ui.add_space(10.0);
 
-                ui.label("Audio backend");
+        card(ui, "PERFORMANCE", |ui| {
+            setting_row(
+                ui,
+                "Accelerator",
+                "QEMU CPU accelerator. auto probes this host (WHPX/KVM/HVF) and falls back to TCG.",
+                |ui| {
+                    let mut accel = s.accel.clone().unwrap_or_default();
+                    egui::ComboBox::from_id_salt("accel")
+                        .width(170.0)
+                        .selected_text(if accel.is_empty() {
+                            format!("auto ({})", platform::default_accel())
+                        } else {
+                            accel.clone()
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut accel, String::new(), "auto (probe)");
+                            for value in ["whpx", "kvm", "hvf", "tcg"] {
+                                ui.selectable_value(&mut accel, value.to_string(), value);
+                            }
+                        });
+                    let accel = if accel.is_empty() { None } else { Some(accel) };
+                    if accel != s.accel {
+                        s.accel = accel;
+                        changed = true;
+                    }
+                },
+            );
+            setting_row(ui, "vCPUs", "Virtual CPU cores passed to QEMU (-smp).", |ui| {
+                changed |= ui.add(egui::Slider::new(&mut s.smp, 1..=32)).changed();
+            });
+            setting_row(
+                ui,
+                "RAM",
+                "Guest memory in MiB (-m). The profile launch shape picks a sensible default.",
+                |ui| {
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut s.memory_mb)
+                                .range(1024..=65536)
+                                .speed(256)
+                                .suffix(" MiB"),
+                        )
+                        .changed();
+                },
+            );
+            ui.add_space(4.0);
+            ui.label(muted_text(format!(
+                "CPU model: {cpu_default} (profile default)"
+            )));
+        });
+
+        ui.add_space(8.0);
+
+        card(ui, "DISPLAY", |ui| {
+            setting_row(
+                ui,
+                "Video",
+                "windowed shows the guest on an SDL window; headless is for adb-only runs.",
+                |ui| {
+                    let mut windowed = matches!(s.video, VideoMode::Window);
+                    if ui.checkbox(&mut windowed, "windowed (SDL)").changed() {
+                        s.video = if windowed {
+                            VideoMode::Window
+                        } else {
+                            VideoMode::Headless
+                        };
+                        changed = true;
+                    }
+                    ui.label(muted_text(s.video.label()));
+                },
+            );
+            setting_row(
+                ui,
+                "Renderer",
+                "VirGL uses virtio-vga-gl plus the verified minigbm append fragment (Bliss profiles only).",
+                |ui| {
+                    let mut virgl = s.renderer == Renderer::Virgl;
+                    let enabled = name != "android-x86";
+                    let response = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            ui.checkbox(&mut virgl, "VirGL (virtio-vga-gl)")
+                        })
+                        .inner;
+                    if enabled && response.changed() {
+                        s.renderer = if virgl {
+                            Renderer::Virgl
+                        } else {
+                            Renderer::Software
+                        };
+                        changed = true;
+                    }
+                    if !enabled {
+                        response.on_disabled_hover_text(
+                            "VirGL is verified on the Bliss profiles only; android-x86 stays software",
+                        );
+                    }
+                    ui.label(muted_text(s.renderer.label()));
+                },
+            );
+        });
+
+        ui.add_space(8.0);
+
+        card(ui, "AUDIO", |ui| {
+            setting_row(ui, "Backend", "Host audio backend; none mutes the guest.", |ui| {
                 let mut audio = s.audio_backend.clone().unwrap_or_default();
                 egui::ComboBox::from_id_salt("audio")
+                    .width(170.0)
                     .selected_text(if audio.is_empty() {
                         format!("default ({})", platform::default_audio_backend())
                     } else {
@@ -685,136 +1226,164 @@ impl GuiApp {
                     s.audio_backend = audio;
                     changed = true;
                 }
-                ui.end_row();
-
-                ui.label("vCPUs");
-                changed |= ui.add(egui::Slider::new(&mut s.smp, 1..=32)).changed();
-                ui.end_row();
-
-                ui.label("RAM (MiB)");
-                changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut s.memory_mb)
-                            .range(1024..=65536)
-                            .speed(256),
-                    )
-                    .changed();
-                ui.end_row();
-
-                ui.label("Display");
-                let mut windowed = matches!(s.video, VideoMode::Window);
-                if ui
-                    .checkbox(
-                        &mut windowed,
-                        format!("windowed (SDL) - {}", s.video.label()),
-                    )
-                    .changed()
-                {
-                    s.video = if windowed {
-                        VideoMode::Window
-                    } else {
-                        VideoMode::Headless
-                    };
-                    changed = true;
-                }
-                ui.end_row();
-
-                ui.label("Renderer");
-                let mut virgl = s.renderer == Renderer::Virgl;
-                let enabled = name != "android-x86";
-                let response = ui
-                    .add_enabled_ui(enabled, |ui| {
-                        ui.checkbox(&mut virgl, "VirGL (virtio-vga-gl)")
-                    })
-                    .inner;
-                if enabled && response.changed() {
-                    s.renderer = if virgl {
-                        Renderer::Virgl
-                    } else {
-                        Renderer::Software
-                    };
-                    changed = true;
-                }
-                if !enabled {
-                    response.on_disabled_hover_text(
-                        "VirGL is verified on the Bliss profiles only; android-x86 stays software",
-                    );
-                }
-                ui.end_row();
             });
+        });
 
         if changed {
             *self.settings.entry_mut(&name) = s;
             self.dirty = true;
         }
 
+        ui.add_space(12.0);
+        self.action_bar(ui);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let controls = vm_controls(self.vm.status(), self.selected_profile().boot_ready);
-            if ui
-                .add_enabled(controls.start, egui::Button::new("Start VM"))
-                .clicked()
-            {
-                self.start_vm();
-            }
-            if ui
-                .add_enabled(controls.stop, egui::Button::new("Stop VM"))
-                .clicked()
-            {
-                self.stop_vm();
-            }
-            if ui
-                .add_enabled(self.dirty, egui::Button::new("Save settings"))
-                .clicked()
-            {
-                self.save_settings();
-            }
-            if self.dirty {
-                ui.label("(unsaved)");
-            }
-            match self.vm.status() {
-                VmStatus::Starting | VmStatus::Stopping => {
-                    ui.spinner();
-                }
-                _ => {}
-            }
-        });
 
         if !self.selected_profile().boot_ready {
-            ui.colored_label(
-                egui::Color32::YELLOW,
-                format!(
-                    "missing guest images - prepare with `{}`",
-                    guest_profile(&["gui".to_string(), "--guest".to_string(), name.clone()])
-                        .prepare_command
-                ),
+            let prepare = guest_profile(&["gui".to_string(), "--guest".to_string(), name.clone()])
+                .prepare_command;
+            banner(
+                ui,
+                "!",
+                palette::AMBER,
+                &format!("guest images missing - prepare with `{prepare}`"),
             );
         }
         if !self.message.is_empty() {
-            ui.add_space(4.0);
-            ui.label(&self.message);
+            self.message_banner(ui);
         }
+    }
+
+    fn action_bar(&mut self, ui: &mut egui::Ui) {
+        let status = self.vm.status();
+        let ready = self.selected_profile().boot_ready;
+        let controls = vm_controls(status, ready);
+        ui.horizontal(|ui| {
+            let start = primary_button(ui, "Start VM", controls.start);
+            if start.clicked() {
+                self.start_vm();
+            }
+            if !controls.start {
+                let reason = if !ready {
+                    "Guest images are missing - run `zero-sail setup` first"
+                } else {
+                    match status {
+                        VmStatus::Running => "The VM is already running",
+                        VmStatus::Starting => "The VM is starting",
+                        VmStatus::Stopping => "The VM is stopping",
+                        VmStatus::Stopped => "",
+                    }
+                };
+                start.on_disabled_hover_text(reason);
+            }
+            let stop = secondary_button(ui, "Stop VM", controls.stop);
+            if stop.clicked() {
+                self.stop_vm();
+            }
+            if !controls.stop {
+                stop.on_disabled_hover_text("No running VM to stop");
+            }
+            let save = secondary_button(ui, "Save settings", self.dirty);
+            if save.clicked() {
+                self.save_settings();
+            }
+            if !self.dirty {
+                save.on_disabled_hover_text("No unsaved changes");
+            }
+            if matches!(status, VmStatus::Starting | VmStatus::Stopping) {
+                ui.add(egui::Spinner::new().size(16.0).color(palette::ACCENT));
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(muted_text(
+            "Ctrl+Enter start/stop   Ctrl+S save   Ctrl+Q quit",
+        ));
+    }
+
+    fn message_banner(&self, ui: &mut egui::Ui) {
+        let lower = self.message.to_ascii_lowercase();
+        let error = ["failed", "error", "cannot", "missing"]
+            .iter()
+            .any(|needle| lower.contains(needle));
+        let color = if error {
+            palette::RED
+        } else {
+            palette::ACCENT
+        };
+        banner(ui, if error { "!" } else { "i" }, color, &self.message);
     }
 
     fn log_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Serial log");
-            ui.label(self.log_path.display().to_string());
-            ui.label(format!("({} lines)", self.log.len()));
-        });
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(true)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.log.is_empty() {
-                    ui.weak("no serial output yet");
-                } else {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(self.log.join("\n")).monospace())
-                            .wrap(),
-                    );
+            ui.label(section_text("SERIAL LOG"));
+            let path = self.log_path.display().to_string();
+            let path_chars = (((ui.available_width() - 200.0).max(120.0)) / 6.6) as usize;
+            ui.add(egui::Label::new(mono_muted(elide_middle(&path, path_chars))).wrap())
+                .on_hover_text(path);
+            ui.label(muted_text(format!("{} lines", self.log.len())));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if secondary_button(ui, "Clear", true).clicked() {
+                    self.clear_log();
                 }
+                ui.checkbox(&mut self.follow, "Follow")
+                    .on_hover_text("Auto-scroll the console to the newest line");
             });
+        });
+        ui.add_space(4.0);
+        let console_height = (ui.available_height() - 18.0).max(60.0);
+        egui::Frame::none()
+            .fill(palette::CONSOLE)
+            .stroke(egui::Stroke::new(1.0_f32, palette::STROKE))
+            .rounding(egui::Rounding::same(8.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(self.follow)
+                    .max_height(console_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.log.is_empty() {
+                            ui.label(muted_text("no serial output yet"));
+                        } else {
+                            let font = egui::FontId::monospace(12.5);
+                            let mut job = egui::text::LayoutJob::default();
+                            for line in &self.log {
+                                job.append(
+                                    line,
+                                    0.0,
+                                    egui::TextFormat {
+                                        font_id: font.clone(),
+                                        color: log_line_color(line),
+                                        ..Default::default()
+                                    },
+                                );
+                                job.append(
+                                    "\n",
+                                    0.0,
+                                    egui::TextFormat::simple(font.clone(), palette::MUTED),
+                                );
+                            }
+                            ui.add(egui::Label::new(job).wrap());
+                        }
+                    });
+            });
+    }
+
+    /// Cheap keyboard affordances; the buttons stay the primary path.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Q)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::S)) && self.dirty {
+            self.save_settings();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)) {
+            let controls = vm_controls(self.vm.status(), self.selected_profile().boot_ready);
+            if controls.start {
+                self.start_vm();
+            } else if controls.stop {
+                self.stop_vm();
+            }
+        }
     }
 }
 
@@ -823,19 +1392,47 @@ impl eframe::App for GuiApp {
         self.poll(Instant::now());
         // Keep polling worker verdicts/log while the window is idle.
         ctx.request_repaint_after(POLL_INTERVAL);
+        self.shortcuts(ctx);
 
-        egui::TopBottomPanel::top("status").show(ctx, |ui| self.status_bar(ui));
+        egui::TopBottomPanel::top("header")
+            .frame(
+                egui::Frame::none()
+                    .fill(palette::PANEL)
+                    .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
+            )
+            .show(ctx, |ui| self.header(ui));
         egui::SidePanel::left("profiles")
-            .default_width(270.0)
+            .default_width(280.0)
+            .min_width(230.0)
+            .max_width(380.0)
             .resizable(true)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette::PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0)),
+            )
             .show(ctx, |ui| self.profile_list(ui));
         egui::TopBottomPanel::bottom("log")
-            .default_height(260.0)
+            .default_height(250.0)
+            .min_height(120.0)
             .resizable(true)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette::PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0)),
+            )
             .show(ctx, |ui| self.log_panel(ui));
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(palette::BG)
+                    .inner_margin(egui::Margin::symmetric(16.0, 12.0)),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.settings_panel(ui));
+            });
     }
 }
 
@@ -905,14 +1502,17 @@ pub fn run_gui(args: &[String]) -> ExitCode {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([800.0, 500.0]),
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([880.0, 560.0]),
         ..Default::default()
     };
     match eframe::run_native(
         "Zero Sail",
         native_options,
-        Box::new(move |_cc| Ok(Box::new(app))),
+        Box::new(move |cc| {
+            install_style(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
