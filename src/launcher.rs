@@ -677,9 +677,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
     let guest_flag = flag_value(args, "--guest");
     if let Some(g) = guest_flag {
         if !valid_profile(g) {
-            eprintln!(
-                "setup: unknown --guest {g:?} (valid: android-x86, bliss, bliss16)"
-            );
+            eprintln!("setup: unknown --guest {g:?} (valid: android-x86, bliss, bliss16)");
             return ExitCode::FAILURE;
         }
     }
@@ -697,7 +695,8 @@ pub fn run_setup(args: &[String]) -> ExitCode {
     };
     // Non-interactive when stdin is not a terminal OR any decision flag
     // was passed (CI contract: flags alone decide everything).
-    let interactive = std::io::stdin().is_terminal() && !yes && guest_flag.is_none() && apk_flag.is_none();
+    let interactive =
+        std::io::stdin().is_terminal() && !yes && guest_flag.is_none() && apk_flag.is_none();
 
     let mut failures: Vec<String> = Vec::new();
 
@@ -766,11 +765,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
         }
     }
     if prof.disk.exists() {
-        println!(
-            "  {:<18} OK    {}",
-            "data disk",
-            prof.disk.display()
-        );
+        println!("  {:<18} OK    {}", "data disk", prof.disk.display());
     } else {
         println!(
             "  {:<18} absent {} — QEMU creates it at first boot; the Alpine\n\
@@ -787,11 +782,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
         ] {
             if !path.exists() {
                 println!("  {label:<18} MISSING {}", path.display());
-                todo.push((
-                    label.to_string(),
-                    path,
-                    PrepAction::RustLinuxSmoke,
-                ));
+                todo.push((label.to_string(), path, PrepAction::RustLinuxSmoke));
             }
         }
     }
@@ -867,16 +858,25 @@ pub fn run_setup(args: &[String]) -> ExitCode {
     // [4/4] next step
     println!("\n[4/4] next step");
     let no_reinstall = prof.disk.exists();
-    println!("  {}", next_fgo_command(&prof.name, &apk_dir, memory_mb, no_reinstall));
+    println!(
+        "  {}",
+        next_fgo_command(&prof.name, &apk_dir, memory_mb, no_reinstall)
+    );
     if no_reinstall {
-        println!("  (--no-reinstall assumes this persistent disk already has the splits;\n\
+        println!(
+            "  (--no-reinstall assumes this persistent disk already has the splits;\n\
                  \x20    pm path + package version are still verified — drop the flag\n\
-                 \x20    for a fresh install)");
+                 \x20    for a fresh install)"
+        );
     }
-    println!("  (windowed SDL: the first click inside the window grabs the pointer,\n\
-             \x20    Ctrl+Alt+G releases it)");
-    println!("  fgo-test installs/launches FGO and classifies the rank from screendumps\n\
-             \x20 + logcat (README rank scale: S boot / A launch / C download / B title / D login)");
+    println!(
+        "  (windowed SDL: the first click inside the window grabs the pointer,\n\
+             \x20    Ctrl+Alt+G releases it)"
+    );
+    println!(
+        "  fgo-test installs/launches FGO and classifies the rank from screendumps\n\
+             \x20 + logcat (README rank scale: S boot / A launch / C download / B title / D login)"
+    );
 
     println!();
     if failures.is_empty() {
@@ -974,7 +974,12 @@ pub(crate) struct SaveInfo {
 /// CLI layer resolves the profile disk; unit tests drive this with
 /// scratch dirs. The interactive launcher reuses it for its Checkpoints
 /// screen.
-pub(crate) fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result<SaveInfo, String> {
+pub(crate) fn save_checkpoint(
+    disk: &Path,
+    profile: &str,
+    name: &str,
+    dir: &Path,
+) -> Result<SaveInfo, String> {
     if !valid_profile(profile) {
         return Err(format!(
             "unknown profile {profile:?} (valid: android-x86, bliss, bliss16)"
@@ -993,8 +998,7 @@ pub(crate) fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path
         ));
     }
     disk_free_for_use(disk)?;
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let dest = checkpoint_qcow2_path(dir, name);
     if dest.exists() || sha_record_path(&dest).exists() || txt_record_path(&dest).exists() {
         return Err(format!(
@@ -1324,7 +1328,11 @@ where
                     .map_err(|re| format!("cannot remove {}: {re}", disk.display()))?;
                 if let Some(b) = &backup {
                     rename_synced(b, disk).map_err(|re| {
-                        format!("cannot move {} back to {}: {re}", b.display(), disk.display())
+                        format!(
+                            "cannot move {} back to {}: {re}",
+                            b.display(),
+                            disk.display()
+                        )
                     })?;
                 }
                 Ok(())
@@ -1442,13 +1450,19 @@ fn cmd_checkpoint_save(args: &[String]) -> ExitCode {
         Ok(info) => {
             println!("checkpoint saved: {}", info.checkpoint.display());
             println!("  profile:   {}", info.profile);
-            println!("  source:    {} ({})", info.source_disk.display(), human_size(info.size_bytes));
+            println!(
+                "  source:    {} ({})",
+                info.source_disk.display(),
+                human_size(info.size_bytes)
+            );
             println!("  sha256:    {}", info.sha256);
             println!("  qemu-img:  {}", info.check);
             println!("  created:   {}", info.created);
             println!("  records:   {}", info.sha_record.display());
             println!("             {}", info.txt_record.display());
-            println!("  note: restore reverts the disk only — cold boot, RAM state is not carried.");
+            println!(
+                "  note: restore reverts the disk only — cold boot, RAM state is not carried."
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -1502,9 +1516,31 @@ fn cmd_checkpoint_list(args: &[String]) -> ExitCode {
             .unwrap_or_else(|| "?".to_string())
     };
     let w_name = std::cmp::max(4, items.iter().map(|i| i.name.len()).max().unwrap_or(4));
-    let w_prof = std::cmp::max(7, items.iter().filter_map(|i| i.profile.as_ref()).map(|p| p.len()).max().unwrap_or(7));
-    let w_size = std::cmp::max(4, items.iter().map(|i| human_size(i.size_bytes).len()).max().unwrap_or(4));
-    let w_date = std::cmp::max(7, items.iter().map(|i| created_cell(i).len()).max().unwrap_or(7));
+    let w_prof = std::cmp::max(
+        7,
+        items
+            .iter()
+            .filter_map(|i| i.profile.as_ref())
+            .map(|p| p.len())
+            .max()
+            .unwrap_or(7),
+    );
+    let w_size = std::cmp::max(
+        4,
+        items
+            .iter()
+            .map(|i| human_size(i.size_bytes).len())
+            .max()
+            .unwrap_or(4),
+    );
+    let w_date = std::cmp::max(
+        7,
+        items
+            .iter()
+            .map(|i| created_cell(i).len())
+            .max()
+            .unwrap_or(7),
+    );
     println!(
         "{:<w_name$}  {:<w_prof$}  {:>w_size$}  {:<w_date$}  sha256",
         "name",
@@ -1596,15 +1632,20 @@ fn cmd_checkpoint_restore(args: &[String]) -> ExitCode {
             println!("  -> disk:    {}", info.disk.display());
             match &info.backup {
                 Some(b) => println!("  backup:    {} (previous disk)", b.display()),
-                None => println!("  backup:    none (data disk was absent — created from the checkpoint)"),
+                None => println!(
+                    "  backup:    none (data disk was absent — created from the checkpoint)"
+                ),
             }
             println!(
                 "  sha256:    {}",
-                info.verified_sha.unwrap_or_else(|| "no record (unverified)".to_string())
+                info.verified_sha
+                    .unwrap_or_else(|| "no record (unverified)".to_string())
             );
             println!("  qemu-img:  {}", info.check);
             println!("  note: cold boot — RAM state is not restored. The guest reverts to the");
-            println!("        checkpoint point; if the persistent disk already has the FGO splits,");
+            println!(
+                "        checkpoint point; if the persistent disk already has the FGO splits,"
+            );
             println!("        `fgo-test --no-reinstall` resumes without reinstalling.");
             ExitCode::SUCCESS
         }
@@ -1751,7 +1792,9 @@ mod tests {
     #[test]
     fn sha256_streaming_matches_single_shot() {
         // 200 bytes across odd chunk boundaries (buffer-fill paths).
-        let data: Vec<u8> = (0u32..200).map(|i| (i.wrapping_mul(31) % 256) as u8).collect();
+        let data: Vec<u8> = (0u32..200)
+            .map(|i| (i.wrapping_mul(31) % 256) as u8)
+            .collect();
         let whole = sha256_hex(&data);
         let mut h = Sha256::new();
         h.update(&data[..1]);
@@ -1790,7 +1833,17 @@ mod tests {
             assert!(valid_checkpoint_name(ok), "{ok}");
         }
         let long = "x".repeat(101);
-        for bad in ["", ".", "..", "a.b.", "bad/name", r"bad\name", "has space", "ünïcode", long.as_str()] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a.b.",
+            "bad/name",
+            r"bad\name",
+            "has space",
+            "ünïcode",
+            long.as_str(),
+        ] {
             assert!(!valid_checkpoint_name(bad), "{bad:?}");
         }
     }
@@ -1823,18 +1876,33 @@ mod tests {
             profile_from_disk_path(Path::new("images/android-data.qcow2")),
             Some("android-x86")
         );
-        assert_eq!(profile_from_disk_path(Path::new("images/other.qcow2")), None);
+        assert_eq!(
+            profile_from_disk_path(Path::new("images/other.qcow2")),
+            None
+        );
     }
 
     #[test]
     fn guest_profiles_carry_name_and_prep_command() {
         // The setup wizard reuses guest_profile; its prepare_command
         // must be the documented Rust prep command per profile.
-        let prof = |name: &str| guest_profile(&[String::from("setup"), String::from("--guest"), String::from(name)]);
+        let prof = |name: &str| {
+            guest_profile(&[
+                String::from("setup"),
+                String::from("--guest"),
+                String::from(name),
+            ])
+        };
         assert_eq!(prof("android-x86").name, "android-x86");
-        assert_eq!(prof("android-x86").prepare_command, "zero-sail prep --guest android-x86");
+        assert_eq!(
+            prof("android-x86").prepare_command,
+            "zero-sail prep --guest android-x86"
+        );
         assert_eq!(prof("bliss").name, "bliss");
-        assert_eq!(prof("bliss").prepare_command, "zero-sail prep --guest bliss");
+        assert_eq!(
+            prof("bliss").prepare_command,
+            "zero-sail prep --guest bliss"
+        );
         assert_eq!(prof("bliss16").name, "bliss16");
         assert_eq!(
             prof("bliss16").prepare_command,
@@ -1859,12 +1927,18 @@ mod tests {
         assert_eq!(human_size(0), "0 B");
         assert_eq!(human_size(2048), "2048 B");
         assert_eq!(human_size(5 * 1024 * 1024), "5.0 MiB");
-        assert_eq!(human_size(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024), "3.50 GiB");
+        assert_eq!(
+            human_size(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024),
+            "3.50 GiB"
+        );
         assert_eq!(format_utc_epoch(0), "1970-01-01 00:00:00 UTC");
         assert_eq!(format_utc_epoch(1_767_225_600), "2026-01-01 00:00:00 UTC");
         // 2026-12-11 is day 345 of 2026 (344 days after Jan 1) — the
         // post-download-r4c checkpoint record's date, for reference.
-        assert_eq!(format_utc_epoch(1_796_947_200 + 22 * 3600 + 32 * 60 + 9), "2026-12-11 22:32:09 UTC");
+        assert_eq!(
+            format_utc_epoch(1_796_947_200 + 22 * 3600 + 32 * 60 + 9),
+            "2026-12-11 22:32:09 UTC"
+        );
     }
 
     #[test]
@@ -1887,10 +1961,8 @@ mod tests {
 
     /// Unique scratch dir under target/ (gitignored); caller cleans up.
     fn scratch_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from("target").join(format!(
-            "launcher-scratch-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            PathBuf::from("target").join(format!("launcher-scratch-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1948,13 +2020,19 @@ mod tests {
         // mutate the disk, then restore over it
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().append(true).open(&disk).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&disk)
+                .unwrap();
             f.write_all(&[0u8; 4096]).unwrap();
         }
         let mutated = sha256_file_upper(&disk).unwrap();
         assert_ne!(mutated, info.sha256);
         let res = restore_checkpoint(&info.checkpoint, &disk).unwrap();
-        assert_eq!(res.backup.as_deref(), Some(root.join("synthetic-data.qcow2.bak").as_path()));
+        assert_eq!(
+            res.backup.as_deref(),
+            Some(root.join("synthetic-data.qcow2.bak").as_path())
+        );
         assert_eq!(sha256_file_upper(&disk).unwrap(), info.sha256);
         assert_eq!(res.check, "exit=0");
         // corrupted checkpoint refused by restore
@@ -1994,7 +2072,10 @@ mod tests {
             b"current disk contents"
         );
         assert_eq!(info.backup.as_deref(), Some(backup_path(&disk).as_path()));
-        assert_eq!(info.verified_sha.as_deref(), Some(sha256_hex(&payload).as_str()));
+        assert_eq!(
+            info.verified_sha.as_deref(),
+            Some(sha256_hex(&payload).as_str())
+        );
         assert!(!restore_part_path(&disk).exists());
         // Absent disk: restored from the checkpoint, no backup.
         let disk2 = root.join("absent.qcow2");
@@ -2079,7 +2160,8 @@ mod tests {
         let cp = checkpoint_with_record(&root, b"checkpoint bytes");
         let disk = root.join("data.qcow2");
         std::fs::write(&disk, b"original disk bytes").unwrap();
-        let err = restore_checkpoint_with(&cp, &disk, |_| Err("bad qcow2".to_string())).unwrap_err();
+        let err =
+            restore_checkpoint_with(&cp, &disk, |_| Err("bad qcow2".to_string())).unwrap_err();
         assert!(err.contains("original disk restored"), "{err}");
         assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
         assert!(!backup_path(&disk).exists());
@@ -2091,7 +2173,9 @@ mod tests {
     fn list_without_records_and_missing_dir() {
         let dir = scratch_dir("list-empty");
         // Missing dir: empty list, not an error.
-        assert!(list_checkpoints(&dir.join("absent"), true).unwrap().is_empty());
+        assert!(list_checkpoints(&dir.join("absent"), true)
+            .unwrap()
+            .is_empty());
         // Bare qcow2 with no sidecars: listed, no record, verify None.
         let disk = dir.join("bare.qcow2");
         std::fs::write(&disk, b"not a real qcow2").unwrap();
@@ -2110,9 +2194,21 @@ mod tests {
     #[test]
     fn flag_value_scans_after_subcommand() {
         let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
-        assert_eq!(flag_value(&argv(&["setup", "--guest", "bliss"]), "--guest"), Some("bliss"));
-        assert_eq!(flag_value(&argv(&["checkpoint", "save", "--name", "x"]), "--name"), Some("x"));
-        assert_eq!(flag_value(&argv(&["checkpoint", "restore", "--profile", "bliss16", "--yes"]), "--profile"), Some("bliss16"));
+        assert_eq!(
+            flag_value(&argv(&["setup", "--guest", "bliss"]), "--guest"),
+            Some("bliss")
+        );
+        assert_eq!(
+            flag_value(&argv(&["checkpoint", "save", "--name", "x"]), "--name"),
+            Some("x")
+        );
+        assert_eq!(
+            flag_value(
+                &argv(&["checkpoint", "restore", "--profile", "bliss16", "--yes"]),
+                "--profile"
+            ),
+            Some("bliss16")
+        );
         // Flag without a value / absent flag / value position taken:
         assert_eq!(flag_value(&argv(&["setup", "--guest"]), "--guest"), None);
         assert_eq!(flag_value(&argv(&["setup"]), "--guest"), None);
@@ -2124,7 +2220,10 @@ mod tests {
     fn record_field_parsing() {
         let txt = "checkpoint-tool: x\nprofile: bliss\ncreated: 2026-12-11 22:32:09\nnotes:\n";
         assert_eq!(record_field(txt, "profile").as_deref(), Some("bliss"));
-        assert_eq!(record_field(txt, "created").as_deref(), Some("2026-12-11 22:32:09"));
+        assert_eq!(
+            record_field(txt, "created").as_deref(),
+            Some("2026-12-11 22:32:09")
+        );
         assert_eq!(record_field(txt, "missing"), None);
         assert_eq!(record_field(txt, "notes"), None); // empty value filtered
     }
@@ -2137,8 +2236,8 @@ mod tests {
         // profile: missing / invalid / valid
         let e = require_profile(&argv(&["checkpoint", "save"]), "save").unwrap_err();
         assert!(e.contains("--profile"), "{e}");
-        let e =
-            require_profile(&argv(&["checkpoint", "save", "--profile", "bogus"]), "save").unwrap_err();
+        let e = require_profile(&argv(&["checkpoint", "save", "--profile", "bogus"]), "save")
+            .unwrap_err();
         assert!(e.contains("unknown profile"), "{e}");
         assert_eq!(
             require_profile(&argv(&["checkpoint", "save", "--profile", "bliss"]), "save").unwrap(),
@@ -2183,23 +2282,50 @@ mod tests {
     fn help_flags_and_flag_validation() {
         let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
         // help exits successfully, touching no state
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "--help"])), ExitCode::SUCCESS);
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "-h"])), ExitCode::SUCCESS);
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "help"])), ExitCode::SUCCESS);
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "delete", "--help"])), ExitCode::SUCCESS);
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "--help"])),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "-h"])),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "help"])),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "delete", "--help"])),
+            ExitCode::SUCCESS
+        );
         assert_eq!(run_setup(&argv(&["setup", "--help"])), ExitCode::SUCCESS);
         assert_eq!(run_setup(&argv(&["setup", "-h"])), ExitCode::SUCCESS);
         // bad/missing flag values fail fast (before any probing or I/O)
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "bogus"])), ExitCode::FAILURE);
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "bogus"])),
+            ExitCode::FAILURE
+        );
         assert_eq!(run_checkpoint(&argv(&["checkpoint"])), ExitCode::FAILURE);
-        assert_eq!(run_checkpoint(&argv(&["checkpoint", "delete"])), ExitCode::FAILURE); // --name required
+        assert_eq!(
+            run_checkpoint(&argv(&["checkpoint", "delete"])),
+            ExitCode::FAILURE
+        ); // --name required
         assert_eq!(
             run_checkpoint(&argv(&["checkpoint", "delete", "--name", "bad/name"])),
             ExitCode::FAILURE
         );
-        assert_eq!(run_setup(&argv(&["setup", "--guest", "bogus"])), ExitCode::FAILURE);
+        assert_eq!(
+            run_setup(&argv(&["setup", "--guest", "bogus"])),
+            ExitCode::FAILURE
+        );
         assert_eq!(run_setup(&argv(&["setup", "--guest"])), ExitCode::FAILURE); // value missing
-        assert_eq!(run_setup(&argv(&["setup", "--memory", "abc"])), ExitCode::FAILURE);
-        assert_eq!(run_setup(&argv(&["setup", "--memory", "0"])), ExitCode::FAILURE);
+        assert_eq!(
+            run_setup(&argv(&["setup", "--memory", "abc"])),
+            ExitCode::FAILURE
+        );
+        assert_eq!(
+            run_setup(&argv(&["setup", "--memory", "0"])),
+            ExitCode::FAILURE
+        );
     }
 }

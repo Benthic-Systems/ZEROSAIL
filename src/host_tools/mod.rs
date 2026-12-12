@@ -64,7 +64,11 @@ impl WallClock {
     /// `datetime.now().astimezone().isoformat(timespec="seconds")`
     /// (watch-boot log prefixes), e.g. `2026-12-12T14:03:05-08:00`.
     pub fn format_iso_offset(&self) -> String {
-        let sign = if self.utc_offset_minutes < 0 { '-' } else { '+' };
+        let sign = if self.utc_offset_minutes < 0 {
+            '-'
+        } else {
+            '+'
+        };
         let abs = self.utc_offset_minutes.abs();
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",

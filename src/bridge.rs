@@ -275,9 +275,7 @@ pub fn run(args: &[String]) -> ExitCode {
     #[cfg(not(windows))]
     {
         let _ = &opts;
-        eprintln!(
-            "bridge: the WH_MOUSE_LL mouse bridge is Windows-only"
-        );
+        eprintln!("bridge: the WH_MOUSE_LL mouse bridge is Windows-only");
         ExitCode::FAILURE
     }
 }

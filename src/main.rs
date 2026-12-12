@@ -327,11 +327,7 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
             }
             "--qmp-port" => {
                 if let Some(v) = next {
-                    cfg.qmp_port = v
-                        .parse()
-                        .ok()
-                        .filter(|p| *p != 0)
-                        .unwrap_or(cfg.qmp_port);
+                    cfg.qmp_port = v.parse().ok().filter(|p| *p != 0).unwrap_or(cfg.qmp_port);
                 }
                 i += 1;
             }
@@ -391,8 +387,7 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
                     cfg.vga_device = Some("virtio-vga-gl".to_string());
                 }
                 if let Some(a) = cfg.append.take() {
-                    cfg.append =
-                        Some(a.replace(SW_RENDER_APPEND_EXTRA, VIRGL_APPEND_EXTRA));
+                    cfg.append = Some(a.replace(SW_RENDER_APPEND_EXTRA, VIRGL_APPEND_EXTRA));
                 }
             }
             "--no-grab" => {
@@ -548,8 +543,7 @@ pub(crate) const SW_RENDER_APPEND_EXTRA: &str = " nomodeset HWACCEL=0";
 /// 2026-12-12 field log in docs/optimization.md): modeset + virtio-gpu
 /// DRM stack with the arcvm gralloc. `--virgl` swaps this in for
 /// `SW_RENDER_APPEND_EXTRA` and defaults `-device virtio-vga-gl`.
-pub(crate) const VIRGL_APPEND_EXTRA: &str =
-    " video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm";
+pub(crate) const VIRGL_APPEND_EXTRA: &str = " video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm";
 
 /// Enriched default `-cpu` for `--guest bliss` (BlissOS 15): bare `qemu64`
 /// lacks SSE4.1/SSE4.2/POPCNT/AES/PCLMULQDQ, and Bliss 15's in-system
@@ -723,7 +717,9 @@ fn main() -> ExitCode {
                 "{}",
                 supervisor::render_command_line(&binary, &cfg.build_args())
             );
-            println!("(dry run — nothing was started; use `smoke` or `boot-linux` to actually run QEMU)");
+            println!(
+                "(dry run — nothing was started; use `smoke` or `boot-linux` to actually run QEMU)"
+            );
             ExitCode::SUCCESS
         }
         "smoke" => {
@@ -800,10 +796,7 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
-            match supervisor::run_linux_boot(
-                &cfg,
-                std::time::Duration::from_secs(timeout_secs),
-            ) {
+            match supervisor::run_linux_boot(&cfg, std::time::Duration::from_secs(timeout_secs)) {
                 Ok(summary) => {
                     println!("{summary}");
                     ExitCode::SUCCESS
@@ -1030,14 +1023,20 @@ fn main() -> ExitCode {
                             apk_dir.display()
                         );
                     } else {
-                        eprintln!("fgo-test FAILED: cannot read apk dir {}: {e}", apk_dir.display());
+                        eprintln!(
+                            "fgo-test FAILED: cannot read apk dir {}: {e}",
+                            apk_dir.display()
+                        );
                         return ExitCode::FAILURE;
                     }
                 }
             }
             apk_paths.sort_by(|a, b| {
                 let rank = |p: &PathBuf| {
-                    if p.file_name().map(|n| n == "com.aniplex.fategrandorder.apk").unwrap_or(false) {
+                    if p.file_name()
+                        .map(|n| n == "com.aniplex.fategrandorder.apk")
+                        .unwrap_or(false)
+                    {
                         0
                     } else {
                         1
@@ -1177,7 +1176,13 @@ mod tests {
         for a in [
             vec!["fgo-test", "--no-drive-taps", "--hold-open"],
             vec!["fgo-test", "--hold-open", "--window", "--no-drive-taps"],
-            vec!["fgo-test", "--guest", "bliss", "--hold-open", "--no-drive-taps"],
+            vec![
+                "fgo-test",
+                "--guest",
+                "bliss",
+                "--hold-open",
+                "--no-drive-taps",
+            ],
         ] {
             let cfg = parse_config_args(&argv(&a), QemuConfig::default());
             assert!(cfg.no_drive_taps, "argv: {a:?}");

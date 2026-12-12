@@ -98,8 +98,7 @@ struct Sample {
 fn parse_map_line(ln: &str) -> Option<Map> {
     let is_lower_hex = |s: &str| {
         !s.is_empty()
-            && s
-                .chars()
+            && s.chars()
                 .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
     };
     let ln = ln.trim_end();
@@ -777,8 +776,20 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
     #[test]
     fn first_containing_range_wins_with_overlap() {
         let maps = vec![
-            Map { lo: 0x1000, hi: 0x3000, name: "outer".into(), perm: "r-xp".into(), offset: 0 },
-            Map { lo: 0x1800, hi: 0x2000, name: "inner".into(), perm: "rw-p".into(), offset: 0x800 },
+            Map {
+                lo: 0x1000,
+                hi: 0x3000,
+                name: "outer".into(),
+                perm: "r-xp".into(),
+                offset: 0,
+            },
+            Map {
+                lo: 0x1800,
+                hi: 0x2000,
+                name: "inner".into(),
+                perm: "rw-p".into(),
+                offset: 0x800,
+            },
         ];
         let idx = MapIndex::new(maps);
         assert_eq!(idx.find(0x1900, None).unwrap().name, "outer");
@@ -790,8 +801,20 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
     #[test]
     fn module_offset_is_file_offset_plus_delta() {
         let maps = vec![
-            Map { lo: 0x1000, hi: 0x3000, name: "/a/libx.so".into(), perm: "r-xp".into(), offset: 0x500 },
-            Map { lo: 0x4000, hi: 0x5000, name: "/a/other.so".into(), perm: "r-xp".into(), offset: 0 },
+            Map {
+                lo: 0x1000,
+                hi: 0x3000,
+                name: "/a/libx.so".into(),
+                perm: "r-xp".into(),
+                offset: 0x500,
+            },
+            Map {
+                lo: 0x4000,
+                hi: 0x5000,
+                name: "/a/other.so".into(),
+                perm: "r-xp".into(),
+                offset: 0,
+            },
         ];
         let mut idx = MapIndex::new(maps);
         assert_eq!(module_offset(0x1800, &mut idx, "libx.so"), Some(0xD00));
@@ -837,7 +860,11 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
         assert_eq!(rows[0].3, 75.0);
         assert_eq!(rows[1].0, 0x18000);
         assert_eq!(h.most_common()[0], (0x10, 3));
-        let page: Vec<u64> = offsets.iter().copied().filter(|o| o / 4096 == 0x10).collect();
+        let page: Vec<u64> = offsets
+            .iter()
+            .copied()
+            .filter(|o| o / 4096 == 0x10)
+            .collect();
         let (srows, stot) = sub_bin_rows(&page, 0x10, 4096, 256);
         assert_eq!(stot, 3);
         assert_eq!(srows[0], (0x10000, 2, 100.0 * 2.0 / 3.0));
@@ -865,10 +892,19 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
 
     #[test]
     fn args_parse_repeatable_hist_and_defaults() {
-        let argv: Vec<String> = ["attribute-pcdump", "dump.txt", "--hist", "a.so", "--hist", "b.so", "--top", "3"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let argv: Vec<String> = [
+            "attribute-pcdump",
+            "dump.txt",
+            "--hist",
+            "a.so",
+            "--hist",
+            "b.so",
+            "--top",
+            "3",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let a = parse_args(&argv).unwrap();
         assert_eq!(a.path, PathBuf::from("dump.txt"));
         assert_eq!(a.hist, vec!["a.so", "b.so"]);
@@ -878,10 +914,16 @@ x R64=[\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\"0x0\",\
         assert_eq!(a.min_cum, 0.80);
         assert!(parse_args(&argv[..1]).is_err());
         // --flag=value form, and zero bin sizes are rejected up front.
-        let eq: Vec<String> = ["attribute-pcdump", "dump.txt", "--bin=1024", "--sub-bin=64", "--top=2"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let eq: Vec<String> = [
+            "attribute-pcdump",
+            "dump.txt",
+            "--bin=1024",
+            "--sub-bin=64",
+            "--top=2",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let a = parse_args(&eq).unwrap();
         assert_eq!((a.bin_size, a.sub_bin, a.top), (1024, 64, 2));
         for bad in ["--bin=0", "--sub-bin=0"] {

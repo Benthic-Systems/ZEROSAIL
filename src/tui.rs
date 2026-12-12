@@ -233,8 +233,12 @@ impl LauncherSettings {
     /// back to defaults).
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|e| format!("{} is not valid launcher settings JSON: {e}", path.display())),
+            Ok(text) => serde_json::from_str(&text).map_err(|e| {
+                format!(
+                    "{} is not valid launcher settings JSON: {e}",
+                    path.display()
+                )
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("cannot read {}: {e}", path.display())),
         }
@@ -408,12 +412,7 @@ impl VmState {
 /// job is in flight, and the settle deadline has passed. A busy app keeps
 /// the deadline pending (retried on a later tick) instead of dropping it.
 /// Pure so the rule is unit-testable without a live session.
-fn due_fgo_launch(
-    running: bool,
-    busy: bool,
-    due: Option<Instant>,
-    now: Instant,
-) -> Option<Effect> {
+fn due_fgo_launch(running: bool, busy: bool, due: Option<Instant>, now: Instant) -> Option<Effect> {
     if running && !busy && due.map(|d| now >= d).unwrap_or(false) {
         Some(Effect::LaunchFgo)
     } else {
@@ -596,9 +595,9 @@ impl App {
                             let _ = session.shutdown();
                             break;
                         }
-                        Some(VmEvent::StartFailed(_))
-                        | Some(VmEvent::Stopped { .. })
-                        | None => break,
+                        Some(VmEvent::StartFailed(_)) | Some(VmEvent::Stopped { .. }) | None => {
+                            break
+                        }
                     }
                 }
             }
@@ -644,9 +643,7 @@ impl App {
     /// the runtime should perform. No process, filesystem or terminal
     /// access happens here.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('c'))
-        {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c')) {
             self.should_quit = true;
             return vec![Effect::Quit];
         }
@@ -833,7 +830,8 @@ impl App {
                 // (duplicates collapsed when the profile default is
                 // already bare qemu64).
                 let current = s.cpu.clone().unwrap_or_else(|| cpu_default.clone());
-                let mut options = vec![cpu_default.clone(), "qemu64".to_string(), "max".to_string()];
+                let mut options =
+                    vec![cpu_default.clone(), "qemu64".to_string(), "max".to_string()];
                 options.dedup();
                 let len = options.len() as i32;
                 let idx = options.iter().position(|o| *o == current).unwrap_or(0) as i32;
@@ -846,8 +844,7 @@ impl App {
             }
             3 => {
                 if virgl_restricted {
-                    self.message =
-                        "VirGL is only verified on the Bliss profiles".to_string();
+                    self.message = "VirGL is only verified on the Bliss profiles".to_string();
                 } else {
                     s.renderer = s.renderer.toggled();
                 }
@@ -891,9 +888,7 @@ impl App {
                 let s = self.settings.entry_mut(&self.settings_profile);
                 match edit.field {
                     2 => s.cpu = if value.is_empty() { None } else { Some(value) },
-                    5 => {
-                        s.append_override = if value.is_empty() { None } else { Some(value) }
-                    }
+                    5 => s.append_override = if value.is_empty() { None } else { Some(value) },
                     _ => {}
                 }
             }
@@ -1270,7 +1265,10 @@ impl App {
             status.push_str(&format!("  {}s", started.elapsed().as_secs()));
         }
         let line = Line::from(vec![
-            Span::styled("zero-sail play", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "zero-sail play",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
             Span::raw("  |  "),
             Span::styled(
                 status,
@@ -1286,9 +1284,8 @@ impl App {
     }
 
     fn draw_home(&self, frame: &mut Frame, area: Rect) {
-        let chunks =
-            Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
-                .split(area);
+        let chunks = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area);
         let profile_items: Vec<ListItem> = self
             .profiles
             .iter()
@@ -1325,7 +1322,11 @@ impl App {
             .collect();
         let mut profile_state = ListState::default().with_selected(Some(self.profile_idx));
         let profiles = List::new(profile_items)
-            .block(Block::default().borders(Borders::ALL).title(" guest profiles "))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" guest profiles "),
+            )
             .highlight_style(highlight(self.focus == Focus::Profiles))
             .highlight_symbol("> ");
         frame.render_stateful_widget(profiles, chunks[0], &mut profile_state);
@@ -1382,10 +1383,7 @@ impl App {
             })
             .collect();
         let mut state = ListState::default().with_selected(Some(self.settings_field));
-        let title = format!(
-            " settings: {} (s save, Esc back) ",
-            self.settings_profile
-        );
+        let title = format!(" settings: {} (s save, Esc back) ", self.settings_profile);
         let list = List::new(items)
             .block(Block::default().borders(Borders::ALL).title(title))
             .highlight_style(highlight(true))
@@ -1552,7 +1550,11 @@ fn draw_popup(frame: &mut Frame, title: &str, body: &str, hint: &str) {
         Line::from(Span::styled(hint, Style::default().fg(Color::DarkGray))),
     ];
     let paragraph = Paragraph::new(text)
-        .block(Block::default().borders(Borders::ALL).title(format!(" {title} ")))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!(" {title} ")),
+        )
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, popup);
 }
@@ -1609,12 +1611,7 @@ pub fn run_play(args: &[String]) -> ExitCode {
         log_path,
     );
     if let Some(guest) = initial_guest {
-        let known = guest_profile(&[
-            "play".to_string(),
-            "--guest".to_string(),
-            guest.clone(),
-        ])
-        .name;
+        let known = guest_profile(&["play".to_string(), "--guest".to_string(), guest.clone()]).name;
         app.select_profile(known);
         if known != guest {
             let msg = format!("unknown guest {guest:?}; using {known}");
@@ -1648,11 +1645,8 @@ fn profile_views() -> Vec<ProfileView> {
     launcher::PROFILE_NAMES
         .iter()
         .map(|name| {
-            let prof = guest_profile(&[
-                "play".to_string(),
-                "--guest".to_string(),
-                name.to_string(),
-            ]);
+            let prof =
+                guest_profile(&["play".to_string(), "--guest".to_string(), name.to_string()]);
             let files = vec![
                 ("kernel".to_string(), prof.kernel.exists()),
                 ("initrd".to_string(), prof.initrd.exists()),
@@ -1692,12 +1686,7 @@ fn fgo_readiness() -> (bool, String) {
             let apks = std::fs::read_dir(&dir)
                 .map(|rd| {
                     rd.flatten()
-                        .filter(|e| {
-                            e.path()
-                                .extension()
-                                .map(|x| x == "apk")
-                                .unwrap_or(false)
-                        })
+                        .filter(|e| e.path().extension().map(|x| x == "apk").unwrap_or(false))
                         .count()
                 })
                 .unwrap_or(0);
@@ -1741,8 +1730,7 @@ fn run_terminal(app: &mut App) -> std::io::Result<()> {
     // raw mode keeps a second Ctrl-C from killing the process mid-cleanup.
     if app.needs_exit_cleanup() {
         app.message =
-            "cleaning up (waiting for the VM/checkpoint) - do not close this window..."
-                .to_string();
+            "cleaning up (waiting for the VM/checkpoint) - do not close this window...".to_string();
         let _ = terminal.draw(|frame| app.draw(frame));
     }
     app.shutdown_on_exit();
@@ -1753,7 +1741,11 @@ fn run_terminal(app: &mut App) -> std::io::Result<()> {
 
 fn restore_terminal() {
     let _ = disable_raw_mode();
-    let _ = execute!(std::io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+    let _ = execute!(
+        std::io::stdout(),
+        LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
 }
 
 fn event_loop<B: ratatui::backend::Backend>(
@@ -1807,9 +1799,7 @@ fn execute_effect(app: &mut App, effect: Effect) {
         Effect::StopVm => stop_vm(app),
         Effect::LaunchFgo => launch_fgo(app),
         Effect::SaveSettings => match app.settings.save(&app.settings_path) {
-            Ok(()) => {
-                app.message = format!("settings saved to {}", app.settings_path.display())
-            }
+            Ok(()) => app.message = format!("settings saved to {}", app.settings_path.display()),
             Err(e) => app.message = format!("settings save failed: {e}"),
         },
         Effect::RefreshCheckpoints { verify } => refresh_checkpoints(app, verify),
@@ -1889,7 +1879,9 @@ fn stop_vm(app: &mut App) {
     let old = std::mem::replace(&mut app.vm, VmState::Stopped);
     match old {
         VmState::Running {
-            profile, mut session, ..
+            profile,
+            mut session,
+            ..
         } => {
             let (tx, rx) = mpsc::channel();
             app.vm_rx = Some(rx);
@@ -2008,7 +2000,10 @@ fn spawn_checkpoint_job(app: &mut App, job: CpJob) {
     }
     // Never checkpoint/restore under a live guest: the disk is locked
     // and a restore would race QEMU's writer.
-    if matches!(app.vm, VmState::Running { .. } | VmState::Starting { .. } | VmState::Stopping { .. }) {
+    if matches!(
+        app.vm,
+        VmState::Running { .. } | VmState::Starting { .. } | VmState::Stopping { .. }
+    ) {
         app.message = "stop the VM before checkpoint operations".to_string();
         return;
     }
@@ -2023,21 +2018,20 @@ fn spawn_checkpoint_job(app: &mut App, job: CpJob) {
     std::thread::spawn(move || {
         let result = match job {
             CpJob::Save { profile, name } => {
-                let prof = guest_profile(&[
-                    "play".to_string(),
-                    "--guest".to_string(),
-                    profile.clone(),
-                ]);
+                let prof =
+                    guest_profile(&["play".to_string(), "--guest".to_string(), profile.clone()]);
                 save_checkpoint(&prof.disk, &profile, &name, &checkpoint_dir()).map(|info| {
-                    format!("{} ({}, {})", info.checkpoint.display(), human_size(info.size_bytes), info.sha256)
+                    format!(
+                        "{} ({}, {})",
+                        info.checkpoint.display(),
+                        human_size(info.size_bytes),
+                        info.sha256
+                    )
                 })
             }
             CpJob::Restore { profile, name } => {
-                let prof = guest_profile(&[
-                    "play".to_string(),
-                    "--guest".to_string(),
-                    profile.clone(),
-                ]);
+                let prof =
+                    guest_profile(&["play".to_string(), "--guest".to_string(), profile.clone()]);
                 let cp = launcher::checkpoint_qcow2_path(&checkpoint_dir(), &name);
                 restore_checkpoint(&cp, &prof.disk).map(|info| {
                     format!(
@@ -2198,10 +2192,7 @@ mod tests {
         assert!(app.should_quit);
 
         let mut app = test_app();
-        let effects = app.handle_key(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL,
-        ));
+        let effects = app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert_eq!(effects, vec![Effect::Quit]);
         assert!(app.should_quit);
     }
@@ -2215,10 +2206,7 @@ mod tests {
         assert_eq!(app.settings_profile, "bliss");
         let before = app.settings.for_profile("bliss").memory_mb;
         press(&mut app, KeyCode::Right);
-        assert_eq!(
-            app.settings.for_profile("bliss").memory_mb,
-            before + 1024
-        );
+        assert_eq!(app.settings.for_profile("bliss").memory_mb, before + 1024);
         press(&mut app, KeyCode::Down); // SMP
         press(&mut app, KeyCode::Right);
         assert_eq!(app.settings.for_profile("bliss").smp, 5);
@@ -2246,10 +2234,7 @@ mod tests {
         assert_eq!(app.settings.for_profile("bliss").renderer, Renderer::Virgl);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Right);
-        assert_eq!(
-            app.settings.for_profile("bliss").video,
-            VideoMode::Headless
-        );
+        assert_eq!(app.settings.for_profile("bliss").video, VideoMode::Headless);
         for _ in 0..2 {
             press(&mut app, KeyCode::Down);
         }
@@ -2315,10 +2300,7 @@ mod tests {
 
     #[test]
     fn settings_json_round_trips() {
-        let dir = PathBuf::from("target").join(format!(
-            "tui-scratch-{}",
-            std::process::id()
-        ));
+        let dir = PathBuf::from("target").join(format!("tui-scratch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("launcher-settings.json");
         let mut settings = LauncherSettings::default();

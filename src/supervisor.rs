@@ -1179,8 +1179,8 @@ impl QmpClient {
 /// The QMP `quit` is best-effort, but the child is always waited on (10 s
 /// deadline, then killed) before the step summary is returned.
 pub fn run_smoke(cfg: &QemuConfig) -> Result<String, Box<dyn std::error::Error>> {
-    let info = locate_qemu()
-        .ok_or("qemu-system-x86_64 not found (see `check-qemu` for install hints)")?;
+    let info =
+        locate_qemu().ok_or("qemu-system-x86_64 not found (see `check-qemu` for install hints)")?;
     let mut steps = vec![format!(
         "launching {} (-accel {}, -m {} MiB, display {})",
         info.path.display(),
@@ -1355,8 +1355,8 @@ pub fn run_linux_boot(
     }
     let _ = std::fs::remove_file(&serial_log);
 
-    let info = locate_qemu()
-        .ok_or("qemu-system-x86_64 not found (see `check-qemu` for install hints)")?;
+    let info =
+        locate_qemu().ok_or("qemu-system-x86_64 not found (see `check-qemu` for install hints)")?;
     let mut steps = vec![format!(
         "launching {} (-accel {}, -m {} MiB, kernel {}, initrd {})",
         info.path.display(),
@@ -1465,10 +1465,8 @@ pub(crate) fn run_with_timeout_split(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let out_path = std::env::temp_dir().join(format!(
-        "zero-sail-cmd-{}-{stamp}.out",
-        std::process::id()
-    ));
+    let out_path =
+        std::env::temp_dir().join(format!("zero-sail-cmd-{}-{stamp}.out", std::process::id()));
     let err_path = out_path.with_extension("err");
     let out_file = std::fs::OpenOptions::new()
         .write(true)
@@ -1557,9 +1555,7 @@ fn probe_adb() -> Option<PathBuf> {
             }
         }
     }
-    candidates
-        .into_iter()
-        .find(|c| version_of(c).is_some())
+    candidates.into_iter().find(|c| version_of(c).is_some())
 }
 
 fn adb_run(adb: &Path, args: &[&str], timeout: Duration) -> Option<String> {
@@ -1570,7 +1566,11 @@ fn adb_run(adb: &Path, args: &[&str], timeout: Duration) -> Option<String> {
 
 /// qemu-img sibling of the QEMU binary when available, else bare name (PATH).
 fn qemu_img_path(qemu_binary: &Path) -> PathBuf {
-    let img_name = if cfg!(windows) { "qemu-img.exe" } else { "qemu-img" };
+    let img_name = if cfg!(windows) {
+        "qemu-img.exe"
+    } else {
+        "qemu-img"
+    };
     qemu_binary
         .parent()
         .map(|p| p.join(img_name))
@@ -1640,9 +1640,7 @@ fn ensure_qcow2(
         }
     }
     let mut cmd = Command::new(qemu_img_path(qemu_binary));
-    cmd.args(["create", "-f", "qcow2"])
-        .arg(disk)
-        .arg(size);
+    cmd.args(["create", "-f", "qcow2"]).arg(disk).arg(size);
     match run_with_timeout(&mut cmd, Duration::from_secs(30)) {
         Some((status, _)) if status.success() => Ok(()),
         Some((status, out)) => Err(format!("qemu-img create failed ({status}): {out}").into()),
@@ -1897,8 +1895,7 @@ impl SerialLink {
                 Ok(n) => {
                     total += n;
                     let _ = self.log_file.write_all(&chunk[..n]);
-                    self.buf
-                        .push_str(&String::from_utf8_lossy(&chunk[..n]));
+                    self.buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
                     // Keep only the tail; prompt search doesn't need full history.
                     if self.buf.len() > 1_000_000 {
                         self.buf.drain(..500_000);
@@ -2026,7 +2023,6 @@ const SERIAL_DIAG_COMMANDS: &[&str] = &[
     "netstat -an | grep 5555",
     "echo ZERO-SAIL-ADB-TRIGGERED",
 ];
-
 
 /// Drain the serial socket; if the guest console shell prompt has appeared
 /// and `allow_send` is set (first time, or a periodic resend — the WiFi
@@ -2242,8 +2238,7 @@ impl AndroidSession {
         };
         if cfg.serial_socket_port.is_some() && serial_link.is_none() {
             steps.push(
-                "WARNING: could not connect to serial socket; serial log may be empty"
-                    .to_string(),
+                "WARNING: could not connect to serial socket; serial log may be empty".to_string(),
             );
         }
 
@@ -2276,12 +2271,15 @@ impl AndroidSession {
                 .last_diag_sent
                 .map(|t| t.elapsed() > Duration::from_secs(60))
                 .unwrap_or(true);
-        if serial_housekeeping(&mut self.serial_link, &mut self.serial_diag_sent, allow_diag) {
+        if serial_housekeeping(
+            &mut self.serial_link,
+            &mut self.serial_diag_sent,
+            allow_diag,
+        ) {
             self.last_diag_sent = Some(Instant::now());
             if !self.diag_announced {
-                self.steps.push(
-                    "serial console prompt seen; typed diagnostic/adbd commands".to_string(),
-                );
+                self.steps
+                    .push("serial console prompt seen; typed diagnostic/adbd commands".to_string());
                 self.diag_announced = true;
             }
         }
@@ -2335,7 +2333,13 @@ impl AndroidSession {
                     }
                     let prop = adb_run(
                         adb_bin,
-                        &["-s", &self.adb_addr, "shell", "getprop", "sys.boot_completed"],
+                        &[
+                            "-s",
+                            &self.adb_addr,
+                            "shell",
+                            "getprop",
+                            "sys.boot_completed",
+                        ],
                         Duration::from_secs(5),
                     );
                     // Any returned output (even empty) means adbd
@@ -2474,8 +2478,9 @@ impl AndroidSession {
             .map(|o| o.contains("READY"))
             .unwrap_or(false);
         if ready {
-            self.steps
-                .push("houdini already loaded in guest (/system/lib/libhoudini.so non-empty)".to_string());
+            self.steps.push(
+                "houdini already loaded in guest (/system/lib/libhoudini.so non-empty)".to_string(),
+            );
             return;
         }
         // adbd's shell user cannot write /data/media/0/arm (0700 media_rw,
@@ -2495,8 +2500,9 @@ impl AndroidSession {
             .as_deref()
             .map(|o| o.trim().replace('\n', " "))
             .unwrap_or_else(|| "<no output>".to_string());
-        self.steps
-            .push(format!("adb push houdini9_y.sfs -> /data/local/tmp: {summary}"));
+        self.steps.push(format!(
+            "adb push houdini9_y.sfs -> /data/local/tmp: {summary}"
+        ));
         if !summary.contains("pushed") && !summary.contains("bytes") {
             self.steps.push(
                 "houdini push to /data/local/tmp did not confirm; skipping placement".to_string(),
@@ -2509,9 +2515,14 @@ impl AndroidSession {
             "mkdir -p /data/media/0/arm; cp /data/local/tmp/houdini9_y.sfs /data/media/0/arm/houdini9_y.sfs; ls -l /data/media/0/arm/; setprop persist.sys.nativebridge 1",
         );
         self.wait_seconds(Duration::from_secs(5));
-        if let Some(ls) = self.adb_shell("ls -l /data/local/tmp/houdini9_y.sfs", Duration::from_secs(15)) {
-            self.steps
-                .push(format!("guest staged houdini: {}", ls.trim().replace('\n', " ")));
+        if let Some(ls) = self.adb_shell(
+            "ls -l /data/local/tmp/houdini9_y.sfs",
+            Duration::from_secs(15),
+        ) {
+            self.steps.push(format!(
+                "guest staged houdini: {}",
+                ls.trim().replace('\n', " ")
+            ));
         }
     }
 
@@ -2533,7 +2544,8 @@ impl AndroidSession {
                 }
                 let _ = last_len;
                 let tail = link.buf.trim_end();
-                idle = tail.ends_with("console:/ #") && quiet_since.elapsed() > Duration::from_millis(1500);
+                idle = tail.ends_with("console:/ #")
+                    && quiet_since.elapsed() > Duration::from_millis(1500);
             }
             if idle || Instant::now() >= deadline {
                 return;
@@ -2673,7 +2685,8 @@ impl AndroidSession {
         };
         self.wait_seconds(Duration::from_secs(20));
         let msg = self.save_snapshot(&tag);
-        self.steps.push(format!("snapshot-after-boot '{tag}': {msg}"));
+        self.steps
+            .push(format!("snapshot-after-boot '{tag}': {msg}"));
     }
 
     /// If --snapshot-before-shutdown was configured, capture the snapshot
@@ -2686,7 +2699,8 @@ impl AndroidSession {
             return;
         };
         let msg = self.save_snapshot(&tag);
-        self.steps.push(format!("snapshot-before-shutdown '{tag}': {msg}"));
+        self.steps
+            .push(format!("snapshot-before-shutdown '{tag}': {msg}"));
     }
 
     /// Non-blocking child status: `Some` once QEMU has exited, `None`
@@ -2868,14 +2882,16 @@ pub fn run_android_boot(
 
     if session.serial_diag_sent {
         session.steps.push(
-            "serial diagnostics were sent to the guest console shell (see serial log)"
-                .to_string(),
+            "serial diagnostics were sent to the guest console shell (see serial log)".to_string(),
         );
     }
     let screendump_info = session.screendump(screendump);
     // /data backing evidence: a non-tmpfs mount proves the DATA= disk mounted.
     if session.boot_completed {
-        if let Some(df) = session.adb_shell("df -h /data; mount | grep -E ' /data '", Duration::from_secs(15)) {
+        if let Some(df) = session.adb_shell(
+            "df -h /data; mount | grep -E ' /data '",
+            Duration::from_secs(15),
+        ) {
             let flat = df.trim().replace('\n', " ");
             if !flat.is_empty() {
                 session.steps.push(format!("/data mount: {flat}"));
@@ -3037,13 +3053,11 @@ fn fatal_game_signature_present(s: &AndroidSession, tombstone_baseline: &str) ->
                 .lines()
                 .filter(|l| {
                     let t = l.trim();
-                    !(t.starts_with("tombstone")
-                        && !t.contains(|c: char| c.is_whitespace()))
+                    !(t.starts_with("tombstone") && !t.contains(|c: char| c.is_whitespace()))
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            has_new_tombstone(&out, tombstone_baseline)
-                || has_fatal_game_signature(&filtered)
+            has_new_tombstone(&out, tombstone_baseline) || has_fatal_game_signature(&filtered)
         }
         None => false,
     }
@@ -3496,8 +3510,7 @@ pub fn run_fgo_test(
     }
     if s.serial_diag_sent {
         s.steps.push(
-            "serial diagnostics were sent to the guest console shell (see serial log)"
-                .to_string(),
+            "serial diagnostics were sent to the guest console shell (see serial log)".to_string(),
         );
     }
     // Dismiss the keyguard (Bliss/Android 12 boots to a lock screen; Android-x86
@@ -3534,7 +3547,8 @@ pub fn run_fgo_test(
         uid_out = s.adb_shell("id -u", Duration::from_secs(10));
     }
     if let Some(u) = uid_out {
-        s.steps.push(format!("adb uid after root attempt: {}", u.trim()));
+        s.steps
+            .push(format!("adb uid after root attempt: {}", u.trim()));
     }
     // Optional snapshot point: booted + settled, before install. Restoring
     // later reverts the disk to here, so installs/downloads are redone —
@@ -3559,9 +3573,8 @@ pub fn run_fgo_test(
     // picks the file up on its mount loop within ~30 s. In --skip-install
     // resume mode the restored session already has its bridge loaded.
     if cfg.skip_install {
-        s.steps.push(
-            "--skip-install set: skipping Houdini sfs push (restored session)".to_string(),
-        );
+        s.steps
+            .push("--skip-install set: skipping Houdini sfs push (restored session)".to_string());
     } else {
         s.push_houdini_if_present();
     }
@@ -3588,10 +3601,7 @@ pub fn run_fgo_test(
                 .unwrap_or_else(|| p.display().to_string())
         })
         .collect();
-    let path_strs: Vec<String> = apk_paths
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect();
+    let path_strs: Vec<String> = apk_paths.iter().map(|p| p.display().to_string()).collect();
     let install_text = if cfg.skip_install {
         // Resume mode: FGO is already installed (and possibly running
         // mid-download) in the restored snapshot. install-multiple -r
@@ -3633,8 +3643,10 @@ pub fn run_fgo_test(
             .adb_device(&install_args, Duration::from_secs(600))
             .unwrap_or_else(|| "<adb install-multiple produced no output>".to_string());
         if !install_out.contains("Success") {
-            s.steps
-                .push("install-multiple did not report Success; reconnecting and retrying once".to_string());
+            s.steps.push(
+                "install-multiple did not report Success; reconnecting and retrying once"
+                    .to_string(),
+            );
             let _ = s.adb_raw(&["connect", &addr], Duration::from_secs(10));
             install_out = s
                 .adb_device(&install_args, Duration::from_secs(600))
@@ -3698,8 +3710,10 @@ pub fn run_fgo_test(
                 hits.join("\n")
             ));
         } else {
-            s.steps
-                .push(format!("logcat: no highlighted lines (full dump {})", path.display()));
+            s.steps.push(format!(
+                "logcat: no highlighted lines (full dump {})",
+                path.display()
+            ));
         }
         Some(lc)
     };
@@ -3731,8 +3745,7 @@ pub fn run_fgo_test(
         // minutes on guests whose bridge is not Houdini (Bliss 16).
         houdini_ready = true;
         s.steps.push(
-            "--skip-install set: skipping nativebridge-ready wait (restored session)"
-                .to_string(),
+            "--skip-install set: skipping nativebridge-ready wait (restored session)".to_string(),
         );
     } else {
         // Bliss 16's bridge is libndk_translation, not Houdini: there is
@@ -3856,8 +3869,9 @@ pub fn run_fgo_test(
             )
             .map(|o| o.trim().replace('\n', " "))
             .unwrap_or_default();
-        s.steps
-            .push(format!("immersive_mode_confirmations=confirmed seeded (verify: {verify})"));
+        s.steps.push(format!(
+            "immersive_mode_confirmations=confirmed seeded (verify: {verify})"
+        ));
     }
     // Pre-seed the default HOME activity so a fresh DATA disk does not pop
     // the "Select a Home app" ResolverActivity picker (Launcher3QuickStep
@@ -4023,206 +4037,240 @@ pub fn run_fgo_test(
     s.steps.push(capture_smaps(&s, screendump_dir, "45s"));
 
     if s.serial_diag_sent && !should_skip_drive_taps(cfg) {
-    // --- Userspace stack sample (eu-stack) ----------------------------------
-    // UnityMain burns CPU with zero network/file syscalls (strace-verified):
-    // a userspace spin. eu-stack (ptrace unwind, no signals -- SIGQUIT dumps
-    // crash under Houdini) shows whether it loops in guest code, in the
-    // Houdini translator, or on a lock. Runs on the whole process; the
-    // UnityMain thread section is the interesting part.
-    {
-        let stc_dir = PathBuf::from("images/strace-guest");
-        if stc_dir.join("eu-stack").exists() {
-            if let Some(pid_out) = s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10)) {
-                let pid = pid_out.trim().to_string();
-                if !pid.is_empty() {
-                    // Push pcdump fresh every run (guest /data persists across
-                    // runs; a stale binary would run instead).
-                    let _ = s.adb_device(
-                        &["push", &stc_dir.join("pcdump").display().to_string(), "/data/local/tmp/stc/pcdump"],
-                        Duration::from_secs(30),
-                    );
-                    s.suppress_diag_resend = true;
-                    s.wait_serial_idle(Duration::from_secs(30));
-                    // Full-syscall trace of the UnityMain thread alone (lowest
-                    // UnityMain tid): distinguishes a pure userspace spin
-                    // (almost no syscalls) from a futex/clock wait loop.
-                    s.serial_send_line(&format!(
+        // --- Userspace stack sample (eu-stack) ----------------------------------
+        // UnityMain burns CPU with zero network/file syscalls (strace-verified):
+        // a userspace spin. eu-stack (ptrace unwind, no signals -- SIGQUIT dumps
+        // crash under Houdini) shows whether it loops in guest code, in the
+        // Houdini translator, or on a lock. Runs on the whole process; the
+        // UnityMain thread section is the interesting part.
+        {
+            let stc_dir = PathBuf::from("images/strace-guest");
+            if stc_dir.join("eu-stack").exists() {
+                if let Some(pid_out) =
+                    s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
+                {
+                    let pid = pid_out.trim().to_string();
+                    if !pid.is_empty() {
+                        // Push pcdump fresh every run (guest /data persists across
+                        // runs; a stale binary would run instead).
+                        let _ = s.adb_device(
+                            &[
+                                "push",
+                                &stc_dir.join("pcdump").display().to_string(),
+                                "/data/local/tmp/stc/pcdump",
+                            ],
+                            Duration::from_secs(30),
+                        );
+                        s.suppress_diag_resend = true;
+                        s.wait_serial_idle(Duration::from_secs(30));
+                        // Full-syscall trace of the UnityMain thread alone (lowest
+                        // UnityMain tid): distinguishes a pure userspace spin
+                        // (almost no syscalls) from a futex/clock wait loop.
+                        s.serial_send_line(&format!(
                         "chmod 755 /data/local/tmp/stc/pcdump; /data/local/tmp/stc/pcdump {pid} 16 150 >/data/local/tmp/pc.log 2>&1; echo PC-DONE; chmod 644 /data/local/tmp/pc.log; wc -l /data/local/tmp/pc.log"
                     ));
-                    s.wait_seconds(Duration::from_secs(25));
-                    s.suppress_diag_resend = false;
-                    let eu_dest = screendump_dir.join("fgo-pc.txt");
-                    if let Some(out) = s.adb_device(
-                        &["pull", "/data/local/tmp/pc.log", &eu_dest.display().to_string()],
-                        Duration::from_secs(60),
-                    ) {
-                        s.steps.push(format!(
-                            "pc-dump pulled -> {} ({} bytes): {}",
-                            eu_dest.display(),
-                            size_of(&eu_dest),
-                            out.trim().replace('\n', " ")
-                        ));
-                    } else {
-                        s.steps.push("pc-dump pull failed (see serial log PC-DONE)".to_string());
-                    // Pull translator libs for host-side symbolization of the
-                    // sampled PCs (best-effort; paths from the maps dump).
-                    for (remote, local) in [
-                        ("/system/lib/libhoudini.so", "guest-libhoudini.so"),
-                        ("/system/lib/arm/nb/libtcb.so", "guest-libtcb.so"),
-                    ] {
-                        let dest = screendump_dir.join(local);
-                        let _ = s.adb_device(&["pull", remote, &dest.display().to_string()], Duration::from_secs(60));
-                    }
+                        s.wait_seconds(Duration::from_secs(25));
+                        s.suppress_diag_resend = false;
+                        let eu_dest = screendump_dir.join("fgo-pc.txt");
+                        if let Some(out) = s.adb_device(
+                            &[
+                                "pull",
+                                "/data/local/tmp/pc.log",
+                                &eu_dest.display().to_string(),
+                            ],
+                            Duration::from_secs(60),
+                        ) {
+                            s.steps.push(format!(
+                                "pc-dump pulled -> {} ({} bytes): {}",
+                                eu_dest.display(),
+                                size_of(&eu_dest),
+                                out.trim().replace('\n', " ")
+                            ));
+                        } else {
+                            s.steps
+                                .push("pc-dump pull failed (see serial log PC-DONE)".to_string());
+                            // Pull translator libs for host-side symbolization of the
+                            // sampled PCs (best-effort; paths from the maps dump).
+                            for (remote, local) in [
+                                ("/system/lib/libhoudini.so", "guest-libhoudini.so"),
+                                ("/system/lib/arm/nb/libtcb.so", "guest-libtcb.so"),
+                            ] {
+                                let dest = screendump_dir.join(local);
+                                let _ = s.adb_device(
+                                    &["pull", remote, &dest.display().to_string()],
+                                    Duration::from_secs(60),
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
-    }
 
-    if s.serial_diag_sent {
-    } else {
-        s.steps.push("skipping pc-dump: no guest serial shell (diag never sent)".to_string());
-    }
-    // --- Stall snapshot (non-invasive, root serial) -------------------------
-    // SIGQUIT thread dumps are NOT usable here — ART suspends threads to
-    // walk stacks and the translated UnityMain thread SIGSEGVs under
-    // Houdini instead (verified). Instead: suppress diag resends (they
-    // flood the serial queue for tens of seconds), wait for serial idle,
-    // push a snapshot script via adb, and invoke it with one short root
-    // serial line. Output lands in the serial log: per-thread
-    // comm/state/wchan + kernel stack distinguishes futex/lock waits,
-    // connect/recv network waits, and busy loops; fd->socket-inode mapping
-    // against /proc/net/tcp{,6} shows the game's own connections + states.
-    s.suppress_diag_resend = true;
-    if let Some(pid_out) = s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10)) {
-        let pid = pid_out.trim().to_string();
-        s.steps.push(format!("game pid for stall snapshot: {pid}"));
-        if !pid.is_empty() {
-            // Sockets first (fd->inode->/proc/net/tcp state attributes the
-            // game's own connections), then one line per thread (STATE from
-            // /proc/<tid>/status — $3 of stat mis-parses when comm contains
-            // spaces), then kernel stacks only for the likely-native threads.
-            let snap_script = "#!/system/bin/sh\npid=$1\necho SNAP-BEGIN pid=$pid\necho SNAP-SOCKETS\nfor f in /proc/$pid/fd/*; do link=$(readlink $f 2>/dev/null); case \"$link\" in socket:*) ino=$(echo $link | sed 's/socket:\\[\\([0-9]*\\)\\]/\\1/'); grep -h \" $ino \" /proc/net/tcp /proc/net/tcp6 2>/dev/null | sed \"s/^/SOCK$ino /\";; esac; done\necho SNAP-THREADS\nfor d in /proc/$pid/task/*; do t=$(basename $d); echo \"TID $t COMM $(cat $d/comm 2>/dev/null) STATE $(grep ^State: $d/status 2>/dev/null | cut -f2-) WCHAN $(cat $d/wchan 2>/dev/null)\"; done\necho SNAP-STACKS\nfor d in /proc/$pid/task/*; do c=$(cat $d/comm 2>/dev/null); case \"$c\" in *Unity*|*unity*|*il2cpp*|*cri*|*CRI*|*Game*|*Thread*|*pool*) echo \"STACK $(basename $d) $c\"; cat $d/stack 2>/dev/null | head -5;; esac; done\necho SNAP-CPU\nawk '{print \"PIDSTAT utime_stime\", $14, $15}' /proc/$pid/stat\nfor d in /proc/$pid/task/*; do c=$(cat $d/comm 2>/dev/null); case \"$c\" in UnityMain) echo \"TIDSTAT $(basename $d) $(awk '{print $14, $15}' $d/stat 2>/dev/null)\";; esac; done\necho SNAP-DATA\nls -la /data/data/com.aniplex.fategrandorder/files 2>&1 | head -30\necho SNAP-DATA2\ndu -sh /data/data/com.aniplex.fategrandorder/files /data/media/0/Android/data/com.aniplex.fategrandorder 2>&1; find /data/media/0/Android/data/com.aniplex.fategrandorder -maxdepth 3 2>/dev/null | head -40; df -h /data /storage/emulated 2>/dev/null | head -6; echo SNAP-FILES; find /data/data/com.aniplex.fategrandorder/files/data /data/data/com.aniplex.fategrandorder/files/Unity -type f 2>/dev/null | head -25; ls -la /data/data/com.aniplex.fategrandorder/files/data 2>/dev/null | head -15\necho SNAP-IO\ncat /proc/$pid/io 2>/dev/null\necho SNAP-DU\ndu -sm /data/data/com.aniplex.fategrandorder/files/* /data/data/com.aniplex.fategrandorder/files/.[!.]* 2>/dev/null | sort -rn | head -15; echo SNAP-EXT; find /data/media/0/Android/data/com.aniplex.fategrandorder 2>/dev/null | head -30; du -sm /data/media/0/Android/data/com.aniplex.fategrandorder/* 2>/dev/null | head\necho SNAP-END\n";
-            let script_path = std::env::temp_dir().join("zero-sail-snap.sh");
-            if std::fs::write(&script_path, snap_script).is_ok() {
-                let _ = s.adb_device(
+        if s.serial_diag_sent {
+        } else {
+            s.steps
+                .push("skipping pc-dump: no guest serial shell (diag never sent)".to_string());
+        }
+        // --- Stall snapshot (non-invasive, root serial) -------------------------
+        // SIGQUIT thread dumps are NOT usable here — ART suspends threads to
+        // walk stacks and the translated UnityMain thread SIGSEGVs under
+        // Houdini instead (verified). Instead: suppress diag resends (they
+        // flood the serial queue for tens of seconds), wait for serial idle,
+        // push a snapshot script via adb, and invoke it with one short root
+        // serial line. Output lands in the serial log: per-thread
+        // comm/state/wchan + kernel stack distinguishes futex/lock waits,
+        // connect/recv network waits, and busy loops; fd->socket-inode mapping
+        // against /proc/net/tcp{,6} shows the game's own connections + states.
+        s.suppress_diag_resend = true;
+        if let Some(pid_out) =
+            s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
+        {
+            let pid = pid_out.trim().to_string();
+            s.steps.push(format!("game pid for stall snapshot: {pid}"));
+            if !pid.is_empty() {
+                // Sockets first (fd->inode->/proc/net/tcp state attributes the
+                // game's own connections), then one line per thread (STATE from
+                // /proc/<tid>/status — $3 of stat mis-parses when comm contains
+                // spaces), then kernel stacks only for the likely-native threads.
+                let snap_script = "#!/system/bin/sh\npid=$1\necho SNAP-BEGIN pid=$pid\necho SNAP-SOCKETS\nfor f in /proc/$pid/fd/*; do link=$(readlink $f 2>/dev/null); case \"$link\" in socket:*) ino=$(echo $link | sed 's/socket:\\[\\([0-9]*\\)\\]/\\1/'); grep -h \" $ino \" /proc/net/tcp /proc/net/tcp6 2>/dev/null | sed \"s/^/SOCK$ino /\";; esac; done\necho SNAP-THREADS\nfor d in /proc/$pid/task/*; do t=$(basename $d); echo \"TID $t COMM $(cat $d/comm 2>/dev/null) STATE $(grep ^State: $d/status 2>/dev/null | cut -f2-) WCHAN $(cat $d/wchan 2>/dev/null)\"; done\necho SNAP-STACKS\nfor d in /proc/$pid/task/*; do c=$(cat $d/comm 2>/dev/null); case \"$c\" in *Unity*|*unity*|*il2cpp*|*cri*|*CRI*|*Game*|*Thread*|*pool*) echo \"STACK $(basename $d) $c\"; cat $d/stack 2>/dev/null | head -5;; esac; done\necho SNAP-CPU\nawk '{print \"PIDSTAT utime_stime\", $14, $15}' /proc/$pid/stat\nfor d in /proc/$pid/task/*; do c=$(cat $d/comm 2>/dev/null); case \"$c\" in UnityMain) echo \"TIDSTAT $(basename $d) $(awk '{print $14, $15}' $d/stat 2>/dev/null)\";; esac; done\necho SNAP-DATA\nls -la /data/data/com.aniplex.fategrandorder/files 2>&1 | head -30\necho SNAP-DATA2\ndu -sh /data/data/com.aniplex.fategrandorder/files /data/media/0/Android/data/com.aniplex.fategrandorder 2>&1; find /data/media/0/Android/data/com.aniplex.fategrandorder -maxdepth 3 2>/dev/null | head -40; df -h /data /storage/emulated 2>/dev/null | head -6; echo SNAP-FILES; find /data/data/com.aniplex.fategrandorder/files/data /data/data/com.aniplex.fategrandorder/files/Unity -type f 2>/dev/null | head -25; ls -la /data/data/com.aniplex.fategrandorder/files/data 2>/dev/null | head -15\necho SNAP-IO\ncat /proc/$pid/io 2>/dev/null\necho SNAP-DU\ndu -sm /data/data/com.aniplex.fategrandorder/files/* /data/data/com.aniplex.fategrandorder/files/.[!.]* 2>/dev/null | sort -rn | head -15; echo SNAP-EXT; find /data/media/0/Android/data/com.aniplex.fategrandorder 2>/dev/null | head -30; du -sm /data/media/0/Android/data/com.aniplex.fategrandorder/* 2>/dev/null | head\necho SNAP-END\n";
+                let script_path = std::env::temp_dir().join("zero-sail-snap.sh");
+                if std::fs::write(&script_path, snap_script).is_ok() {
+                    let _ = s.adb_device(
+                        &[
+                            "push",
+                            &script_path.display().to_string(),
+                            "/data/local/tmp/snap.sh",
+                        ],
+                        Duration::from_secs(30),
+                    );
+                }
+                s.serial_send_line("ping -c 2 -W 3 game.fate-go.jp; ping -c 2 -W 3 data.fate-go.jp; getprop net.dns1");
+                s.wait_seconds(Duration::from_secs(10));
+                s.wait_serial_idle(Duration::from_secs(45));
+                // chmod 644: the log is root-created and the adb shell user
+                // otherwise gets Permission denied reading it back.
+                s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid} >/data/local/tmp/snap.log 2>&1; chmod 644 /data/local/tmp/snap.log; echo SNAP-DONE; head -300 /data/local/tmp/snap.log"));
+                s.wait_seconds(Duration::from_secs(30));
+                let snap_dest = screendump_dir.join("fgo-stall-snapshot.txt");
+                if let Some(out) = s.adb_device(
                     &[
-                        "push",
-                        &script_path.display().to_string(),
-                        "/data/local/tmp/snap.sh",
+                        "pull",
+                        "/data/local/tmp/snap.log",
+                        &snap_dest.display().to_string(),
                     ],
                     Duration::from_secs(30),
-                );
-            }
-            s.serial_send_line("ping -c 2 -W 3 game.fate-go.jp; ping -c 2 -W 3 data.fate-go.jp; getprop net.dns1");
-            s.wait_seconds(Duration::from_secs(10));
-            s.wait_serial_idle(Duration::from_secs(45));
-            // chmod 644: the log is root-created and the adb shell user
-            // otherwise gets Permission denied reading it back.
-            s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid} >/data/local/tmp/snap.log 2>&1; chmod 644 /data/local/tmp/snap.log; echo SNAP-DONE; head -300 /data/local/tmp/snap.log"));
-            s.wait_seconds(Duration::from_secs(30));
-            let snap_dest = screendump_dir.join("fgo-stall-snapshot.txt");
-            if let Some(out) = s.adb_device(
-                &["pull", "/data/local/tmp/snap.log", &snap_dest.display().to_string()],
-                Duration::from_secs(30),
-            ) {
-                s.steps.push(format!(
-                    "stall snapshot pulled -> {}: {}",
-                    snap_dest.display(),
-                    out.trim().replace('\n', " ")
-                ));
-            }
-            if let Some(out) = s.adb_shell("head -60 /data/local/tmp/snap.log", Duration::from_secs(15)) {
-                s.steps.push(format!(
-                    "stall snapshot (first lines): {}",
-                    out.trim().replace('\n', " ")
-                ));
+                ) {
+                    s.steps.push(format!(
+                        "stall snapshot pulled -> {}: {}",
+                        snap_dest.display(),
+                        out.trim().replace('\n', " ")
+                    ));
+                }
+                if let Some(out) =
+                    s.adb_shell("head -60 /data/local/tmp/snap.log", Duration::from_secs(15))
+                {
+                    s.steps.push(format!(
+                        "stall snapshot (first lines): {}",
+                        out.trim().replace('\n', " ")
+                    ));
+                }
             }
         }
-    }
-    // Reset unconditionally: the suppress above is set BEFORE the pid
-    // check, so an empty pid (game crashed) must not leave the 60 s
-    // diag resend (network repair) suppressed for the rest of the run.
-    s.suppress_diag_resend = false;
+        // Reset unconditionally: the suppress above is set BEFORE the pid
+        // check, so an empty pid (game crashed) must not leave the 60 s
+        // diag resend (network repair) suppressed for the rest of the run.
+        s.suppress_diag_resend = false;
 
-    if s.serial_diag_sent {
-    } else {
-        s.steps.push("skipping stall snapshot: no guest serial shell (diag never sent)".to_string());
-    }
-    // --- Network syscall trace (strace, 30 s) -------------------------------
-    // Decisive stall diagnostic: shows exactly which sockets the game pumps
-    // (connect/poll/recv/send patterns) while UnityMain burns CPU. Uses a
-    // host-fetched Alpine strace (images/strace-guest/, see the linux-smoke
-    // cache) run via the musl loader as root
-    // from the serial shell (ptrace needs root; adb shell uid cannot).
-    {
-        let stc_dir = PathBuf::from("images/strace-guest");
-        let strace_bin = stc_dir.join("strace");
-        let loader = stc_dir.join("ld-musl-x86_64.so.1");
-        if strace_bin.exists() && loader.exists() {
-            if let Some(pid_out) = s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10)) {
-                let pid = pid_out.trim().to_string();
-                if !pid.is_empty() {
-                    let _ = s.adb_shell("mkdir -p /data/local/tmp/stc", Duration::from_secs(10));
-                    // Push every fetched tool file (strace binary + musl
-                    // loader + elfutils/zlib/etc libs) by basename.
-                    if let Ok(entries) = std::fs::read_dir(&stc_dir) {
-                        let mut files: Vec<PathBuf> = entries
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| p.is_file())
-                            .collect();
-                        files.sort();
-                        for f in files {
-                            let name = f
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned();
-                            let remote = format!("/data/local/tmp/stc/{name}");
-                            let _ = s.adb_device(
-                                &["push", &f.display().to_string(), &remote],
-                                Duration::from_secs(60),
-                            );
+        if s.serial_diag_sent {
+        } else {
+            s.steps.push(
+                "skipping stall snapshot: no guest serial shell (diag never sent)".to_string(),
+            );
+        }
+        // --- Network syscall trace (strace, 30 s) -------------------------------
+        // Decisive stall diagnostic: shows exactly which sockets the game pumps
+        // (connect/poll/recv/send patterns) while UnityMain burns CPU. Uses a
+        // host-fetched Alpine strace (images/strace-guest/, see the linux-smoke
+        // cache) run via the musl loader as root
+        // from the serial shell (ptrace needs root; adb shell uid cannot).
+        {
+            let stc_dir = PathBuf::from("images/strace-guest");
+            let strace_bin = stc_dir.join("strace");
+            let loader = stc_dir.join("ld-musl-x86_64.so.1");
+            if strace_bin.exists() && loader.exists() {
+                if let Some(pid_out) =
+                    s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
+                {
+                    let pid = pid_out.trim().to_string();
+                    if !pid.is_empty() {
+                        let _ =
+                            s.adb_shell("mkdir -p /data/local/tmp/stc", Duration::from_secs(10));
+                        // Push every fetched tool file (strace binary + musl
+                        // loader + elfutils/zlib/etc libs) by basename.
+                        if let Ok(entries) = std::fs::read_dir(&stc_dir) {
+                            let mut files: Vec<PathBuf> = entries
+                                .flatten()
+                                .map(|e| e.path())
+                                .filter(|p| p.is_file())
+                                .collect();
+                            files.sort();
+                            for f in files {
+                                let name = f
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned();
+                                let remote = format!("/data/local/tmp/stc/{name}");
+                                let _ = s.adb_device(
+                                    &["push", &f.display().to_string(), &remote],
+                                    Duration::from_secs(60),
+                                );
+                            }
                         }
-                    }
-                    let _ = s.adb_shell(
+                        let _ = s.adb_shell(
                         "chmod 755 /data/local/tmp/stc/strace /data/local/tmp/stc/ld-musl-x86_64.so.1",
                         Duration::from_secs(10),
                     );
-                    s.suppress_diag_resend = true;
-                    s.wait_serial_idle(Duration::from_secs(30));
-                    s.serial_send_line(&format!(
+                        s.suppress_diag_resend = true;
+                        s.wait_serial_idle(Duration::from_secs(30));
+                        s.serial_send_line(&format!(
                         "/data/local/tmp/stc/ld-musl-x86_64.so.1 --library-path /data/local/tmp/stc /data/local/tmp/stc/strace -f -p {pid} -e trace=network -tt -o /data/local/tmp/strace.log & echo STRACE-STARTED"
                     ));
-                    s.wait_seconds(Duration::from_secs(35));
-                    s.serial_send_line("pkill strace; sleep 1; pkill -9 strace; echo STRACE-KILLED; chmod 644 /data/local/tmp/strace.log; wc -l /data/local/tmp/strace.log");
-                    s.wait_seconds(Duration::from_secs(8));
-                    s.suppress_diag_resend = false;
-                    let strace_dest = screendump_dir.join("fgo-strace.txt");
-                    if let Some(out) = s.adb_device(
-                        &["pull", "/data/local/tmp/strace.log", &strace_dest.display().to_string()],
-                        Duration::from_secs(60),
-                    ) {
-                        s.steps.push(format!(
-                            "strace pulled -> {} ({} bytes): {}",
-                            strace_dest.display(),
-                            size_of(&strace_dest),
-                            out.trim().replace('\n', " ")
-                        ));
-                    } else {
-                        s.steps.push("strace pull failed (see serial log for STRACE-STARTED)".to_string());
+                        s.wait_seconds(Duration::from_secs(35));
+                        s.serial_send_line("pkill strace; sleep 1; pkill -9 strace; echo STRACE-KILLED; chmod 644 /data/local/tmp/strace.log; wc -l /data/local/tmp/strace.log");
+                        s.wait_seconds(Duration::from_secs(8));
+                        s.suppress_diag_resend = false;
+                        let strace_dest = screendump_dir.join("fgo-strace.txt");
+                        if let Some(out) = s.adb_device(
+                            &[
+                                "pull",
+                                "/data/local/tmp/strace.log",
+                                &strace_dest.display().to_string(),
+                            ],
+                            Duration::from_secs(60),
+                        ) {
+                            s.steps.push(format!(
+                                "strace pulled -> {} ({} bytes): {}",
+                                strace_dest.display(),
+                                size_of(&strace_dest),
+                                out.trim().replace('\n', " ")
+                            ));
+                        } else {
+                            s.steps.push(
+                                "strace pull failed (see serial log for STRACE-STARTED)"
+                                    .to_string(),
+                            );
+                        }
                     }
                 }
+            } else {
+                s.steps.push(format!(
+                    "strace guest tools not found under {}; skipping syscall trace",
+                    stc_dir.display()
+                ));
             }
-        } else {
-            s.steps.push(format!(
-                "strace guest tools not found under {}; skipping syscall trace",
-                stc_dir.display()
-            ));
         }
-    }
-
     } else {
         s.steps.push(if should_skip_drive_taps(cfg) {
             "--no-drive-taps set: skipping pc-dump/stall-snapshot/strace diagnostics (hands-off session)"
@@ -4239,7 +4287,8 @@ pub fn run_fgo_test(
     // Tap coordinates are fractions of the guest display (`wm size`).
     let (mut disp_w, mut disp_h) = (1024u32, 768u32);
     if let Some(sz) = s.adb_shell("wm size", Duration::from_secs(10)) {
-        s.steps.push(format!("wm size: {}", sz.trim().replace('\n', " ")));
+        s.steps
+            .push(format!("wm size: {}", sz.trim().replace('\n', " ")));
         if let Some(dims) = sz.split('x').last() {
             // "Physical size: 1024x768" — width was before the 'x'.
             let nums: Vec<u32> = sz
@@ -4292,12 +4341,14 @@ pub fn run_fgo_test(
             _ => (0.590, 0.260),
         };
         tap(&mut s, fx, fy);
-        s.steps
-            .push(format!("immersive dismiss attempt {attempt}: tap GOT IT ({fx},{fy})"));
+        s.steps.push(format!(
+            "immersive dismiss attempt {attempt}: tap GOT IT ({fx},{fy})"
+        ));
         s.wait_seconds(Duration::from_secs(2));
         if attempt == 4 {
             let sd = s.screendump(&screendump_dir.join("fgo-drive-0.png"));
-            s.steps.push(format!("screendump@drive0 (toast still up?): {sd}"));
+            s.steps
+                .push(format!("screendump@drive0 (toast still up?): {sd}"));
         }
     }
     // (fraction-x, fraction-y, wait-after-secs, label)
@@ -4349,12 +4400,15 @@ pub fn run_fgo_test(
     ));
     for (i, (fx, fy, wait, label)) in drive_taps.iter().enumerate() {
         tap(&mut s, *fx, *fy);
-        s.steps
-            .push(format!("drive tap {} ({label})", i + 1));
+        s.steps.push(format!("drive tap {} ({label})", i + 1));
         s.wait_seconds(Duration::from_secs(*wait));
         let sd = s.screendump(&screendump_dir.join(format!("fgo-drive-{}.png", i + 1)));
         s.steps.push(format!("screendump@drive{}: {sd}", i + 1));
-        s.steps.push(capture_smaps(&s, screendump_dir, &format!("drive{}", i + 1)));
+        s.steps.push(capture_smaps(
+            &s,
+            screendump_dir,
+            &format!("drive{}", i + 1),
+        ));
         if fatal_game_signature_present(&s, &tombstone_baseline) {
             s.steps.push(
                 "early exit: fatal game signature detected; skipping remaining rounds".to_string(),
@@ -4378,7 +4432,10 @@ pub fn run_fgo_test(
             break;
         }
     }
-    if let Some(df) = s.adb_shell("df -h /data; du -sh /data/data/com.aniplex.fategrandorder 2>/dev/null", Duration::from_secs(20)) {
+    if let Some(df) = s.adb_shell(
+        "df -h /data; du -sh /data/data/com.aniplex.fategrandorder 2>/dev/null",
+        Duration::from_secs(20),
+    ) {
         s.steps.push(format!(
             "guest /data usage: {}",
             df.trim().replace('\n', " ")
@@ -4409,7 +4466,8 @@ pub fn run_fgo_test(
         s.wait_seconds(Duration::from_secs(5));
         let sd = s.screendump(&screendump_dir.join(format!("fgo-late-{i}.png")));
         s.steps.push(format!("screendump@late{i}: {sd}"));
-        s.steps.push(capture_smaps(&s, screendump_dir, &format!("late{i}")));
+        s.steps
+            .push(capture_smaps(&s, screendump_dir, &format!("late{i}")));
         if fatal_game_signature_present(&s, &tombstone_baseline) {
             s.steps.push(
                 "early exit: fatal game signature detected; skipping remaining rounds".to_string(),
@@ -4442,32 +4500,37 @@ pub fn run_fgo_test(
     }
 
     if s.serial_diag_sent && !fatal_early_exit && !should_skip_drive_taps(cfg) {
-    // Second stall snapshot (late): compare UnityMain state/CPU growth and
-    // socket states against the first snapshot (spin vs park discrimination).
-    s.suppress_diag_resend = true;
-    if let Some(pid_out) = s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10)) {
-        let pid2 = pid_out.trim().to_string();
-        if !pid2.is_empty() {
-            s.wait_serial_idle(Duration::from_secs(45));
-            s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid2} >/data/local/tmp/snap2.log 2>&1; chmod 644 /data/local/tmp/snap2.log; echo SNAP2-DONE"));
-            s.wait_seconds(Duration::from_secs(25));
-            let snap2_dest = screendump_dir.join("fgo-stall-snapshot2.txt");
-            if let Some(out) = s.adb_device(
-                &["pull", "/data/local/tmp/snap2.log", &snap2_dest.display().to_string()],
-                Duration::from_secs(30),
-            ) {
-                s.steps.push(format!(
-                    "stall snapshot2 pulled -> {}: {}",
-                    snap2_dest.display(),
-                    out.trim().replace('\n', " ")
-                ));
+        // Second stall snapshot (late): compare UnityMain state/CPU growth and
+        // socket states against the first snapshot (spin vs park discrimination).
+        s.suppress_diag_resend = true;
+        if let Some(pid_out) =
+            s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
+        {
+            let pid2 = pid_out.trim().to_string();
+            if !pid2.is_empty() {
+                s.wait_serial_idle(Duration::from_secs(45));
+                s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid2} >/data/local/tmp/snap2.log 2>&1; chmod 644 /data/local/tmp/snap2.log; echo SNAP2-DONE"));
+                s.wait_seconds(Duration::from_secs(25));
+                let snap2_dest = screendump_dir.join("fgo-stall-snapshot2.txt");
+                if let Some(out) = s.adb_device(
+                    &[
+                        "pull",
+                        "/data/local/tmp/snap2.log",
+                        &snap2_dest.display().to_string(),
+                    ],
+                    Duration::from_secs(30),
+                ) {
+                    s.steps.push(format!(
+                        "stall snapshot2 pulled -> {}: {}",
+                        snap2_dest.display(),
+                        out.trim().replace('\n', " ")
+                    ));
+                }
             }
         }
-    }
-    // Unconditional reset (see first stall-snapshot block): an empty
-    // pid must not leave diag resends suppressed for the rest of the run.
-    s.suppress_diag_resend = false;
-
+        // Unconditional reset (see first stall-snapshot block): an empty
+        // pid must not leave diag resends suppressed for the rest of the run.
+        s.suppress_diag_resend = false;
     } else if !fatal_early_exit {
         s.steps.push(if should_skip_drive_taps(cfg) {
             "--no-drive-taps set: skipping stall snapshot2 (hands-off session)".to_string()
@@ -4508,7 +4571,10 @@ pub fn run_fgo_test(
         if !dl.is_empty() {
             s.steps.push(format!(
                 "possible download activity in logcat:\n{}",
-                dl.iter().map(|l| format!("  | {l}")).collect::<Vec<_>>().join("\n")
+                dl.iter()
+                    .map(|l| format!("  | {l}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             ));
         }
     }
@@ -4530,8 +4596,9 @@ pub fn run_fgo_test(
             }
         })
         .unwrap_or_else(|| "tombstone_00".to_string());
-    let tombstone_remote =
-        format!("/storage/emulated/0/Android/data/com.aniplex.fategrandorder/files/{tombstone_src}");
+    let tombstone_remote = format!(
+        "/storage/emulated/0/Android/data/com.aniplex.fategrandorder/files/{tombstone_src}"
+    );
     if let Some(out) = s.adb_device(
         &[
             "pull",
@@ -4540,10 +4607,8 @@ pub fn run_fgo_test(
         ],
         Duration::from_secs(30),
     ) {
-        s.steps.push(format!(
-            "tombstone pull: {}",
-            out.trim().replace('\n', " ")
-        ));
+        s.steps
+            .push(format!("tombstone pull: {}", out.trim().replace('\n', " ")));
     }
     let init_failed = logcat_text
         .as_deref()
@@ -4669,10 +4734,7 @@ mod tests {
 
     #[test]
     fn ensure_qcow2_recovers_interrupted_restore_backup() {
-        let dir = std::env::temp_dir().join(format!(
-            "zero-sail-recover-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("zero-sail-recover-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("data.qcow2");
         let bak = dir.join("data.qcow2.bak");
@@ -4772,10 +4834,7 @@ mod tests {
             ..QemuConfig::default()
         };
         let joined_on = grabbed.build_args().join(" ");
-        assert!(
-            joined_on.contains("-display sdl -qmp"),
-            "args: {joined_on}"
-        );
+        assert!(joined_on.contains("-display sdl -qmp"), "args: {joined_on}");
         assert!(
             !joined_on.contains("usb-tablet") && !joined_on.contains("qemu-xhci"),
             "args: {joined_on}"
@@ -4946,13 +5005,17 @@ mod tests {
             ..QemuConfig::default()
         };
         let joined = cfg.build_args().join(" ");
-        assert!(joined.contains("-kernel images/vmlinuz-virt"), "args: {joined}");
+        assert!(
+            joined.contains("-kernel images/vmlinuz-virt"),
+            "args: {joined}"
+        );
         assert!(
             joined.contains("-initrd images/initramfs-busybox.cpio.gz"),
             "args: {joined}"
         );
         assert!(
-            joined.contains("-append \"console=ttyS0 panic=-1\"") || joined.contains("-append console=ttyS0 panic=-1"),
+            joined.contains("-append \"console=ttyS0 panic=-1\"")
+                || joined.contains("-append console=ttyS0 panic=-1"),
             "args: {joined}"
         );
         assert!(
@@ -4992,8 +5055,14 @@ mod tests {
         );
         assert!(joined.contains(&expected_audio), "args: {joined}");
         assert!(!joined.contains("-audiodev none,"), "args: {joined}");
-        assert!(joined.contains("-device intel-hda,id=hda0"), "args: {joined}");
-        assert!(joined.contains("-device hda-duplex,bus=hda0.0,audiodev=snd0"), "args: {joined}");
+        assert!(
+            joined.contains("-device intel-hda,id=hda0"),
+            "args: {joined}"
+        );
+        assert!(
+            joined.contains("-device hda-duplex,bus=hda0.0,audiodev=snd0"),
+            "args: {joined}"
+        );
         assert!(joined.contains("-M q35"), "args: {joined}");
         assert!(joined.contains("-cpu max"), "args: {joined}");
         assert!(
@@ -5008,7 +5077,10 @@ mod tests {
             joined.contains("hostfwd=tcp::5555-10.0.2.15:5555"),
             "args: {joined}"
         );
-        assert!(joined.contains("virtio-net-pci,netdev=n0"), "args: {joined}");
+        assert!(
+            joined.contains("virtio-net-pci,netdev=n0"),
+            "args: {joined}"
+        );
         // Explicit --audio-backend overrides the platform default; "none"
         // restores the silent backend.
         let silent = QemuConfig {
@@ -5027,7 +5099,10 @@ mod tests {
             "args: {joined}"
         );
         assert!(joined.contains("-serial chardev:ser0"), "args: {joined}");
-        assert!(!joined.contains("file:images/android-boot.log"), "args: {joined}");
+        assert!(
+            !joined.contains("file:images/android-boot.log"),
+            "args: {joined}"
+        );
     }
 
     #[test]
@@ -5469,8 +5544,12 @@ mod tests {
             ..QemuConfig::default()
         };
         let mut steps = Vec::new();
-        let refusal = ram_guard_check(&cfg, host, &mut steps).expect_err("commit-bound must refuse");
-        assert!(refusal.contains("refusing to spawn QEMU"), "refusal: {refusal}");
+        let refusal =
+            ram_guard_check(&cfg, host, &mut steps).expect_err("commit-bound must refuse");
+        assert!(
+            refusal.contains("refusing to spawn QEMU"),
+            "refusal: {refusal}"
+        );
         assert!(
             refusal.contains("host commit free (1600 MiB)"),
             "refusal: {refusal}"
@@ -5488,7 +5567,11 @@ mod tests {
         };
         let mut steps = Vec::new();
         assert!(ram_guard_check(&cfg, host, &mut steps).is_ok());
-        assert!(steps[0].contains("commit free 1.6 GiB"), "info step: {}", steps[0]);
+        assert!(
+            steps[0].contains("commit free 1.6 GiB"),
+            "info step: {}",
+            steps[0]
+        );
         assert!(
             steps[1].contains("WARNING: host commit free"),
             "warning step: {}",
@@ -5515,7 +5598,11 @@ mod tests {
         let mut steps = Vec::new();
         assert!(ram_guard_check(&cfg, host, &mut steps).is_ok());
         assert_eq!(steps.len(), 2, "steps: {steps:?}");
-        assert!(steps[1].contains("NOTE: host physical RAM free"), "note step: {}", steps[1]);
+        assert!(
+            steps[1].contains("NOTE: host physical RAM free"),
+            "note step: {}",
+            steps[1]
+        );
         assert!(steps[1].contains("pagefile"), "note step: {}", steps[1]);
         // Strict (--ram-guard-gb 0): commit 50000 ≥ guest 3072 + 0 →
         // still spawns; the NOTE is the only extra signal.

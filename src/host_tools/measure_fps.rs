@@ -108,7 +108,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 fn file_nonempty(path: &Path) -> bool {
-    std::fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
 }
 
 /// Capture one frame to `png_path` (PPM fallback, like the supervisor).
@@ -241,7 +243,10 @@ fn summary(s: &Summary) -> String {
         let n = s.dump_durations.len() as f64;
         (
             dump_total / n,
-            s.dump_durations.iter().copied().fold(f64::INFINITY, f64::min),
+            s.dump_durations
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min),
             s.dump_durations
                 .iter()
                 .copied()
@@ -250,18 +255,16 @@ fn summary(s: &Summary) -> String {
     } else {
         (0.0, 0.0, 0.0)
     };
-    let cap = if s.interval > 0.0 { 1.0 / s.interval } else { 0.0 };
+    let cap = if s.interval > 0.0 {
+        1.0 / s.interval
+    } else {
+        0.0
+    };
 
     let mut lines: Vec<String> = vec![
         "--- FPS measurement (zero-sail measure-fps) ---".to_string(),
-        format!(
-            "started (wall clock): {}",
-            s.started_wall.format_naive()
-        ),
-        format!(
-            "QMP: 127.0.0.1:{} (QEMU {})",
-            s.port, s.qemu_version
-        ),
+        format!("started (wall clock): {}", s.started_wall.format_naive()),
+        format!("QMP: 127.0.0.1:{} (QEMU {})", s.port, s.qemu_version),
         format!("output dir: {}", s.out_dir.display()),
         format!(
             "requested window: {:.3}s at {:.3}s interval (sampling cap ~{cap:.2} samples/s)",
@@ -342,9 +345,7 @@ mod ctrl_c {
 
     unsafe extern "system" fn handler(ctrl_type: u32) -> i32 {
         // CTRL_C_EVENT = 0, CTRL_BREAK_EVENT = 1.
-        if (ctrl_type == 0 || ctrl_type == 1)
-            && SEEN.fetch_add(1, Ordering::SeqCst) == 0
-        {
+        if (ctrl_type == 0 || ctrl_type == 1) && SEEN.fetch_add(1, Ordering::SeqCst) == 0 {
             INTERRUPTED.store(true, Ordering::SeqCst);
             return 1; // handled: let the burst loop wind down
         }
@@ -678,13 +679,30 @@ mod tests {
         assert!(s.contains("distinct hashes: 2"), "{s}");
         assert!(s.contains("distinct-frame ratio: 0.667 (2/3)"), "{s}");
         assert!(s.contains("frames differing from previous: 1"), "{s}");
-        assert!(s.contains("elapsed (first dump start to last dump end): 1.000s"), "{s}");
-        assert!(s.contains("screendump time total: 0.300s over 3 dumps (mean 0.100s, min 0.100s, max 0.100s)"), "{s}");
-        assert!(s.contains("elapsed excluding screendump time: 0.700s"), "{s}");
+        assert!(
+            s.contains("elapsed (first dump start to last dump end): 1.000s"),
+            "{s}"
+        );
+        assert!(
+            s.contains(
+                "screendump time total: 0.300s over 3 dumps (mean 0.100s, min 0.100s, max 0.100s)"
+            ),
+            "{s}"
+        );
+        assert!(
+            s.contains("elapsed excluding screendump time: 0.700s"),
+            "{s}"
+        );
         assert!(s.contains("effective sampling rate: 3.00 samples/s"), "{s}");
-        assert!(s.contains("estimated animated FPS (distinct hashes / elapsed): 2.00"), "{s}");
+        assert!(
+            s.contains("estimated animated FPS (distinct hashes / elapsed): 2.00"),
+            "{s}"
+        );
         assert!(s.contains("estimated animated FPS excl. screendump time (distinct / (elapsed - screendump total)): 2.86"), "{s}");
-        assert!(s.contains("consecutive-change FPS (frames differing from previous / elapsed): 1.00"), "{s}");
+        assert!(
+            s.contains("consecutive-change FPS (frames differing from previous / elapsed): 1.00"),
+            "{s}"
+        );
         assert!(s.contains("formats: 3 PNG, 0 PPM"), "{s}");
         assert!(s.contains("--- end FPS measurement ---"), "{s}");
     }
@@ -708,7 +726,12 @@ mod tests {
     fn summary_ratios_and_failure_line() {
         let s = summary_for(&["aa", "bb"], 1, 0.5, &[0.1, 0.1], 2, 0);
         assert!(s.contains("distinct-frame ratio: 1.000 (2/2)"), "{s}");
-        assert!(s.contains("requested window: 30.000s at 0.250s interval (sampling cap ~4.00 samples/s)"), "{s}");
+        assert!(
+            s.contains(
+                "requested window: 30.000s at 0.250s interval (sampling cap ~4.00 samples/s)"
+            ),
+            "{s}"
+        );
         // A failure is reported in the summary as incomplete.
         let hashes = vec!["aa".to_string()];
         let s = summary(&Summary {
@@ -726,7 +749,10 @@ mod tests {
             ppm_count: 0,
             failure: Some("screendump failed at frame 1: boom"),
         });
-        assert!(s.contains("result: incomplete -- screendump failed at frame 1: boom"), "{s}");
+        assert!(
+            s.contains("result: incomplete -- screendump failed at frame 1: boom"),
+            "{s}"
+        );
     }
 
     #[test]
@@ -806,10 +832,8 @@ caveats:
     }
 
     fn scratch_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from("target").join(format!(
-            "measure-fps-scratch-{tag}-{}",
-            std::process::id()
-        ));
+        let dir = PathBuf::from("target")
+            .join(format!("measure-fps-scratch-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -821,10 +845,7 @@ caveats:
     /// Minimal QMP server on an ephemeral port: greeting, qmp_capabilities,
     /// and screendump requests answered per `behavior`. `constant_frame`
     /// writes identical frame bytes every time (repeat detection).
-    fn fake_qmp(
-        behavior: DumpReply,
-        constant_frame: bool,
-    ) -> (u16, std::thread::JoinHandle<()>) {
+    fn fake_qmp(behavior: DumpReply, constant_frame: bool) -> (u16, std::thread::JoinHandle<()>) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

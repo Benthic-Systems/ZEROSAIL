@@ -208,13 +208,7 @@ where
         }
 
         let poll = run_adb(
-            &[
-                "-s",
-                &a.addr,
-                "shell",
-                "getprop",
-                "sys.boot_completed",
-            ],
+            &["-s", &a.addr, "shell", "getprop", "sys.boot_completed"],
             Duration::from_secs(5),
         );
         let (rc, out, err) = match poll {
@@ -271,9 +265,7 @@ pub fn run(args: &[String]) -> ExitCode {
         None => supervisor::locate_adb(),
     };
     let Some(adb) = adb else {
-        eprintln!(
-            "error: adb not found (put platform-tools on PATH or pass --adb PATH)"
-        );
+        eprintln!("error: adb not found (put platform-tools on PATH or pass --adb PATH)");
         return ExitCode::FAILURE;
     };
 
@@ -297,7 +289,13 @@ pub fn run(args: &[String]) -> ExitCode {
     let text = if out.is_empty() { &err } else { &out };
     log(
         start,
-        format!("adb connect {} at start: rc={} {}", a.addr, rc_text(rc), text).trim_end(),
+        format!(
+            "adb connect {} at start: rc={} {}",
+            a.addr,
+            rc_text(rc),
+            text
+        )
+        .trim_end(),
     );
 
     match poll_loop(
@@ -446,8 +444,14 @@ mod tests {
 
     #[test]
     fn classify_poll_rejects_adb_errors_on_either_stream() {
-        assert_eq!(classify_poll(Some(0), "1\n", ""), Poll::Answered("1".into()));
-        assert_eq!(classify_poll(Some(0), "", ""), Poll::Answered(String::new()));
+        assert_eq!(
+            classify_poll(Some(0), "1\n", ""),
+            Poll::Answered("1".into())
+        );
+        assert_eq!(
+            classify_poll(Some(0), "", ""),
+            Poll::Answered(String::new())
+        );
         assert_eq!(
             classify_poll(Some(0), "1", "adb: device still connecting"),
             Poll::Reconnect
@@ -485,9 +489,9 @@ mod tests {
         assert_eq!(outcome, WatchOutcome::Booted);
         // A failed poll triggers one reconnect before the next poll.
         assert!(calls.iter().any(|c| c[0] == "connect"), "{calls:?}");
-        assert!(logs
-            .iter()
-            .any(|l| l.contains("adbd answered shell command: getprop sys.boot_completed='1' (first answer)")));
+        assert!(logs.iter().any(|l| l.contains(
+            "adbd answered shell command: getprop sys.boot_completed='1' (first answer)"
+        )));
         assert_eq!(logs.last().unwrap(), "boot_completed=1");
     }
 
@@ -523,7 +527,14 @@ mod tests {
 
     #[test]
     fn poll_loop_times_out() {
-        let a = parse_args(&argv(&["watch-boot", "--timeout", "0.5", "--interval", "1"])).unwrap();
+        let a = parse_args(&argv(&[
+            "watch-boot",
+            "--timeout",
+            "0.5",
+            "--interval",
+            "1",
+        ]))
+        .unwrap();
         let clock = std::cell::Cell::new(0.0f64);
         let mut logs: Vec<String> = Vec::new();
         let outcome = poll_loop(
@@ -534,7 +545,10 @@ mod tests {
             |m| logs.push(m.to_string()),
         );
         assert_eq!(outcome, WatchOutcome::TimedOut);
-        assert_eq!(logs.last().unwrap(), "timeout: no boot_completed=1 within 0.5s");
+        assert_eq!(
+            logs.last().unwrap(),
+            "timeout: no boot_completed=1 within 0.5s"
+        );
     }
 
     #[test]

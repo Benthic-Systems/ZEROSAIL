@@ -94,7 +94,11 @@ fn cpu_virtualization() -> (bool, Option<bool>, Option<bool>) {
         let (_a, _b, _c, edx_svm) = cpuid(0x8000_000A, 0);
         nested_paging = Some(edx_svm & 1 != 0);
     }
-    (hypervisor_present, Some(vmx || svm.unwrap_or(false)), nested_paging.or(svm))
+    (
+        hypervisor_present,
+        Some(vmx || svm.unwrap_or(false)),
+        nested_paging.or(svm),
+    )
 }
 
 #[cfg(not(target_arch = "x86_64"))]
@@ -210,11 +214,7 @@ pub fn run() -> ProbeReport {
     // of the hypervisor itself proves hardware virtualization + SLAT, since
     // it could not be running otherwise — report that honestly as inferred.
     let (hardware_virt, nested_paging, virt_source) = if hypervisor_present {
-        (
-            Some(true),
-            Some(true),
-            "inferred-running-hypervisor",
-        )
+        (Some(true), Some(true), "inferred-running-hypervisor")
     } else {
         (cpuid_virt, cpuid_nested, "cpuid")
     };
@@ -314,7 +314,10 @@ pub fn print_human(r: &ProbeReport) {
     println!("== zero-sail hardware probe ==");
     println!("OS:            {} {} ({})", r.os_name, r.os_version, r.os);
     println!("Arch:          {}", r.arch);
-    println!("CPU:           {} ({} logical)", r.cpu_brand, r.logical_cpus);
+    println!(
+        "CPU:           {} ({} logical)",
+        r.cpu_brand, r.logical_cpus
+    );
     println!(
         "Hypervisor already present (CPUID): {}",
         r.hypervisor_present_cpuid

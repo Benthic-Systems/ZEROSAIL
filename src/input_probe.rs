@@ -269,9 +269,7 @@ pub fn run(args: &[String]) -> ExitCode {
     #[cfg(not(windows))]
     {
         let _ = &opts;
-        eprintln!(
-            "input-probe: window capture/injection is Windows-only"
-        );
+        eprintln!("input-probe: window capture/injection is Windows-only");
         ExitCode::FAILURE
     }
 }
