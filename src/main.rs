@@ -17,6 +17,7 @@ mod hashing;
 mod host_tools;
 mod input_probe;
 mod launcher;
+mod platform;
 mod prep;
 mod probe;
 mod supervisor;
@@ -259,7 +260,7 @@ With no subcommand, `probe` runs.
 /// Apply the shared `QemuConfig` flags to `cfg` and return it: `--accel`,
 /// `--memory` (MB), `--smp`, `--cpu`, `--machine`, `--audio-device`
 /// (`none` clears it), `--audio-backend` (QEMU `-audiodev` backend;
-/// default `dsound`, `none` = silent), `--window` (clears `headless`
+/// default is the host platform's, `none` = silent), `--window` (clears `headless`
 /// for an SDL window),
 /// `--vga-device` (device model replacing QEMU's default VGA, e.g.
 /// `virtio-vga-gl` for VirGL; see `QemuConfig::vga_device`), `--virgl`

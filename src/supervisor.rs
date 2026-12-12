@@ -43,7 +43,8 @@ use std::time::{Duration, Instant};
 /// accelerator/memory shape, direct-boot media, serial transport,
 /// networking/audio devices, and snapshot hooks. `None`/`false` fields
 /// simply omit their QEMU flags. Defaults in `impl Default` are the
-/// `smoke` shape (WHPX, 6 GiB, 4 vCPUs, headless, QMP on 4444).
+/// `smoke` shape (host-platform accelerator, 6 GiB, 4 vCPUs, headless,
+/// QMP on 4444).
 #[derive(Debug, Clone)]
 pub struct QemuConfig {
     /// QEMU accelerator (`-accel`), e.g. "whpx" / "kvm" / "hvf" / "tcg";
@@ -167,10 +168,12 @@ pub struct QemuConfig {
     /// gives the guest HAL an output to enumerate.
     pub audio_device: Option<String>,
     /// QEMU `-audiodev` backend name for the sound device ("dsound",
-    /// "pa", "none", ...). None = "dsound" (real host audio; probed
-    /// 2026-12-12: dsound present in the local Windows build, waveout
-    /// not compiled into it). "none" = the silent backend (old default;
-    /// deterministic headless runs with no host-audio dependency).
+    /// "pa", "coreaudio", "none", ...). None = the host-platform default
+    /// from `platform::default_audio_backend` (on Windows: "dsound",
+    /// real host audio; probed 2026-12-12: dsound present in the local
+    /// Windows build, waveout not compiled into it). "none" = the silent
+    /// backend (deterministic headless runs with no host-audio
+    /// dependency).
     pub audio_backend: Option<String>,
     /// Internal qcow2 VM snapshot to restore at startup (-loadvm <tag>):
     /// restores RAM+device+disk state captured by save_snapshot. The
@@ -274,7 +277,7 @@ pub struct QemuConfig {
 impl Default for QemuConfig {
     fn default() -> Self {
         Self {
-            accel: "whpx".to_string(),
+            accel: crate::platform::default_accel().to_string(),
             memory_mb: 6144,
             smp: 4,
             qmp_port: 4444,
@@ -490,12 +493,16 @@ impl QemuConfig {
             args.push(format!("{dev},netdev=n0"));
         }
         if let Some(dev) = &self.audio_device {
-            // Backend: explicit --audio-backend wins; the default is real
-            // host audio (dsound — probed 2026-12-12 on the reference
-            // Windows build; waveout is not compiled into it). "none"
-            // restores the old silent/deterministic behavior. The guest
-            // enumerates the sound device either way.
-            let backend = self.audio_backend.as_deref().unwrap_or("dsound");
+            // Backend: explicit --audio-backend wins; the default is the
+            // host platform's backend (Windows: dsound, real host audio
+            // — probed 2026-12-12 on the reference Windows build;
+            // waveout is not compiled into it). "none" restores the old
+            // silent/deterministic behavior. The guest enumerates the
+            // sound device either way.
+            let backend = self
+                .audio_backend
+                .as_deref()
+                .unwrap_or(crate::platform::default_audio_backend());
             args.push("-audiodev".to_string());
             args.push(format!("{backend},id=snd0"));
             match dev.as_str() {
@@ -4687,7 +4694,8 @@ mod tests {
         let cfg = QemuConfig::default();
         let args = cfg.build_args();
         let joined = args.join(" ");
-        assert!(joined.contains("-accel whpx"), "args: {joined}");
+        let expected_accel = format!("-accel {}", crate::platform::default_accel());
+        assert!(joined.contains(&expected_accel), "args: {joined}");
         assert!(joined.contains("-m 6144"), "args: {joined}");
         assert!(joined.contains("-smp 4"), "args: {joined}");
         assert!(
@@ -4978,7 +4986,11 @@ mod tests {
             ..QemuConfig::default()
         };
         let joined = cfg.build_args().join(" ");
-        assert!(joined.contains("-audiodev dsound,id=snd0"), "args: {joined}");
+        let expected_audio = format!(
+            "-audiodev {},id=snd0",
+            crate::platform::default_audio_backend()
+        );
+        assert!(joined.contains(&expected_audio), "args: {joined}");
         assert!(!joined.contains("-audiodev none,"), "args: {joined}");
         assert!(joined.contains("-device intel-hda,id=hda0"), "args: {joined}");
         assert!(joined.contains("-device hda-duplex,bus=hda0.0,audiodev=snd0"), "args: {joined}");
@@ -4997,7 +5009,7 @@ mod tests {
             "args: {joined}"
         );
         assert!(joined.contains("virtio-net-pci,netdev=n0"), "args: {joined}");
-        // Explicit --audio-backend overrides the dsound default; "none"
+        // Explicit --audio-backend overrides the platform default; "none"
         // restores the silent backend.
         let silent = QemuConfig {
             audio_device: Some("intel-hda".to_string()),

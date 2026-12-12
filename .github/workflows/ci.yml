@@ -17,3 +17,19 @@ jobs:
         run: cargo test
       - name: Build release
         run: cargo build --release
+
+  # Compile-only portability check: the test suite assumes Windows, so
+  # Linux/macOS only prove that every target (including tests) compiles.
+  compile:
+    name: cargo check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile check
+        run: cargo check --all-targets
