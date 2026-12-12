@@ -322,8 +322,7 @@ releases the grab. This is standard QEMU behavior, not a bug.
 
 **Resolution — seamless mouse for touch-only games
 (`zero-sail bridge`).** The Rust bridge (`src/bridge.rs`) is the shipped
-path; the original `scripts/mouse-bridge.ps1` is superseded and kept only
-until live verification. FGO's Unity UI reads `Input.touches`
+path. FGO's Unity UI reads `Input.touches`
 and ignores mouse-source `BTN_MOUSE` (live-proven 2026-12-12: a
 delivered `BTN_MOUSE` click on a dialog button did nothing while an
 `adb input tap` at the same coordinates worked), so no correct
@@ -347,8 +346,8 @@ Usage: [user-guide](user-guide.md).
 causes, all fixed at bridge HEAD).** The decode read the low word of
 `MSLLHOOKSTRUCT.mouseData` (key state, always 0) instead of the
 signed high word (`(short)((d.mouseData >> 16) & 0xFFFF)`). Next,
-Windows PowerShell 5.1 — which the supervisor uses to spawn the
-bridge — has no `[Environment]::TickCount64` (silent `$null`), so
+Windows PowerShell 5.1 — the original bridge's host — has no
+`[Environment]::TickCount64` (silent `$null`), so
 the wheel idle debounce never flushed, the 15 s heartbeat never
 fired, and the window re-find throttle stayed permanently on (now a
 Stopwatch-based `Get-NowMs`). Finally, `(Get-NowMs - $x)` parses as
@@ -362,8 +361,7 @@ guest-side.
 first: (1) guest — `adb shell getevent -l` (needs `adb root` on
 Bliss) while clicking: motion without buttons points at the
 QEMU/SDL bug above; nothing at all points further down. (2) host —
-`zero-sail input-probe --list-windows` (Rust port; the PS
-`scripts/input-probe.ps1` is superseded), then `--actions 'click
+`zero-sail input-probe --list-windows` (Rust), then `--actions 'click
 0.5,0.5'`: it focuses the window, synthesizes the click, and
 reports pixel deltas. (3) if the probe reports success but the
 guest sees nothing, a Windows low-level mouse hook (`WH_MOUSE_LL`)
@@ -376,7 +374,7 @@ Tooling notes live in README's [Diagnostics tooling](../README.md#diagnostics-to
 and [diagnostics.md](diagnostics.md); this list keeps the gating
 summary and the details not restated there:
 
-- **Guest strace prep:** `scripts/prepare-strace-guest.py` fetches the
+- **Guest strace prep:** `zero-sail prep strace-guest` fetches the
   in-guest strace/eu-stack tools into `images/strace-guest/`;
   `fgo-test` runs a 30 s network strace when they are present and the
   serial shell answered.
@@ -386,8 +384,7 @@ summary and the details not restated there:
 - **smaps captures:** `fgo-test` records `fgo-smaps-<label>.txt` /
   `fgo-maps-<label>.txt` at 45 s, each drive tap, and late rounds
   (needs adb root or a permissive guest).
-- **Window input probe:** `zero-sail input-probe` (Rust; the
-  PowerShell `scripts/input-probe.ps1` is superseded) finds and focuses
+- **Window input probe:** `zero-sail input-probe` (Rust) finds and focuses
   the QEMU window, synthesizes `click`/`drag`/`key` at fractional client
   coordinates (`px:` for client pixels), and reports before/after
   full-frame pixel diffs (BMP snapshots). It positions the cursor with

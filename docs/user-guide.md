@@ -105,13 +105,10 @@ and extracts into `images/` (gitignored, never committed):
 cargo run -- prep --guest android-x86   # Android-x86 9.0-r2 (default profile)
 cargo run -- prep --guest bliss         # Bliss 15.9.2 (Houdini bridge)
 cargo run -- prep --guest bliss16       # Bliss 16.9.7 (ndk_translation)
-cargo run -- prep linux-smoke          # tiny Linux guest; also the one-shot DATA= disk formatter
-                                       # (Rust; scripts/prepare-linux-smoke.py superseded)
+cargo run -- prep linux-smoke          # tiny Linux guest; also the one-shot DATA= disk formatter (Rust)
 ```
 
-All prep is Rust (`zero-sail prep`) and needs no Python; the
-`scripts/prepare-*.py` helpers remain in the tree as reference until
-the Rust paths are verified live.
+All prep is Rust (`zero-sail prep`) and needs no Python.
 Profiles, per-guest kernel/initrd/ISO/data-disk paths and accel/CPU
 constraints are tabulated in [guests.md](guests.md); prep
 details are in [guests.md prep](guests.md#prep-host-side-into-images).
@@ -209,8 +206,7 @@ remains the shipped path.
 touch path).** The `--usb-tablet` shape above is experimental and
 unreliable on QEMU 11.1.0 Windows; the input path that actually
 works for FGO is a host-side mouse bridge, now implemented in Rust
-(`src/bridge.rs`; the original `scripts/mouse-bridge.ps1` is
-superseded and kept until live verification). Windowed `zero-sail`
+(`src/bridge.rs`). Windowed `zero-sail`
 runs (`--window`) auto-spawn it alongside QEMU — it waits for the
 window and guest, so gestures work as soon as the game is up
 (`--no-bridge` suppresses, `--bridge` forces even headless). To
@@ -238,8 +234,7 @@ Ctrl+Alt+G, no title-bar clicking. User-verified 2026-12-12. See
 [troubleshooting](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)
 for the button-drop evidence behind why this exists.
 
-`zero-sail input-probe` automates the same path for testing (Rust
-port of `scripts/input-probe.ps1`, which is superseded): it
+`zero-sail input-probe` automates the same path for testing (Rust): it
 finds the QEMU window by title prefix (case-insensitive), restores
 and focuses it, moves the cursor with `SetCursorPos` (raw
 screen coordinates — exact on every monitor; the old SendInput

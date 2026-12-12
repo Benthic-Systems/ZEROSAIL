@@ -44,11 +44,9 @@ steps that no delivery mechanism can automate anyway (below).
 - **Guest prep is in the exe (Rust).** `zero-sail prep` (src/prep.rs)
   downloads/verifies/extracts the Android-x86 and Bliss guest images
   into `images/`; `zero-sail setup` runs it in-process (auto-accepted
-  with `--yes`), so a release zip needs no Python for first-run
-  Android-x86/Bliss prep. The old `scripts/prepare-android.py` /
-  `prepare-bliss.py` stay in the tree as reference until the Rust path
-  is verified live. The formatter guest still comes from
-  `scripts/prepare-linux-smoke.py` (a Python helper), see
+  with `--yes`), so a release zip needs no Python for first-run prep.
+  The formatter guest's initramfs comes from the same binary
+  (`zero-sail prep linux-smoke`), see
   [guests.md](guests.md#prep-host-side-into-images).
 - **`images/` paths are working-directory-relative in code.** Guest
   kernel/initrd/ISO/data-disk paths are `PathBuf::from("images/...")`
@@ -145,10 +143,8 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
    ├─ docs/            (user-guide, guests, snapshots, troubleshooting,
    │                    faq, development, diagnostics, architecture,
    │                    compatibility, optimization, packaging — text only)
-   ├─ scripts/         (optional reference helpers: prepare-linux-smoke.py,
-   │                    prepare-android.py, prepare-bliss.py,
-   │                    prepare-strace-guest.py — Android/Bliss prep
-   │                    ships inside the exe as `zero-sail prep`)
+   ├─ scripts/         (guest-side shell helpers only: census-cap.sh,
+   │                    dso-attr.sh)
    └─ images/
       └─ README.txt    (placeholder shipped in the zip; see below)
 ```

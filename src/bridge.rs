@@ -1,5 +1,4 @@
-//! Host-side mouse→touch bridge (`zero-sail bridge`), the Rust port of
-//! `scripts/mouse-bridge.ps1` (kept in the tree until live verification).
+//! Host-side mouse→touch bridge (`zero-sail bridge`).
 //!
 //! A `WH_MOUSE_LL` hook swallows mouse button/wheel events inside the QEMU
 //! window's client rect, so QEMU/SDL never sees the click, never engages its
@@ -277,8 +276,7 @@ pub fn run(args: &[String]) -> ExitCode {
     {
         let _ = &opts;
         eprintln!(
-            "bridge: the WH_MOUSE_LL mouse bridge is Windows-only; \
-             scripts/mouse-bridge.ps1 is superseded by this subcommand"
+            "bridge: the WH_MOUSE_LL mouse bridge is Windows-only"
         );
         ExitCode::FAILURE
     }
@@ -1023,7 +1021,7 @@ mod win {
             }
 
             println!(
-                "mouse-bridge: pid={} started (Rust bridge; scripts/mouse-bridge.ps1 is superseded)",
+                "mouse-bridge: pid={} started (Rust bridge)",
                 std::process::id()
             );
             if install_hook().0 == 0 {
@@ -1265,7 +1263,7 @@ mod tests {
         // Live A/B (target/battle-104hz-and-bridge.md): FGO on Bliss ignores
         // `input tap` but delivers `input touchscreen tap` at the same
         // coordinates, so every injected gesture names the touchscreen
-        // source. The original mouse-bridge.ps1 used the plain `input tap` /
+        // source. The original PowerShell bridge used the plain `input tap` /
         // `input swipe` form.
         assert_eq!(tap_command(720, 600), "input touchscreen tap 720 600");
         assert_eq!(

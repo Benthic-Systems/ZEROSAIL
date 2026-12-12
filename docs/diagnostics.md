@@ -147,8 +147,7 @@ is not a target on this stack; see the FAQ for the slow-TCG context.
 
 ## Building the in-guest diagnostics
 
-Two pieces: `zero-sail prep strace-guest` (Rust port of
-`scripts/prepare-strace-guest.py`, which is superseded) fetches the
+Two pieces: `zero-sail prep strace-guest` (Rust) fetches the
 Alpine tools, and `pcdump` is built from `tools/pcdump` as a static
 musl binary because `eu-stack`'s per-tid `PTRACE_ATTACH` is denied in
 the guest shell domain, so `pcdump` is the working sampler —
@@ -168,13 +167,12 @@ elfutils libdw/libelf/libasm, zlib, xz, libbz2, libzstd, musl-fts)
 for network/syscall tracing of the game, and `eu-stack` (+
 libstdc++/libgcc_s) for userspace stack samples. The Rust port
 (`src/prep.rs`) shares the APK helpers with `zero-sail prep
-linux-smoke` and caches APKs in `images/cache/`. The Python
-`scripts/prepare-strace-guest.py` is superseded and kept only until
-live verification.
+linux-smoke` and caches APKs in `images/cache/`. The Rust prep is the
+only strace path now.
 
 ### Build `pcdump`
 
-Exactly as documented in the preparation script's docstring
+Exactly as documented in the prep usage notes
 (POSIX shell form, run from the repo root):
 
 ```bash
@@ -289,10 +287,10 @@ Unity's own surface, so gfxinfo alone is **not** a reliable FPS
 number for this game: it can report a near-zero submission count
 for a window whose screen (see below) visibly animates.
 
-### Frame-hash burst (`scripts/measure-fps.py`)
+### Frame-hash burst (`zero-sail measure-fps`)
 
 ```bash
-python scripts/measure-fps.py --seconds 30 --interval 0.25
+cargo run -- measure-fps --seconds 30 --interval 0.25
 ```
 
 Defaults: `--port 4444`, `--seconds 30`, `--interval 0.25`,
@@ -360,8 +358,7 @@ How to read it:
 
 ### Live overlay (`zero-sail fps-overlay`)
 
-For watching while a guest runs, `zero-sail fps-overlay` (Rust port of
-`scripts/fps-overlay.py`, which is superseded) uses the same
+For watching while a guest runs, `zero-sail fps-overlay` (Rust) uses the same
 screendump-hash method continuously and prints the estimate to the
 console:
 
@@ -407,8 +404,8 @@ Measure on an **animated** screen (title art, not LOADING/disclaimer), untouched
 - **TailRows param-collision note (2026-12-11 evening):** a `$tailRows` parameter collision in the temp `measure_fps` script was fixed live (temp script only, distinct from the r4 `..` bug above); any pre-fix tail slices from that script should be recomputed, not quoted.
 - **Ring recapture caveat (2026-12-12, combat rings `b-*`/`e5*`):** the 127-frame SF ring overlaps between files at the ~5 s cadence (actual ~5.05 s): 32% of timestamps repeat and ~42% of >50 ms "spikes" are recaptures of the same frame (`b-*` set: 1002 raw → 581 unique). Dedupe by timestamp before quoting spike totals; per-file medians are unaffected. `anim-cap-*` files are byte-identical to `b-*` (same SHA-256) — not an independent capture and not a menu baseline.
 - **Dwell "median" is a tail statistic:** the quoted dwell median is the median of the 40 slowest frames, not the full distribution; the recomputed `b-*` dwell mean is 36.9 ms. Name which statistic a number is before comparing configs.
-- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works under `adb root` + Permissive SELinux; `scripts/dso-attr.sh` drives it and `scripts/attribute-pcdump.py` maps SAMPLE RIP values (x86_64 `R64` index 16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
-- **One-command combat bracket:** `scripts/census-cap.sh <prefix> <n>` = pre/post screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring; parse with `python scripts/parse-anim.py <prefix>`.
+- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works under `adb root` + Permissive SELinux; `scripts/dso-attr.sh` drives it and `zero-sail attribute-pcdump` maps SAMPLE RIP values (x86_64 `R64` index 16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
+- **One-command combat bracket:** `scripts/census-cap.sh <prefix> <n>` = pre/post screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
 - **Attack-window interpretation update (2026-12-12):** the r5/r6 "raster/CPU-bound" reading is refined by attribution — under VirGL the attack-effect cost is dominated by Houdini translation (translator runtime + JIT arena ≈93% of UnityMain samples), not rasterization; the fill-rate lever (in-game 低解像度) measures flat (ring `e5e`). See the field log in [optimization.md](optimization.md).
 
 ### What to expect

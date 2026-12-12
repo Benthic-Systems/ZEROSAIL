@@ -1,4 +1,4 @@
-//! `zero-sail watch-boot` — port of `scripts/watch-boot.py`.
+//! `zero-sail watch-boot` — adb boot-completion watcher.
 //!
 //! Polls adb until the guest reports `sys.boot_completed=1` (stdlib
 //! only). Used during the cold-boot experiments in

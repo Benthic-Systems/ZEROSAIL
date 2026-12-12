@@ -31,7 +31,7 @@
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::guest_profile;
@@ -504,8 +504,8 @@ fn check_hypervisor() -> (Status, String) {
 }
 
 /// One prep the setup wizard can offer: the Rust `prep` module for
-/// guest images (no Python), or a still-Python helper (the formatter
-/// guest's `prepare-linux-smoke.py`, out of the port's scope).
+/// guest images (no Python), including the formatter guest's
+/// linux-smoke initramfs.
 #[derive(Clone, PartialEq, Eq)]
 enum PrepAction {
     /// In-process Rust prep for a guest profile; `command` is the
@@ -514,55 +514,24 @@ enum PrepAction {
         guest: String,
         command: &'static str,
     },
-    PythonScript(&'static str),
+    /// In-process Rust linux-smoke prep for the formatter guest.
+    RustLinuxSmoke,
 }
 
 impl PrepAction {
     fn display(&self) -> String {
         match self {
             PrepAction::RustGuest { command, .. } => (*command).to_string(),
-            PrepAction::PythonScript(cmd) => (*cmd).to_string(),
+            PrepAction::RustLinuxSmoke => "zero-sail prep linux-smoke".to_string(),
         }
-    }
-
-    fn needs_python(&self) -> bool {
-        matches!(self, PrepAction::PythonScript(_))
     }
 
     /// Run the action; `Ok(())` or a human-readable failure.
     fn run(&self) -> Result<(), String> {
         match self {
             PrepAction::RustGuest { guest, .. } => prep::prepare(guest, None, false),
-            PrepAction::PythonScript(cmd) => run_streaming(cmd),
+            PrepAction::RustLinuxSmoke => prep::run_linux_smoke(false),
         }
-    }
-}
-
-/// Whether `python` can be spawned (only the formatter-guest helper
-/// still needs it; Android/Bliss prep runs in-process via `prep`).
-fn python_available() -> bool {
-    let mut cmd = Command::new("python");
-    cmd.arg("--version");
-    supervisor::run_with_timeout(&mut cmd, Duration::from_secs(20))
-        .map(|(st, _)| st.success())
-        .unwrap_or(false)
-}
-
-/// Run a prep-script command line with inherited stdio (streamed).
-fn run_streaming(command_line: &str) -> Result<(), String> {
-    let mut parts = command_line.split_whitespace();
-    let program = parts.next().ok_or_else(|| "empty command".to_string())?;
-    let status = Command::new(program)
-        .args(parts)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .map_err(|e| format!("failed to start {program}: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{command_line} exited with {status}"))
     }
 }
 
@@ -821,7 +790,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
                 todo.push((
                     label.to_string(),
                     path,
-                    PrepAction::PythonScript("python scripts/prepare-linux-smoke.py"),
+                    PrepAction::RustLinuxSmoke,
                 ));
             }
         }
@@ -847,27 +816,8 @@ pub fn run_setup(args: &[String]) -> ExitCode {
             false
         };
         if run_prep {
-            // Run every action we can: a missing Python only skips the
-            // Python-backed formatter prep, never the in-process Rust
-            // guest prep queued beside it.
-            let python_ok = if cmds.iter().any(|c| c.needs_python()) {
-                if python_available() {
-                    true
-                } else {
-                    println!(
-                        "  python not found — install Python 3 (or run the formatter prep manually)"
-                    );
-                    failures.push("python needed for formatter-guest prep not found".to_string());
-                    false
-                }
-            } else {
-                true
-            };
+            // All actions are in-process Rust prep now.
             for cmd in &cmds {
-                if cmd.needs_python() && !python_ok {
-                    println!("  skipping: {} (python not found)", cmd.display());
-                    continue;
-                }
                 println!("  running: {}", cmd.display());
                 if let Err(e) = cmd.run() {
                     failures.push(format!("prep failed: {e}"));
@@ -1865,10 +1815,8 @@ mod tests {
             command: "zero-sail prep --guest bliss",
         };
         assert_eq!(a.display(), "zero-sail prep --guest bliss");
-        assert!(!a.needs_python());
-        let p = PrepAction::PythonScript("python scripts/prepare-linux-smoke.py");
-        assert!(p.needs_python());
-        assert_eq!(p.display(), "python scripts/prepare-linux-smoke.py");
+        let p = PrepAction::RustLinuxSmoke;
+        assert_eq!(p.display(), "zero-sail prep linux-smoke");
     }
 
     #[test]

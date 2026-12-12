@@ -1,4 +1,5 @@
 #!/bin/bash
+# Guest-side shell helper: drives adb inside Android, where no Rust toolchain exists.
 # Census battle capture: screencap bracket + head-ordered thread census + SF ring.
 # Usage: bash target/census-cap.sh [prefix] [nfiles]
 ADB="/c/Users/alyss/AppData/Local/Microsoft/WinGet/Packages/Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe/platform-tools/adb.exe"

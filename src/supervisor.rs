@@ -248,8 +248,7 @@ pub struct QemuConfig {
     /// in the screendump dir or a stdin `quit` line (see `park_hold_open`),
     /// then graceful shutdown + verdict. Supervisor-side only.
     pub hold_open: bool,
-    /// Mouse-bridge auto-spawn (`zero-sail bridge`, the Rust port of
-    /// `scripts/mouse-bridge.ps1`; guest touch gestures).
+    /// Mouse-bridge auto-spawn (`zero-sail bridge`; guest touch gestures).
     /// `None` (default) = auto: spawn for windowed runs
     /// (`!headless`), skip headless. `Some(true)` (`--bridge`) forces the
     /// spawn even headless; `Some(false)` (`--no-bridge`) never spawns.
@@ -1299,7 +1298,7 @@ pub fn run_linux_boot(
     for (label, path) in [("kernel", kernel), ("initrd", initrd)] {
         if !path.exists() {
             return Err(format!(
-                "{label} not found: {} (prepare it with: python scripts/prepare-linux-smoke.py)",
+                "{label} not found: {} (prepare it with: zero-sail prep linux-smoke)",
                 path.display()
             )
             .into());
@@ -1656,7 +1655,7 @@ fn format_data_disk(
     for (label, path) in [("kernel", &kernel), ("initrd", &initrd)] {
         if !path.exists() {
             return Err(format!(
-                "formatter guest {label} not found: {} (prepare it with: python scripts/prepare-linux-smoke.py)",
+                "formatter guest {label} not found: {} (prepare it with: zero-sail prep linux-smoke)",
                 path.display()
             )
             .into());
@@ -2697,8 +2696,8 @@ fn bridge_wanted(cfg: &QemuConfig) -> bool {
     }
 }
 
-/// Spawn the guest touch-gesture bridge (`zero-sail bridge`, the Rust port
-/// of `scripts/mouse-bridge.ps1`) alongside QEMU for interactive runs. The
+/// Spawn the guest touch-gesture bridge (`zero-sail bridge`) alongside QEMU
+/// for interactive runs. The
 /// bridge is patient by design (it retries `adb connect` + the guest-size
 /// query for up to 300 s and its pump re-finds the QEMU window), so
 /// spawning it here — right after QEMU — means it goes live the moment the
@@ -4076,8 +4075,8 @@ pub fn run_fgo_test(
     // --- Network syscall trace (strace, 30 s) -------------------------------
     // Decisive stall diagnostic: shows exactly which sockets the game pumps
     // (connect/poll/recv/send patterns) while UnityMain burns CPU. Uses a
-    // host-fetched Alpine strace (images/strace-guest/, see
-    // scripts/prepare-linux-smoke.py cache) run via the musl loader as root
+    // host-fetched Alpine strace (images/strace-guest/, see the linux-smoke
+    // cache) run via the musl loader as root
     // from the serial shell (ptrace needs root; adb shell uid cannot).
     {
         let stc_dir = PathBuf::from("images/strace-guest");

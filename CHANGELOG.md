@@ -22,9 +22,9 @@ release packaging (icon, installer) is planned but undecided; see
   - QEMU supervisor (`src/supervisor.rs`, Phase 1): locate
     `qemu-system-x86_64`, build launch args, dry-run `plan`, and
     `smoke` (QMP check, clean quit).
-  - Tiny Linux boot (`boot-linux`; `scripts/prepare-linux-smoke.py`):
+  - Tiny Linux boot (`boot-linux`; guest prep via `zero-sail prep linux-smoke`):
     PASS is the sentinel marker in the serial log (Phase 2a).
-  - Android boot (`boot-android`; `scripts/prepare-android.py`):
+  - Android boot (`boot-android`; guest prep via `zero-sail prep --guest android-x86`):
     Android-x86 9.0-r2 reaches `sys.boot_completed=1` over adb —
     Rank S (Phase 2b). Recorded findings kept as design constraints:
     `-cpu` stays `qemu64` (`host`/`max` trip a WHPX XSAVE bug), and
@@ -40,8 +40,8 @@ release packaging (icon, installer) is planned but undecided; see
     downloads/caches each guest ISO, sha256-verifies the Bliss pins,
     and extracts kernel/initrd with an in-process ISO9660 reader
     (no tar, no Python); `zero-sail setup` runs it in-process. The
-    legacy `prepare-android.py` / `prepare-bliss.py` stay as
-    reference until the Rust path is verified live.
+    legacy Python prep scripts were removed once the Rust path was
+    verified live.
   - Houdini 9 sideload for Android-x86 9 (the ISO ships a 0-byte
     `/system/lib/libhoudini.so` placeholder): the harness fetches
     `houdini9_y.sfs` and pushes it into the guest before launching
@@ -72,7 +72,7 @@ release packaging (icon, installer) is planned but undecided; see
     the first click inside the window grabs the pointer, Ctrl+Alt+G
     releases, and Android classifies the mouse as a mouse, so
     clicks are taps (live-verified on Bliss 15: guest `BTN_MOUSE`
-    + UI reaction). `scripts/input-probe.ps1` synthesizes
+    + UI reaction). The original PowerShell probe synthesized
     clicks/drags/keys at the SDL window with before/after
     pixel-diff verification.
   - Experimental `--usb-tablet` flag (windowed only, default off;
@@ -89,7 +89,7 @@ release packaging (icon, installer) is planned but undecided; see
     live Bliss 15 testing with the tablet shape booted slowly
     (~11 min vs ~5) and crashed in the drive phase). Unit-tested
     (`args_usb_tablet_flag_adds_xhci_and_tablet_windowed_only`).
-  - Seamless mouse input — `scripts/mouse-bridge.ps1` (2026-12-12,
+  - Seamless mouse input (the original PowerShell bridge, 2026-12-12,
     user-verified): the working input path for FGO's touch-only UI
     (Unity reads `Input.touches`, ignores mouse-source `BTN_MOUSE`).
     A `WH_MOUSE_LL` hook swallows in-window button events (QEMU
@@ -99,8 +99,8 @@ release packaging (icon, installer) is planned but undecided; see
     click-to-focus (in-window clicks only, skipped when already
     focused) — no Ctrl+Alt+G, no title-bar clicking. Verdict +
     usage: [user-guide](docs/user-guide.md), troubleshooting.
-  - Rust input stack (2026-12-12): `scripts/mouse-bridge.ps1` and
-    `scripts/input-probe.ps1` ported to Rust as `zero-sail bridge`
+  - Rust input stack (2026-12-12): the PowerShell bridge and probe were
+    ported to Rust as `zero-sail bridge`
     (`src/bridge.rs`) and `zero-sail input-probe`
     (`src/input_probe.rs`) per the "everything in Rust" directive.
     The bridge keeps the fixed semantics (WH_MOUSE_LL swallow,
@@ -115,20 +115,20 @@ release packaging (icon, installer) is planned but undecided; see
     tap/hold/drag/scroll threshold cases.
   - Remaining host-side scripts in Rust (2026-12-12): `zero-sail
     fps-overlay` (`src/fps_overlay.rs`) folds in the non-GUI core of
-    `scripts/fps-overlay.py` - short-lived QMP session per screendump
+    the original Python overlay - short-lived QMP session per screendump
     (PNG, PPM fallback), SHA-256 frame digests, sliding-window
     changed/distinct/sample rates, dump timings, saturation warning and
     transient-failure backoff. The Tk overlay window, `--integrate`
     click-through panel and `--title-only` title-bar mode are dropped
     (dev-only presentation; the estimate is the useful part).
     `zero-sail prep linux-smoke|strace-guest` (`src/prep.rs`) ports
-    `prepare-linux-smoke.py` (APKINDEX/APK fetch + cache, multi-member
+    the original prep scripts (APKINDEX/APK fetch + cache, multi-member
     gzip/tar extraction, kernel/config/sd_mod.ko, formatter extras,
-    deterministic cpio.gz initramfs) and `prepare-strace-guest.py`
-    (strace/eu-stack collection with in-package symlink resolution).
-    Adds `flate2` + `sha2`; downloads shell out to `curl`. The `.py`
-    files stay in the tree until live verification.
-  - `scripts/parse-anim.py`: SurfaceFlinger `--latency` ring →
+    deterministic cpio.gz initramfs) and strace/eu-stack collection
+    with in-package symlink resolution.
+    Adds `flate2` + `sha2`; downloads shell out to `curl`. The Python
+    originals were removed once the Rust paths were verified.
+  - `parse-anim`: SurfaceFlinger `--latency` ring →
     attack-animation frame intervals + FPS; the metric behind the
     combat-animation finding (attack-animation period-avg 8.83 FPS on
     r5 vs 7.34 FPS same-session baseline r6; tail-medians 13.10 /
@@ -138,11 +138,9 @@ release packaging (icon, installer) is planned but undecided; see
   - The user directive "everything needs to be in Rust": the four
     host-side Python analysis tools are now subcommands of the one
     binary, with the same flags and output formats:
-    `zero-sail measure-fps` (`scripts/measure-fps.py`),
-    `zero-sail watch-boot` (`scripts/watch-boot.py`),
-    `zero-sail parse-anim` (`scripts/parse-anim.py`) and
-    `zero-sail attribute-pcdump` (`scripts/attribute-pcdump.py`).
-    The `.py` originals stay in the tree until verified.
+    `zero-sail measure-fps`, `zero-sail watch-boot`,
+    `zero-sail parse-anim` and `zero-sail attribute-pcdump`.
+    The Python originals were removed once verified.
   - Parity checked against the originals on recorded captures:
     `parse-anim` output is byte-identical for the `sf-loop/a1` and
     `a1b` prefixes; `attribute-pcdump` text and CSV are identical on
@@ -228,7 +226,7 @@ release packaging (icon, installer) is planned but undecided; see
     to file, root `/proc` smaps captures (45 s / drive / late
     labels), and — on Android-x86 only, where the serial shell
     answers — network strace and the `tools/pcdump` SEIZE-based
-    PC/stack sampler. An external `scripts/fps-overlay.py` adds a
+    PC/stack sampler. An external Python overlay added a
     live always-on-top sampled frame-change/FPS analytics overlay
     (distinct-hash rate, dump durations, QMP status) for watching a
     running guest, plus a transparent click-through `--integrate`
@@ -321,6 +319,16 @@ release packaging (icon, installer) is planned but undecided; see
     deferred FGO rule) and ratatui `TestBackend` render/resize tests.
     No test spawns QEMU.
 
+### Removed
+
+- **Superseded host scripts (Rust ports are the only path):** the
+  Python/PowerShell originals were deleted now that their Rust ports
+  are merged and verified: guest prep (Android-x86, Bliss, linux-smoke,
+  strace-guest), the host-side analysis tools (measure-fps, watch-boot,
+  parse-anim, attribute-pcdump, fps-overlay), and the Windows input
+  bridge/probe. `scripts/` keeps only the guest-side shell helpers
+  (`census-cap.sh`, `dso-attr.sh`).
+
 ### Changed
 
 - **Rank terminology**: the milestone scale is named Rank
@@ -347,19 +355,19 @@ release packaging (icon, installer) is planned but undecided; see
   (animation-FPS measurement pending). Disabling WHPX's separate
   security domain is a research-VM-only tradeoff, never a shipped
   default.
-- **Helper-script hardening:** `watch-boot.py` now rejects `adb:`-
+- **Helper-script hardening:** `watch-boot` now rejects `adb:`-
   prefixed stderr as an adbd answer, validates finite
   `--interval`/`--timeout`, and documents exit codes (130 Ctrl-C,
-  argparse 2); `measure-fps.py` marks the
+  argparse 2); `measure-fps` marks the
   excluding-screendump-time FPS "not meaningful" when dump time
   collapses its denominator, warns on mixed PNG/PPM bursts, and
   the distinct-frame figure is described as an optimistic
   sampled-frame rate rather than a strict upper bound.
-- **`attribute-pcdump.py` lookup speedup (2026-12-12):** maps are
+- **`attribute-pcdump` lookup speedup (2026-12-12):** maps are
   sorted once with bisect lookup (first-containing-range semantics
   kept via max-hi prefix maxima), per-module indexes are cached,
   hist tables return their page Counter, and offsets are bucketed
-  by page; `prepare-linux-smoke.py` downloads APKINDEX once per run.
+  by page; the linux-smoke prep downloads APKINDEX once per run.
   ~3x faster on real captures (2.9 s → 1.0 s for two histograms)
   with byte-identical output on all three captures across default,
   `--hist` and custom flags.
@@ -390,7 +398,7 @@ release packaging (icon, installer) is planned but undecided; see
   (`args_respect_sdl_grab_off`,
   `args_vga_gl_windowed_no_grab_is_plain_gl_shape`),
   `plan --window --no-grab` verified.
-- **input-probe.ps1 coordinate + window-match fix (2026-12-12):**
+- **input-probe coordinate + window-match fix (2026-12-12):**
   mouse moves now use `SetCursorPos` (raw screen coordinates)
   instead of SendInput ABSOLUTE normalization — on multi-monitor
   hosts the 0-65535 range maps to the primary monitor, not the
@@ -398,7 +406,7 @@ release packaging (icon, installer) is planned but undecided; see
   position (live-verified: target (896,492) hit (1264,478));
   window matching is now `StartsWith` (title prefix), not
   substring.
-- **`input-probe.ps1` pixel diff in C# (2026-12-12):** the
+- **`input-probe` pixel diff in C# (2026-12-12):** the
   PowerShell loop copied only one row into each buffer but indexed
   every row, so only row 0 could ever count as changed (out-of-range
   `byte[]` reads return null; `null -ne null` is false) — a

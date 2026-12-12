@@ -1,4 +1,5 @@
 #!/bin/bash
+# Guest-side shell helper: drives adb inside Android, where no Rust toolchain exists.
 # UnityMain RIP->DSO attribution during live gameplay.
 # The houdini.md discriminator: is the 1-vCPU peg translator runtime
 # (libhoudini/libtcb), JIT-translated game code (anon rwx arenas), or
@@ -18,4 +19,4 @@ OUT="target/sf-loop/dso-${PID}-$(date +%H%M%S).txt"
 echo "dso-attr: pid=$PID samples=$N delay=${D}ms -> $OUT"
 A shell "/data/local/tmp/stc/pcdump $PID $N $D" > "$OUT" 2>&1
 echo "dso-attr: captured $(grep -c '^SAMPLE ' "$OUT") samples, $(grep -cE '^[0-9a-f]+-[0-9a-f]+ ' "$OUT") map lines"
-python scripts/attribute-pcdump.py "$OUT"
+cargo run --quiet -- attribute-pcdump "$OUT"

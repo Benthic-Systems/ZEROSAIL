@@ -1,4 +1,4 @@
-//! `zero-sail attribute-pcdump` — port of `scripts/attribute-pcdump.py`.
+//! `zero-sail attribute-pcdump` — pcdump RIP→DSO attribution.
 //!
 //! Attributes pcdump `UnityMain` samples (`R64[16]` = RIP) to DSOs via
 //! the maps section pcdump prints first. Buckets: file-backed libs

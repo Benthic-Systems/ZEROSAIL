@@ -1,4 +1,4 @@
-//! `zero-sail parse-anim` — port of `scripts/parse-anim.py`.
+//! `zero-sail parse-anim` — SurfaceFlinger latency-ring parser.
 //!
 //! Parses SurfaceFlinger `--latency` ring captures
 //! (`target/sf-loop/<prefix>-HHMMSS.txt`) into frame-interval stats.

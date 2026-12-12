@@ -21,7 +21,7 @@ Changing any tuple element therefore invalidates existing restores, so:
 - **Phase 1 — cold-boot-only experiments.** Each candidate changes
   exactly one tuple element versus the baseline, with no `--loadvm`
   and no snapshot flags at all. Evidence is the `boot-android` run
-  summary plus the external watcher ([`scripts/watch-boot.py`](../scripts/watch-boot.py)).
+  summary plus the external watcher (`zero-sail watch-boot`).
 - **Phase 2 — exactly one full cold `fgo-test` with the winner.** Only
   the single Phase 1 winner earns a full run, plus fresh snapshots
   captured under the new tuple (below). A boot-time win that does not
@@ -68,17 +68,17 @@ same persistent data disk (see [Risks](#risks-and-notes) — never two
 guests at once). Two terminals:
 
 Terminal A — the watcher, started **just before** launching QEMU,
-because its elapsed clock starts at script start
-([watch-boot.py](../scripts/watch-boot.py)):
+because its elapsed clock starts at command start
+(`zero-sail watch-boot`):
 
 ```bash
-python scripts/watch-boot.py --addr 127.0.0.1:5555 --interval 5 --timeout 900
+cargo run --quiet -- watch-boot --addr 127.0.0.1:5555 --interval 5 --timeout 900
 ```
 
 (Add `--adb <path>` if `adb` is not on `PATH`. The watcher prints the
 first-adbd-answer and `boot_completed=1` lines with elapsed seconds,
 exits 0 on boot, 2 on its own overall timeout, 1 if adb cannot be
-found, and 130 on Ctrl-C; argparse validation errors also exit 2.)
+found, and 130 on Ctrl-C; flag validation errors also exit 2.)
 
 Terminal B — the experiment itself, in the baseline shape with exactly
 one element changed (full commands in the matrix below). Baseline
@@ -378,7 +378,7 @@ append `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no
 `target/handoff-bridge-fps.md` "Current state"). Rings:
 `scripts/census-cap.sh` (pre/post screencaps + head-ordered `top -H`
 census + SF `--latency` BLAST ring, ~5–6 s cadence), parsed with
-`scripts/parse-anim.py`. Caveats: ~42% of raw >50 ms ring "spikes" are
+`zero-sail parse-anim`. Caveats: ~42% of raw >50 ms ring "spikes" are
 recaptures of the same frame (dedupe before quoting totals), and the
 quoted dwell median is a tail statistic — both in
 [diagnostics.md](diagnostics.md). Per-file medians shift ±1 ms between
@@ -440,7 +440,7 @@ were commissioned 2026-12-12 (research handoff Task 3).
   actual DRM device (P4).
 - **`dumpsys gfxinfo` as FPS evidence** — locally established
   undercount of Unity's surface (see
-  [diagnostics.md](diagnostics.md)); use `scripts/measure-fps.py`
+  [diagnostics.md](diagnostics.md)); use `zero-sail measure-fps`
   bursts on animated screens only.
 - **`-force-gfx-direct` for combat FPS** — tested 2026-12-12 (ring
   `e5d`): no gain (34.9 vs 35.7 ms med-of-med), attack worst-frame worse

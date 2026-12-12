@@ -1,5 +1,4 @@
-//! Host-side input probe (`zero-sail input-probe`), the Rust port of
-//! `scripts/input-probe.ps1` (kept in the tree until live verification).
+//! Host-side input probe (`zero-sail input-probe`).
 //!
 //! Finds the QEMU window by title prefix, restores/focuses it, synthesizes
 //! mouse clicks/drags and key presses via `SendInput`, and captures
@@ -271,8 +270,7 @@ pub fn run(args: &[String]) -> ExitCode {
     {
         let _ = &opts;
         eprintln!(
-            "input-probe: window capture/injection is Windows-only; \
-             scripts/input-probe.ps1 is superseded by this subcommand"
+            "input-probe: window capture/injection is Windows-only"
         );
         ExitCode::FAILURE
     }

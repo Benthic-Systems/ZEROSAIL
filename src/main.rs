@@ -44,7 +44,7 @@ USAGE:
                              the success marker to the serial log (Phase 2a).
                              Defaults: images/vmlinuz-virt,
                              images/initramfs-busybox.cpio.gz (prepare with
-                             `python scripts/prepare-linux-smoke.py`)
+                             `zero-sail prep linux-smoke`)
   zero-sail boot-android [--timeout SECS] [--kernel P] [--initrd P]
                              [--cdrom P] [--disk P] [--serial-log P]
                              [--screendump P] [--serial-port N] [--append S] [--adb-port N] [--qmp-port N]
@@ -155,8 +155,7 @@ USAGE:
                              to images/launcher-settings.json.
   zero-sail prep [--guest NAME] [--version 15|16] [--force]
                              Download/verify/extract guest images into
-                             images/ (Rust port of prepare-android.py /
-                             prepare-bliss.py; no Python needed).
+                             images/ (Rust prep; no Python needed).
                              Guests: android-x86 (default) | bliss | bliss16.
                              Reuses an existing ISO unless --force (or a
                              size mismatch); Bliss ISOs are sha256-verified.
@@ -202,7 +201,7 @@ USAGE:
   zero-sail checkpoint --help  Usage for the checkpoint actions.
   zero-sail bridge [--title-pattern P] [--adb P] [--adb-serial S] [--dry-run]
                              Seamless mouse->touch bridge for the QEMU window
-                             (Rust port of scripts/mouse-bridge.ps1; Windows
+                             (Rust bridge; Windows
                              only): a WH_MOUSE_LL hook swallows in-window
                              clicks/wheel, maps client->guest pixels via
                              `wm size`, and injects adb tap/swipe gestures
@@ -210,23 +209,19 @@ USAGE:
                              runs unless --no-bridge.
   zero-sail input-probe [--title-pattern P] [--timeout SECS] [--actions A]
                              [--out-dir D] [--list-windows] [--no-screenshots]
-                             Host-side window input probe (Rust port of
-                             scripts/input-probe.ps1; Windows only): finds and
+                             Host-side window input probe (Rust; Windows only): finds and
                              focuses the QEMU window, synthesizes
                              click/drag/key at client coordinates, and reports
                              full-frame pixel diffs for each action.
   zero-sail fps-overlay [--port N] [--interval SECS] [--window-seconds SECS]
                              [--out DIR] [--duration SECS]
                              Sampled frame-change FPS estimate for a running
-                             guest over QMP (Rust port of the non-GUI core of
-                             scripts/fps-overlay.py): short-lived QMP session
+                             guest over QMP (Rust; short-lived QMP session
                              per screendump (PNG, PPM fallback), SHA-256 frame
                              digests, sliding-window changed/distinct/sample
                              rates, dump timings and saturation warning.
   zero-sail prep <linux-smoke|strace-guest> [--force]
-                             Host-side guest preparation (Rust ports of
-                             scripts/prepare-linux-smoke.py and
-                             scripts/prepare-strace-guest.py): linux-smoke
+                             Host-side guest preparation (Rust): linux-smoke
                              fetches the Alpine linux-virt kernel APK + BusyBox
                              and builds images/initramfs-busybox.cpio.gz (also
                              the one-shot data-disk formatter); strace-guest

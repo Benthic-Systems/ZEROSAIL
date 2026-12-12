@@ -1,8 +1,7 @@
 //! `zero-sail fps-overlay`: sampled frame-change FPS estimate for a running
-//! guest, the Rust port of the non-GUI core of `scripts/fps-overlay.py`
-//! (kept in the tree until live verification).
+//! guest.
 //!
-//! Kept from the Python overlay: the QMP sampler (one short-lived
+//! Kept from the original Python overlay: the QMP sampler (one short-lived
 //! connection per dump: connect -> `qmp_capabilities` -> `screendump` with
 //! PNG and PPM fallback -> `query-status` -> disconnect, so a concurrent
 //! supervisor screendump is not starved), SHA-256 frame digests, the

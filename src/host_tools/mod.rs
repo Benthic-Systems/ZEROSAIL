@@ -1,13 +1,12 @@
-//! Host-side analysis tools, ported from `scripts/*.py` so the whole
-//! host workflow is one Rust binary (the user directive: "everything
-//! needs to be in Rust").
+//! Host-side analysis tools: the whole host workflow is one Rust binary
+//! (the user directive: "everything needs to be in Rust").
 //!
-//! | Subcommand | Python original | What it does |
-//! |---|---|---|
-//! | `measure-fps` | `scripts/measure-fps.py` | QMP screendump burst, SHA-256 frame hashes, sampled-FPS summary |
-//! | `watch-boot` | `scripts/watch-boot.py` | poll adb `getprop sys.boot_completed` until boot or timeout |
-//! | `parse-anim` | `scripts/parse-anim.py` | SurfaceFlinger `--latency` ring captures → frame-interval/FPS stats |
-//! | `attribute-pcdump` | `scripts/attribute-pcdump.py` | pcdump RIP attribution to DSOs + hot-region histograms |
+//! | Subcommand | What it does |
+//! |---|---|
+//! | `measure-fps` | QMP screendump burst, SHA-256 frame hashes, sampled-FPS summary |
+//! | `watch-boot` | poll adb `getprop sys.boot_completed` until boot or timeout |
+//! | `parse-anim` | SurfaceFlinger `--latency` ring captures → frame-interval/FPS stats |
+//! | `attribute-pcdump` | pcdump RIP attribution to DSOs + hot-region histograms |
 //!
 //! The guest-side shell helpers (`scripts/census-cap.sh`,
 //! `scripts/dso-attr.sh`) stay shell: they run inside Android, where no

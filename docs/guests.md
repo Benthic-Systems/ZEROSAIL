@@ -69,12 +69,8 @@ same path in-process when guest files are missing.
   ISO (size and SHA-256 pinned), extracts `kernel` + `initrd.img`.
 - Bliss 16.9.7: `zero-sail prep --guest bliss16` (or `--version 16`)
   — same flow for the 16.9.7 ISO.
-- The original `scripts/prepare-android.py` / `prepare-bliss.py`
-  remain in the tree as reference until the Rust path is verified
-  live; they are no longer invoked by `zero-sail setup`.
 - All guests: a blank data disk additionally needs the formatter
-  guest from `cargo run -- prep linux-smoke` (Rust;
-  `scripts/prepare-linux-smoke.py` is superseded), invoked
+  guest from `cargo run -- prep linux-smoke` (Rust), invoked
   automatically by the supervisor on first boot (architecture.md).
 
 ## Accel / CPU constraints

@@ -1,9 +1,7 @@
-//! Guest-image preparation, ported from `scripts/prepare-android.py`,
-//! `scripts/prepare-bliss.py`, `scripts/prepare-linux-smoke.py` and
-//! `scripts/prepare-strace-guest.py` (the Python scripts stay in the tree
-//! until live verification) so first-run prep no longer needs Python.
+//! Guest-image preparation so first-run prep no longer needs Python.
 //!
-//! ISO flows (`prep [--guest ...]`), what the scripts did, kept identical:
+//! ISO flows (`prep [--guest ...]`), what the original host scripts did,
+//! kept identical:
 //! - download the guest ISO into `images/` (SourceForge; Houdini 9 sfs
 //!   for Android-x86),
 //! - reuse an already-downloaded file when its size matches, re-download
@@ -13,7 +11,7 @@
 //! - extract `kernel` + `initrd.img` from the ISO root into
 //!   `images/<guest>/` for the direct-kernel boot layout.
 //!
-//! The one implementation change: the Python scripts shelled out to
+//! The one implementation change: the original scripts shelled out to
 //! `tar` for ISO9660 extraction; here a minimal ISO9660 reader does it
 //! in-process (no external tar, no Python). Only the primary volume
 //! descriptor is read (no Joliet/Rock Ridge): the root entries are
@@ -33,8 +31,8 @@
 //! Downloads go through the reqwest client below (no external downloader);
 //! everything else - gzip member iteration, tar parsing, APK member
 //! extraction, cpio newc generation, gzip compression, SHA-256 - is Rust.
-//! Caching matches the Python scripts: `images/cache/` is reused unless
-//! `--force` (linux-smoke only; the strace script had no --force).
+//! Caching matches the originals: `images/cache/` is reused unless
+//! `--force` (linux-smoke only; the strace flow had no --force).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -51,8 +49,7 @@ use crate::hashing::sha256_short;
 // Pinned specs (mirrors the two ISO scripts)
 // ---------------------------------------------------------------------
 
-/// Android-x86 9.0-r2 ISO (SourceForge), same URL as
-/// `scripts/prepare-android.py`.
+/// Android-x86 9.0-r2 ISO (SourceForge), the same pinned URL as before.
 pub(crate) const ANDROID_ISO_URL: &str =
     "https://downloads.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso";
 pub(crate) const ANDROID_ISO_NAME: &str = "android-x86_64-9.0-r2.iso";
@@ -69,7 +66,7 @@ pub(crate) const HOUDINI_SIZE: u64 = 42_778_624;
 
 /// One ISO variant: where it downloads from, what it is called, its
 /// pinned size/sha256, and the `images/<subdir>/` the kernel+initrd land
-/// in. Mirrors `VARIANTS` in `scripts/prepare-bliss.py` and the Android
+/// in. Mirrors the Bliss `VARIANTS` table and the Android
 /// constants above.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IsoSpec {
@@ -96,7 +93,7 @@ pub(crate) fn android_spec() -> IsoSpec {
 }
 
 /// BlissOS variant by major version ("15" default, "16"), same table as
-/// `VARIANTS` in `scripts/prepare-bliss.py`.
+/// the original `VARIANTS`.
 pub(crate) fn bliss_variant(version: &str) -> Option<IsoSpec> {
     match version {
         "15" => Some(IsoSpec {
@@ -141,7 +138,7 @@ pub(crate) fn guest_paths(spec: &IsoSpec) -> GuestPaths {
 }
 
 // ---------------------------------------------------------------------
-// linux-smoke / strace-guest pinned specs (mirrors the two Python scripts)
+// linux-smoke / strace-guest pinned specs (mirrors the originals)
 // ---------------------------------------------------------------------
 
 pub const ALPINE_REPO: &str = "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64";
@@ -1152,7 +1149,7 @@ fn ensure_kernel_initrd(spec: &IsoSpec, iso: &Path) -> Result<GuestPaths, String
     Ok(paths)
 }
 
-/// `scripts/prepare-android.py`: ISO by size, extract kernel/initrd, then
+/// Android prep: ISO by size, extract kernel/initrd, then
 /// fetch the Houdini 9 sfs (size-checked with a warning, not fatal).
 pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
     println!("preparing Android-x86 9.0-r2 guest ...");
@@ -1190,7 +1187,7 @@ pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// `scripts/prepare-bliss.py`: ISO by size + pinned sha256, extract
+/// Bliss prep: ISO by size + pinned sha256, extract
 /// kernel/initrd into the variant's `images/<subdir>/`.
 pub(crate) fn prepare_bliss(spec: &IsoSpec, force: bool) -> Result<(), String> {
     println!("preparing BlissOS ({}) guest ...", spec.guest);
@@ -1208,7 +1205,7 @@ pub(crate) fn prepare_bliss(spec: &IsoSpec, force: bool) -> Result<(), String> {
 }
 
 /// Dispatch by guest profile; `version` only applies to the Bliss family
-/// (like `prepare-bliss.py --version`). `bliss16` defaults to version 16.
+/// (like the old `--version` flag). `bliss16` defaults to version 16.
 pub(crate) fn prepare(guest: &str, version: Option<&str>, force: bool) -> Result<(), String> {
     match guest {
         "android-x86" => prepare_android(force),
@@ -1228,7 +1225,7 @@ pub(crate) fn prepare(guest: &str, version: Option<&str>, force: bool) -> Result
 // linux-smoke / strace-guest flows
 // ---------------------------------------------------------------------
 
-/// `prep linux-smoke [--force]`: full parity with prepare-linux-smoke.py.
+/// `prep linux-smoke [--force]`: the only linux-smoke prep path.
 pub fn run_linux_smoke(force: bool) -> Result<(), String> {
     fs::create_dir_all("images/cache").map_err(|e| format!("create images/cache: {e}"))?;
     let mut ctx = PrepCtx::new(force);
@@ -1289,7 +1286,7 @@ pub fn run_linux_smoke(force: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// `prep strace-guest`: full parity with prepare-strace-guest.py.
+/// `prep strace-guest`: the only strace-guest prep path.
 pub fn run_strace_guest() -> Result<(), String> {
     let cache = PathBuf::from("images/cache");
     let outdir = PathBuf::from("images/strace-guest");
