@@ -23,6 +23,11 @@ codegen-units = 16
 crossterm = "=0.28.1"
 ratatui = "=0.29.0"
 
+# Additive graphical launcher (`zero-sail gui`): egui widgets on eframe's
+# glow backend. Version pinned to the egui/eframe pair already present in
+# the local registry cache (0.29.1).
+eframe = "=0.29.1"
+
 # Guest-prep and FPS-overlay support: gzip member iteration / initramfs
 # compression (flate2) and frame/apk file digests (sha2). Both were already
 # in the dependency graph's registry cache; no networking crate is added.

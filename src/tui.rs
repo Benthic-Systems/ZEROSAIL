@@ -45,11 +45,13 @@ use crate::supervisor::{self, AndroidSession, QemuConfig};
 use crate::{guest_profile, profile_base_config, SW_RENDER_APPEND_EXTRA, VIRGL_APPEND_EXTRA};
 
 /// Default JSON settings file (cwd-relative like every `images/...`
-/// path; `--config PATH` overrides it).
-const DEFAULT_CONFIG_PATH: &str = "images/launcher-settings.json";
+/// path; `--config PATH` overrides it). Shared with the GUI launcher,
+/// which edits the same settings file.
+pub(crate) const DEFAULT_CONFIG_PATH: &str = "images/launcher-settings.json";
 
 /// Serial log written by the Android launch shape (`profile_base_config`).
-const SERIAL_LOG_PATH: &str = "images/android-boot.log";
+/// Shared with the GUI launcher's log pane.
+pub(crate) const SERIAL_LOG_PATH: &str = "images/android-boot.log";
 
 /// adb host-forward port of the Android launch shape.
 const ADB_PORT: u16 = 5555;
@@ -123,7 +125,7 @@ impl Default for Renderer {
 }
 
 impl Renderer {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Software => "software",
             Self::Virgl => "virgl",
@@ -154,7 +156,7 @@ impl Default for VideoMode {
 }
 
 impl VideoMode {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Window => "window",
             Self::Headless => "headless",
@@ -177,6 +179,10 @@ impl VideoMode {
 pub(crate) struct ProfileSettings {
     pub(crate) memory_mb: u32,
     pub(crate) smp: u32,
+    /// QEMU accelerator override; `None` keeps the probe recommendation
+    /// from the profile launch shape. Edited by the GUI launcher (the
+    /// TUI keeps its fixed field list and simply round-trips it).
+    pub(crate) accel: Option<String>,
     pub(crate) cpu: Option<String>,
     pub(crate) renderer: Renderer,
     pub(crate) video: VideoMode,
@@ -189,6 +195,7 @@ impl Default for ProfileSettings {
         Self {
             memory_mb: 8192,
             smp: 4,
+            accel: None,
             cpu: None,
             renderer: Renderer::default(),
             video: VideoMode::default(),
@@ -224,7 +231,7 @@ impl LauncherSettings {
         s
     }
 
-    fn entry_mut(&mut self, name: &str) -> &mut ProfileSettings {
+    pub(crate) fn entry_mut(&mut self, name: &str) -> &mut ProfileSettings {
         self.profiles.entry(name.to_string()).or_default()
     }
 
@@ -264,6 +271,11 @@ impl LauncherSettings {
 pub(crate) fn apply_settings(cfg: &mut QemuConfig, s: &ProfileSettings) {
     cfg.memory_mb = s.memory_mb;
     cfg.smp = s.smp;
+    if let Some(accel) = &s.accel {
+        if !accel.trim().is_empty() {
+            cfg.accel = accel.clone();
+        }
+    }
     if let Some(cpu) = &s.cpu {
         if !cpu.trim().is_empty() {
             cfg.cpu = Some(cpu.clone());
@@ -1640,7 +1652,7 @@ pub fn run_play(args: &[String]) -> ExitCode {
     }
 }
 
-fn profile_views() -> Vec<ProfileView> {
+pub(crate) fn profile_views() -> Vec<ProfileView> {
     let (fgo_ready, fgo_detail) = fgo_readiness();
     launcher::PROFILE_NAMES
         .iter()
