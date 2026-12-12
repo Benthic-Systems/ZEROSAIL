@@ -1951,7 +1951,7 @@ impl AndroidSession {
                 Some(p) if p.exists() => {}
                 Some(p) => {
                     return Err(format!(
-                        "{label} not found: {} (prepare it with: python scripts/prepare-android.py)",
+                        "{label} not found: {} (prepare it with: zero-sail prep --guest <guest>)",
                         p.display()
                     )
                     .into())
@@ -2285,12 +2285,12 @@ impl AndroidSession {
     /// the real file there lets its next loop iteration (~30 s cadence)
     /// mount it into `/system/lib/arm` and bind-mount it over the
     /// placeholder. No-op (with a step note) if the local file is absent —
-    /// fetch it with `python scripts/prepare-android.py`.
+    /// fetch it with `zero-sail prep --guest android-x86`.
     pub fn push_houdini_if_present(&mut self) {
         let local = PathBuf::from("images/houdini9_y.sfs");
         if !local.exists() {
             self.steps.push(format!(
-                "houdini sfs not found at {} (run: python scripts/prepare-android.py); skipping push",
+                "houdini sfs not found at {} (run: zero-sail prep --guest android-x86); skipping push",
                 local.display()
             ));
             return;

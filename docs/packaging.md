@@ -41,15 +41,15 @@ steps that no delivery mechanism can automate anyway (below).
   then the WinGet Platform-Tools dir under
   `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.PlatformTools*\platform-tools\`
   — see [development.md environment variables](development.md#environment-variables).
-- **Python prep scripts are host-side only.** `scripts/prepare-*.py`
-  download/verify/extract guest images into `images/`; they are not
-  embedded in `zero-sail.exe`
-  ([development.md repo layout](development.md#repo-layout); prep
-  script details in [guests.md](guests.md#prep-scripts-host-side-into-images)).
-  Prep invocation is built (2026-12-12): `zero-sail setup` offers to
-  run the profile's prep script via python (streamed; auto-accepted
-  with `--yes`) — but the script itself still runs on the host, so a
-  zip therefore still needs Python for first-run guest prep.
+- **Guest prep is in the exe (Rust).** `zero-sail prep` (src/prep.rs)
+  downloads/verifies/extracts the Android-x86 and Bliss guest images
+  into `images/`; `zero-sail setup` runs it in-process (auto-accepted
+  with `--yes`), so a release zip needs no Python for first-run
+  Android-x86/Bliss prep. The old `scripts/prepare-android.py` /
+  `prepare-bliss.py` stay in the tree as reference until the Rust path
+  is verified live. The formatter guest still comes from
+  `scripts/prepare-linux-smoke.py` (a Python helper), see
+  [guests.md](guests.md#prep-host-side-into-images).
 - **`images/` paths are working-directory-relative in code.** Guest
   kernel/initrd/ISO/data-disk paths are `PathBuf::from("images/...")`
   in `src/main.rs`/`src/supervisor.rs`, not anchored to the exe's
@@ -145,8 +145,10 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
    ├─ docs/            (user-guide, guests, snapshots, troubleshooting,
    │                    faq, development, diagnostics, architecture,
    │                    compatibility, optimization, packaging — text only)
-   ├─ scripts/         (prepare-linux-smoke.py, prepare-android.py,
-   │                    prepare-bliss.py, prepare-strace-guest.py)
+   ├─ scripts/         (optional reference helpers: prepare-linux-smoke.py,
+   │                    prepare-android.py, prepare-bliss.py,
+   │                    prepare-strace-guest.py — Android/Bliss prep
+   │                    ships inside the exe as `zero-sail prep`)
    └─ images/
       └─ README.txt    (placeholder shipped in the zip; see below)
 ```
@@ -190,8 +192,9 @@ prereq checks with the install pointers (QEMU, adb; `HypervisorPlatform`
 probed read-only via the CPUID hypervisor bit, because
 `Get-WindowsOptionalFeature` fails unelevated — the wizard then prints
 the elevated check/enable commands and the user-guide pointer),
-profile-aware guest-file checks with an offer to run the prep script
-via python (streamed), the FGO splits check with `.xapk` extraction
+profile-aware guest-file checks with an offer to run `zero-sail prep`
+in-process (Rust; no Python for Android-x86/Bliss), the FGO splits
+check with `.xapk` extraction
 guidance, and the exact next `fgo-test` command. Every step is
 non-interactive via `--guest`/`--apk-dir`/`--yes` (or a non-terminal
 stdin) for CI; `--memory` does not suppress prompts.
@@ -221,13 +224,12 @@ Current failures are raw errors, and ordering can mislead:
   and the run continues without its PASS signal ([user-guide §1](user-guide.md#android-platform-tools-adb)
   documents the WinGet install and the `locate_adb()` search order).
 - **Missing guest images:** kernel/initrd/ISO errors name the missing
-  file and a prep command — but for Android boots the hint is
-  hardcoded to `python scripts/prepare-android.py` even for Bliss
-  profiles, whose files come from `prepare-bliss.py`
-  ([guests.md prep scripts](guests.md#prep-scripts-host-side-into-images)).
+  file and a prep command. The Rust prep port made the setup hints
+  profile-aware (`zero-sail prep --guest …`); the supervisor's boot
+  path hints are unchanged
+  ([guests.md prep](guests.md#prep-host-side-into-images)).
   The file check also runs before QEMU location on that path, so a
-  missing guest can mask a missing QEMU. Profile-aware hints are a
-  first-run gap worth fixing in code later (out of scope here).
+  missing guest can mask a missing QEMU.
 - **HypervisorPlatform:** `probe` only notes the elevated check
   command when a hypervisor is already present; nothing checks the
   feature state or prints the enable command + possible reboot at the
@@ -256,10 +258,8 @@ every check, accumulates the failures, and ends by printing the next
    works; reboot, then rerun". Never attempt silent elevation.
 5. **Guest profile files:** for the selected profile, list each
    missing kernel/initrd/ISO with its *profile-correct* prep command
-   (`prepare-android.py`, or `prepare-bliss.py` /
-   `prepare-bliss.py --version 16`). (Optionally later:
-   offer to run the prep script — needs Python and subprocess
-   plumbing the exe does not have today; not v1.)
+   (`zero-sail prep --guest android-x86|bliss|bliss16`), and offer to
+   run it in-process (Rust; no Python needed).
 6. **FGO splits:** if the apk dir has no splits, print where to
    extract *your own* splits. `setup` defaults `--apk-dir` to
    `images/fgo/arm64_v8a` for every guest; `fgo-test` defaults to
@@ -341,11 +341,14 @@ document.
   **(recommended) decide before any installer/winget work**; until
   then document "run from the extracted folder". Exe-anchoring is a
   code change, out of scope for packaging docs.
-- **Prep-script automation** (exe invoking `scripts/prepare-*.py`,
-  needing Python) — **(recommended) print the exact command and exit
-  for v1**; automation later if the console wizard earns it.
-  *Status: shipped beyond v1 — `setup` prints the command and offers
-  to run it via python (streamed); `--yes` auto-accepts.*
+- **Prep automation** (exe preparing guest images) — **(recommended)
+  print the exact command and exit for v1**; automation later if the
+  console wizard earns it.
+  *Status: shipped beyond v1 and now in Rust — `zero-sail prep`
+  (src/prep.rs) ports prepare-android/prepare-bliss; `setup` offers to
+  run it in-process and `--yes` auto-accepts. Python is no longer
+  needed for Android-x86/Bliss prep; the formatter guest helper is
+  still a Python script.*
 - **winget submission** — **(recommended) defer** until tagged
   releases exist and a maintainer owns per-version manifest upkeep (§1c).
 

@@ -42,8 +42,8 @@ How ARM APKs run on each x86 guest differs per profile:
 
 | Guest | ARM bridge | Notes |
 |---|---|---|
-| Android-x86 9.0-r2 | None bundled — Houdini 9 sideload | The ISO's `/system/lib/libhoudini.so` is a 0-byte placeholder; the guest `enable_nativebridge` service loops mounting `houdini9_y.sfs` from `/data/media/0/arm/`. `scripts/prepare-android.py` fetches that sfs and the harness pushes it into the guest before launching ARM apps (`push_houdini_if_present` in `supervisor.rs`). |
-| Bliss 15.9.2 | Houdini in-system | Bliss ships Houdini + libnb under `/system`, so no sideload is needed (per `scripts/prepare-bliss.py`). |
+| Android-x86 9.0-r2 | None bundled — Houdini 9 sideload | The ISO's `/system/lib/libhoudini.so` is a 0-byte placeholder; the guest `enable_nativebridge` service loops mounting `houdini9_y.sfs` from `/data/media/0/arm/`. `zero-sail prep --guest android-x86` fetches that sfs and the harness pushes it into the guest before launching ARM apps (`push_houdini_if_present` in `supervisor.rs`). |
+| Bliss 15.9.2 | Houdini in-system | Bliss ships Houdini + libnb under `/system`, so no sideload is needed (per `zero-sail prep --guest bliss`). |
 | Bliss 16.9.7 | `libndk_translation` | Not Houdini; see the accel constraint below and [README Phase 4](../README.md#phase-4-results-so-far). |
 
 > **Houdini blob expiry (2028-02-01).** A user-supplied Houdini 14 blob
@@ -54,20 +54,28 @@ How ARM APKs run on each x86 guest differs per profile:
 > renew the license or use a newer licensed build - do not patch the
 > blob to bypass the expiry.
 
-## Prep scripts (host-side, into `images/`)
+## Prep (host-side, into `images/`)
 
-- Android-x86 9.0-r2: `python scripts/prepare-android.py` — downloads
-  the official ISO (SourceForge), extracts `kernel` + `initrd.img`,
-  and fetches the Houdini 9 sfs. Re-running reuses the ISO unless
-  `--force` is given.
-- Bliss 15.9.2: `python scripts/prepare-bliss.py` — downloads the
-  Gapps ISO (size and SHA-256 pinned in the script), extracts
-  `kernel` + `initrd.img`.
-- Bliss 16.9.7: `python scripts/prepare-bliss.py --version 16` — same
-  flow for the 16.9.7 ISO.
+The Android-x86/Bliss prep is Rust (`src/prep.rs`, `zero-sail prep`),
+so no Python is needed for those guests. `zero-sail setup` runs the
+same path in-process when guest files are missing.
+
+- Android-x86 9.0-r2: `zero-sail prep --guest android-x86` —
+  downloads the official ISO (SourceForge), extracts `kernel` +
+  `initrd.img` (in-process ISO9660 reader), and fetches the Houdini 9
+  sfs. Re-running reuses the ISO unless `--force` is given (or its
+  size does not match).
+- Bliss 15.9.2: `zero-sail prep --guest bliss` — downloads the Gapps
+  ISO (size and SHA-256 pinned), extracts `kernel` + `initrd.img`.
+- Bliss 16.9.7: `zero-sail prep --guest bliss16` (or `--version 16`)
+  — same flow for the 16.9.7 ISO.
+- The original `scripts/prepare-android.py` / `prepare-bliss.py`
+  remain in the tree as reference until the Rust path is verified
+  live; they are no longer invoked by `zero-sail setup`.
 - All guests: a blank data disk additionally needs the formatter
-  guest from `python scripts/prepare-linux-smoke.py`, invoked
-  automatically by the supervisor on first boot (architecture.md).
+  guest from `python scripts/prepare-linux-smoke.py` (still a Python
+  helper), invoked automatically by the supervisor on first boot
+  (architecture.md).
 
 ## Accel / CPU constraints
 

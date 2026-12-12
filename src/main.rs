@@ -12,6 +12,7 @@
 //! `probe` runs.
 
 mod launcher;
+mod prep;
 mod probe;
 mod supervisor;
 mod tui;
@@ -51,9 +52,9 @@ USAGE:
                              (QMP screendump captured either way).
                              Defaults: images/android-x86/{kernel,initrd.img},
                              images/android-x86_64-9.0-r2.iso (prepare with
-                             `python scripts/prepare-android.py`).
+                             `zero-sail prep --guest android-x86`).
                              `--guest bliss` boots BlissOS 15 (prepare with
-                             `python scripts/prepare-bliss.py`); its default
+                             `zero-sail prep --guest bliss`); its default
                              `-cpu` is the enriched SSE4/POPCNT/AES/PCLMULQDQ
                              `qemu64` string Bliss 15's Houdini64 requires
                              (bare `qemu64` dies instantly in its CPU-feature
@@ -147,20 +148,27 @@ USAGE:
                              save/list/restore/delete disk checkpoints,
                              and tail the serial log. --config defaults
                              to images/launcher-settings.json.
+  zero-sail prep [--guest NAME] [--version 15|16] [--force]
+                             Download/verify/extract guest images into
+                             images/ (Rust port of prepare-android.py /
+                             prepare-bliss.py; no Python needed).
+                             Guests: android-x86 (default) | bliss | bliss16.
+                             Reuses an existing ISO unless --force (or a
+                             size mismatch); Bliss ISOs are sha256-verified.
   zero-sail setup [--guest NAME] [--apk-dir DIR] [--memory MB] [--yes]
                              First-run wizard (Phase 5): check QEMU, adb and
                              the HypervisorPlatform feature (each missing
                              item prints its install pointer), the chosen
                              guest profile's kernel/initrd/ISO (offering to
-                             run the profile's prepare-*.py via python),
-                             and the FGO splits dir, then print the exact
-                             fgo-test command to run next. Guests:
+                             run `zero-sail prep` in-process), and the FGO
+                             splits dir, then print the exact fgo-test
+                             command to run next. Guests:
                              android-x86 (default) | bliss | bliss16;
                              default apk-dir images/fgo/arm64_v8a.
                              Non-interactive for CI: --guest/--apk-dir/
                              --yes (or a non-terminal stdin) suppress all
                              prompts; --yes also accepts running the prep
-                             script when guest files are missing.
+                             when guest files are missing.
   zero-sail checkpoint save --profile P --name N
                              Disk-file checkpoint under images/checkpoints/
                              (savevm is WHPX-blocked, so checkpoints are
@@ -438,8 +446,9 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
 /// profiles add the software-rendering `nomodeset HWACCEL=0` append extra
 /// since the default HWC wants a real GPU; `bliss` additionally has an
 /// in-system ARM bridge (no Houdini sideload needed). Prep per the usage
-/// text: `prepare-android.py` for android-x86, `prepare-bliss.py` for
-/// Bliss. `bliss` additionally defaults `-cpu` to the enriched SSE
+/// text: `zero-sail prep --guest android-x86` for android-x86,
+/// `zero-sail prep --guest bliss|bliss16` for Bliss. `bliss` additionally
+/// defaults `-cpu` to the enriched SSE
 /// `qemu64` string in `BLISS_CPU_DEFAULT` (its in-system Houdini64 CPU-
 /// feature gate); the other profiles keep the bare `qemu64` seed.
 /// The `setup` wizard (`launcher`) reuses this profile for its file
@@ -448,9 +457,10 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
 pub(crate) struct GuestProfile {
     /// Profile name as typed on `--guest` ("android-x86"/"bliss"/"bliss16").
     pub(crate) name: &'static str,
-    /// Host-side prep command that fetches this profile's kernel/initrd/
-    /// ISO into `images/` (what `zero-sail setup` offers to run; see
-    /// docs/guests.md prep scripts).
+    /// Rust prep command that fetches this profile's kernel/initrd/ISO
+    /// into `images/` (what `zero-sail setup` offers to run in-process;
+    /// see docs/guests.md prep). The `.py` scripts remain as reference
+    /// until the Rust path is verified live.
     pub(crate) prepare_command: &'static str,
     /// Direct-boot kernel path (`-kernel`).
     pub(crate) kernel: PathBuf,
@@ -517,7 +527,7 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
     match name {
         "bliss16" => GuestProfile {
             name: "bliss16",
-            prepare_command: "python scripts/prepare-bliss.py --version 16",
+            prepare_command: "zero-sail prep --guest bliss16",
             kernel: PathBuf::from("images/bliss16/kernel"),
             initrd: PathBuf::from("images/bliss16/initrd.img"),
             cdrom: PathBuf::from("images/bliss16-v16.9.7.iso"),
@@ -527,7 +537,7 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
         },
         "bliss" => GuestProfile {
             name: "bliss",
-            prepare_command: "python scripts/prepare-bliss.py",
+            prepare_command: "zero-sail prep --guest bliss",
             kernel: PathBuf::from("images/bliss/kernel"),
             initrd: PathBuf::from("images/bliss/initrd.img"),
             cdrom: PathBuf::from("images/bliss-v15.9.2.iso"),
@@ -537,7 +547,7 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
         },
         _ => GuestProfile {
             name: "android-x86",
-            prepare_command: "python scripts/prepare-android.py",
+            prepare_command: "zero-sail prep --guest android-x86",
             kernel: PathBuf::from("images/android-x86/kernel"),
             initrd: PathBuf::from("images/android-x86/initrd.img"),
             cdrom: PathBuf::from("images/android-x86_64-9.0-r2.iso"),
@@ -995,6 +1005,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "prep" => prep::run_prep(&args),
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
         "play" => tui::run_play(&args),

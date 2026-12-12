@@ -5,8 +5,8 @@
 //! `setup` walks a new user through the first-run steps — prerequisite
 //! checks (QEMU via `supervisor::locate_qemu`, adb via
 //! `supervisor::locate_adb`, the Windows `HypervisorPlatform` feature),
-//! the chosen guest profile's images (with an offer to run the
-//! profile's `scripts/prepare-*.py` prep script), and the user-supplied
+//! the chosen guest profile's images (with an offer to run the Rust
+//! `prep` module in-process; no Python), and the user-supplied
 //! FGO splits — then prints the exact `fgo-test` command line to run
 //! next. Every step works non-interactively via flags (`--guest`,
 //! `--apk-dir`, `--memory`, `--yes`) for CI: with any of those flags,
@@ -34,6 +34,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::guest_profile;
+use crate::prep;
 use crate::supervisor;
 
 // ---------------------------------------------------------------------
@@ -499,7 +500,43 @@ fn check_hypervisor() -> (Status, String) {
     )
 }
 
-/// Whether `python` can be spawned (the prep scripts need it).
+/// One prep the setup wizard can offer: the Rust `prep` module for
+/// guest images (no Python), or a still-Python helper (the formatter
+/// guest's `prepare-linux-smoke.py`, out of the port's scope).
+#[derive(Clone, PartialEq, Eq)]
+enum PrepAction {
+    /// In-process Rust prep for a guest profile; `command` is the
+    /// `GuestProfile::prepare_command` display string.
+    RustGuest {
+        guest: String,
+        command: &'static str,
+    },
+    PythonScript(&'static str),
+}
+
+impl PrepAction {
+    fn display(&self) -> String {
+        match self {
+            PrepAction::RustGuest { command, .. } => (*command).to_string(),
+            PrepAction::PythonScript(cmd) => (*cmd).to_string(),
+        }
+    }
+
+    fn needs_python(&self) -> bool {
+        matches!(self, PrepAction::PythonScript(_))
+    }
+
+    /// Run the action; `Ok(())` or a human-readable failure.
+    fn run(&self) -> Result<(), String> {
+        match self {
+            PrepAction::RustGuest { guest, .. } => prep::prepare(guest, None, false),
+            PrepAction::PythonScript(cmd) => run_streaming(cmd),
+        }
+    }
+}
+
+/// Whether `python` can be spawned (only the formatter-guest helper
+/// still needs it; Android/Bliss prep runs in-process via `prep`).
 fn python_available() -> bool {
     let mut cmd = Command::new("python");
     cmd.arg("--version");
@@ -637,8 +674,9 @@ USAGE:
 
 Checks the prerequisites (QEMU, adb, the Windows HypervisorPlatform
 feature), the chosen guest profile's kernel/initrd/ISO (offering to run
-its prepare-*.py prep script), and the user-supplied FGO splits dir,
-then prints the exact fgo-test command line to run next.
+`zero-sail prep` in-process; no Python for Android/Bliss guests), and
+the user-supplied FGO splits dir, then prints the exact fgo-test
+command line to run next.
 
 Guests:      android-x86 (default) | bliss | bliss16
 apk-dir:     images/fgo/arm64_v8a (default)
@@ -646,7 +684,7 @@ memory:      8192 MB (default)
 
 Non-interactive for CI: --guest/--apk-dir/--yes (or a non-terminal
 stdin) suppress all prompts; --yes also accepts running the prep
-script when guest files are missing.
+when guest files are missing.
 ";
 
 /// The `setup` subcommand: returns the process exit code.
@@ -734,8 +772,8 @@ pub fn run_setup(args: &[String]) -> ExitCode {
         guest_name.clone(),
     ]);
     println!("\n[2/4] guest profile: {}", prof.name);
-    // (label, path, prep command that would produce it)
-    let mut todo: Vec<(String, PathBuf, String)> = Vec::new();
+    // (label, path, prep action that would produce it)
+    let mut todo: Vec<(String, PathBuf, PrepAction)> = Vec::new();
     for (label, path) in [
         ("kernel", &prof.kernel),
         ("initrd", &prof.initrd),
@@ -748,7 +786,10 @@ pub fn run_setup(args: &[String]) -> ExitCode {
             todo.push((
                 label.to_string(),
                 path.clone(),
-                prof.prepare_command.to_string(),
+                PrepAction::RustGuest {
+                    guest: prof.name.to_string(),
+                    command: prof.prepare_command,
+                },
             ));
         }
     }
@@ -777,7 +818,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
                 todo.push((
                     label.to_string(),
                     path,
-                    "python scripts/prepare-linux-smoke.py".to_string(),
+                    PrepAction::PythonScript("python scripts/prepare-linux-smoke.py"),
                 ));
             }
         }
@@ -785,50 +826,64 @@ pub fn run_setup(args: &[String]) -> ExitCode {
     if todo.is_empty() {
         println!("  all guest profile files present");
     } else {
-        // Deduplicated prep commands, in first-seen order.
-        let mut cmds: Vec<&str> = Vec::new();
-        for (_, _, cmd) in &todo {
-            if !cmds.contains(&cmd.as_str()) {
-                cmds.push(cmd);
+        // Deduplicated prep actions, in first-seen order.
+        let mut cmds: Vec<PrepAction> = Vec::new();
+        for (_, _, action) in &todo {
+            if !cmds.iter().any(|c| c.display() == action.display()) {
+                cmds.push(action.clone());
             }
         }
         for cmd in &cmds {
-            println!("  prepare with: {cmd}");
+            println!("  prepare with: {}", cmd.display());
         }
         let run_prep = if yes {
             true
         } else if interactive {
-            confirm("  run the prep script(s) now? [y/N]: ", false)
+            confirm("  run the prep step(s) now? [y/N]: ", false)
         } else {
             false
         };
         if run_prep {
-            if !python_available() {
-                println!("  python not found — install Python 3 (or run the prep scripts manually)");
-                failures.push("python needed for guest prep not found".to_string());
+            // Run every action we can: a missing Python only skips the
+            // Python-backed formatter prep, never the in-process Rust
+            // guest prep queued beside it.
+            let python_ok = if cmds.iter().any(|c| c.needs_python()) {
+                if python_available() {
+                    true
+                } else {
+                    println!(
+                        "  python not found — install Python 3 (or run the formatter prep manually)"
+                    );
+                    failures.push("python needed for formatter-guest prep not found".to_string());
+                    false
+                }
             } else {
-                for cmd in &cmds {
-                    let cmd = cmd.to_string();
-                    println!("  running: {cmd}");
-                    if let Err(e) = run_streaming(&cmd) {
-                        failures.push(format!("prep script failed: {e}"));
-                    }
+                true
+            };
+            for cmd in &cmds {
+                if cmd.needs_python() && !python_ok {
+                    println!("  skipping: {} (python not found)", cmd.display());
+                    continue;
                 }
-                let mut still_missing = 0;
-                for (label, path, _) in &todo {
-                    if path.exists() {
-                        println!("  {label:<18} OK    {} (after prep)", path.display());
-                    } else {
-                        println!("  {label:<18} STILL MISSING {}", path.display());
-                        still_missing += 1;
-                    }
+                println!("  running: {}", cmd.display());
+                if let Err(e) = cmd.run() {
+                    failures.push(format!("prep failed: {e}"));
                 }
-                if still_missing > 0 {
-                    failures.push(format!(
-                        "{} guest profile file(s) still missing after prep",
-                        still_missing
-                    ));
+            }
+            let mut still_missing = 0;
+            for (label, path, _) in &todo {
+                if path.exists() {
+                    println!("  {label:<18} OK    {} (after prep)", path.display());
+                } else {
+                    println!("  {label:<18} STILL MISSING {}", path.display());
+                    still_missing += 1;
                 }
+            }
+            if still_missing > 0 {
+                failures.push(format!(
+                    "{} guest profile file(s) still missing after prep",
+                    still_missing
+                ));
             }
         } else {
             println!("  (skipped — run the prep command(s) above, then rerun `zero-sail setup`)");
@@ -1681,18 +1736,31 @@ mod tests {
     #[test]
     fn guest_profiles_carry_name_and_prep_command() {
         // The setup wizard reuses guest_profile; its prepare_command
-        // must be the documented prep script per profile.
+        // must be the documented Rust prep command per profile.
         let prof = |name: &str| guest_profile(&[String::from("setup"), String::from("--guest"), String::from(name)]);
         assert_eq!(prof("android-x86").name, "android-x86");
-        assert_eq!(prof("android-x86").prepare_command, "python scripts/prepare-android.py");
+        assert_eq!(prof("android-x86").prepare_command, "zero-sail prep --guest android-x86");
         assert_eq!(prof("bliss").name, "bliss");
-        assert_eq!(prof("bliss").prepare_command, "python scripts/prepare-bliss.py");
+        assert_eq!(prof("bliss").prepare_command, "zero-sail prep --guest bliss");
         assert_eq!(prof("bliss16").name, "bliss16");
         assert_eq!(
             prof("bliss16").prepare_command,
-            "python scripts/prepare-bliss.py --version 16"
+            "zero-sail prep --guest bliss16"
         );
         assert_eq!(prof("bliss").disk, PathBuf::from("images/bliss-data.qcow2"));
+    }
+
+    #[test]
+    fn prep_actions_display_and_dedup_shape() {
+        let a = PrepAction::RustGuest {
+            guest: "bliss".to_string(),
+            command: "zero-sail prep --guest bliss",
+        };
+        assert_eq!(a.display(), "zero-sail prep --guest bliss");
+        assert!(!a.needs_python());
+        let p = PrepAction::PythonScript("python scripts/prepare-linux-smoke.py");
+        assert!(p.needs_python());
+        assert_eq!(p.display(), "python scripts/prepare-linux-smoke.py");
     }
 
     #[test]
