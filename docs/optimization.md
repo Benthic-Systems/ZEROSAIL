@@ -373,7 +373,8 @@ Next candidate V2 `HWC=drmfb` is prepped temp-only (**TODO** live; not run).
 The verified VirGL shape ran FGO combat end-to-end on Bliss 15 arm64
 (WHPX, 8 GiB, `-smp 4`, windowed `sdl,gl=on` + `-device virtio-vga-gl`,
 append `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no
-`nomodeset HWACCEL=0`; exact invocation shape in
+`nomodeset HWACCEL=0`; encoded in the launcher as `--virgl`
+(2026-12-12); exact manual invocation shape in
 `target/handoff-bridge-fps.md` "Current state"). Rings:
 `scripts/census-cap.sh` (pre/post screencaps + head-ordered `top -H`
 census + SF `--latency` BLAST ring, ~5–6 s cadence), parsed with

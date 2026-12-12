@@ -26,7 +26,8 @@ zero-sail — research prototype: run FGO under QEMU from Rust
 USAGE:
   zero-sail probe [--json]     Hardware/OS probe; recommends a QEMU accelerator
   zero-sail check-qemu         Locate qemu-system-x86_64 and print its version
-  zero-sail plan [--accel A] [--memory MB] [--smp N] [--window] [--vga-device D] [--qmp-port N] [--vnc-port N]
+  zero-sail plan [--accel A] [--memory MB] [--smp N] [--window] [--vga-device D] [--virgl]
+                             [--qmp-port N] [--vnc-port N]
                              Print the QEMU command line that would be run (dry run)
   zero-sail smoke [--accel A] [--memory MB] [--smp N]
                              Spawn QEMU (no guest), QMP status check, clean quit
@@ -41,7 +42,8 @@ USAGE:
                              [--cdrom P] [--disk P] [--serial-log P]
                              [--screendump P] [--serial-port N] [--append S] [--adb-port N] [--qmp-port N]
                              [--net-device D] [--accel A] [--memory MB]
-                             [--smp N] [--cpu C] [--machine M] [--window] [--vga-device D] [--no-grab]
+                             [--smp N] [--cpu C] [--machine M] [--window] [--vga-device D] [--virgl]
+                             [--no-grab]
                              [--loadvm TAG] [--snapshot-after-boot TAG] [--snapshot-before-shutdown TAG]
                              Boot Android-x86 9 live image headlessly;
                              PASS iff adb reports sys.boot_completed=1
@@ -83,6 +85,13 @@ USAGE:
                              `-display sdl,gl=on`; headless (no `--window`)
                              uses `-display egl-headless,gl=on` instead of
                              `-display none`, which would fail to realize.
+                             `--virgl` bundles the verified VirGL combat shape
+                             (Bliss 15 arm64, 2026-12-12): sets
+                             `--vga-device virtio-vga-gl` unless given
+                             explicitly and swaps the software-rendering
+                             append extra for `video=1024x768
+                             HWC=drm_minigbm GRALLOC=minigbm_arcvm`; an
+                             explicit `--append` still overrides.
                              Headless GL also starts a loopback VNC
                              listener for screendumps (`--vnc-port N` to
                              force a port, `0` to disable; automatic
@@ -177,9 +186,13 @@ With no subcommand, `probe` runs.
 
 /// Apply the shared `QemuConfig` flags to `cfg` and return it: `--accel`,
 /// `--memory` (MB), `--smp`, `--cpu`, `--machine`, `--audio-device`
-/// (`none` clears it), `--window` (clears `headless` for an SDL window),
+/// (`none` clears it), `--audio-backend` (QEMU `-audiodev` backend;
+/// default `dsound`, `none` = silent), `--window` (clears `headless`
+/// for an SDL window),
 /// `--vga-device` (device model replacing QEMU's default VGA, e.g.
-/// `virtio-vga-gl` for VirGL; see `QemuConfig::vga_device`),
+/// `virtio-vga-gl` for VirGL; see `QemuConfig::vga_device`), `--virgl`
+/// (bundles the verified VirGL shape: GL VGA device + minigbm/arcvm
+/// append, replacing the software-rendering extra),
 /// `--no-grab` (deprecated no-op — seamless-cursor modes are blocked
 /// by QEMU 11.1/11.2 Windows SDL button-event bugs),
 /// `--qmp-port` (QMP TCP port on 127.0.0.1, 1..=65535; default 4444 —
@@ -267,6 +280,12 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
                 }
                 i += 1;
             }
+            "--audio-backend" => {
+                if let Some(v) = next {
+                    cfg.audio_backend = Some(v.clone());
+                }
+                i += 1;
+            }
             "--window" => {
                 // SDL window instead of headless display (interactive use;
                 // screendump-driven runs stay the default).
@@ -287,6 +306,21 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
                     cfg.vga_device = Some(v.clone());
                 }
                 i += 1;
+            }
+            "--virgl" => {
+                // Verified VirGL combat shape (Bliss 15 arm64, 2026-12-12
+                // field log): GL VGA device + the minigbm/arcvm append
+                // fragment, replacing the software-rendering extra. An
+                // explicit --vga-device already on the line wins; a later
+                // explicit --append (subcommand loop) replaces the whole
+                // string as usual.
+                if cfg.vga_device.is_none() {
+                    cfg.vga_device = Some("virtio-vga-gl".to_string());
+                }
+                if let Some(a) = cfg.append.take() {
+                    cfg.append =
+                        Some(a.replace(SW_RENDER_APPEND_EXTRA, VIRGL_APPEND_EXTRA));
+                }
             }
             "--no-grab" => {
                 // Deprecated no-op: the seamless-cursor shapes this
@@ -431,6 +465,17 @@ pub(crate) struct GuestProfile {
     cpu_default: &'static str,
 }
 
+/// The Bliss profiles' software-rendering append extra, hoisted to a
+/// constant so `--virgl` can replace it (see `parse_config_args`).
+const SW_RENDER_APPEND_EXTRA: &str = " nomodeset HWACCEL=0";
+
+/// Append fragment of the verified VirGL combat shape (Bliss 15 arm64,
+/// 2026-12-12 field log in docs/optimization.md): modeset + virtio-gpu
+/// DRM stack with the arcvm gralloc. `--virgl` swaps this in for
+/// `SW_RENDER_APPEND_EXTRA` and defaults `-device virtio-vga-gl`.
+const VIRGL_APPEND_EXTRA: &str =
+    " video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm";
+
 /// Enriched default `-cpu` for `--guest bliss` (BlissOS 15): bare `qemu64`
 /// lacks SSE4.1/SSE4.2/POPCNT/AES/PCLMULQDQ, and Bliss 15's in-system
 /// Houdini64 dies instantly (`0xdead0000` in its translator `die()` CPU-
@@ -469,7 +514,7 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
             initrd: PathBuf::from("images/bliss16/initrd.img"),
             cdrom: PathBuf::from("images/bliss16-v16.9.7.iso"),
             disk: PathBuf::from("images/bliss16-data.qcow2"),
-            append_extra: " nomodeset HWACCEL=0",
+            append_extra: SW_RENDER_APPEND_EXTRA,
             cpu_default: "qemu64",
         },
         "bliss" => GuestProfile {
@@ -479,7 +524,7 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
             initrd: PathBuf::from("images/bliss/initrd.img"),
             cdrom: PathBuf::from("images/bliss-v15.9.2.iso"),
             disk: PathBuf::from("images/bliss-data.qcow2"),
-            append_extra: " nomodeset HWACCEL=0",
+            append_extra: SW_RENDER_APPEND_EXTRA,
             cpu_default: BLISS_CPU_DEFAULT,
         },
         _ => GuestProfile {
@@ -977,6 +1022,53 @@ mod tests {
 
     fn argv(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn audio_backend_parses() {
+        let cfg = parse_config_args(
+            &argv(&["boot-android", "--audio-backend", "none"]),
+            QemuConfig::default(),
+        );
+        assert_eq!(cfg.audio_backend.as_deref(), Some("none"));
+        let cfg = parse_config_args(&argv(&["boot-android"]), QemuConfig::default());
+        assert_eq!(cfg.audio_backend, None);
+    }
+
+    #[test]
+    fn virgl_flag_sets_shape_and_respects_overrides() {
+        // Bliss-style base: software-rendering extra in the append.
+        let base = || {
+            QemuConfig {
+                append: Some(format!(
+                    "root=/dev/ram0 console=ttyS0,115200 loglevel=7 SETUPWIZARD=0 DATA=/dev/sda1{SW_RENDER_APPEND_EXTRA}"
+                )),
+                ..QemuConfig::default()
+            }
+        };
+        let cfg = parse_config_args(&argv(&["fgo-test", "--virgl"]), base());
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga-gl"));
+        let a = cfg.append.unwrap();
+        assert!(
+            a.contains("video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm"),
+            "{a}"
+        );
+        assert!(!a.contains("nomodeset"), "{a}");
+        // An explicit --vga-device already on the line wins.
+        let cfg = parse_config_args(
+            &argv(&["fgo-test", "--vga-device", "virtio-vga", "--virgl"]),
+            base(),
+        );
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga"));
+        // No software-rendering extra to replace (android-x86 shape): the
+        // append stays untouched and the device is still set.
+        let plain = QemuConfig {
+            append: Some("root=/dev/ram0 DATA=/dev/sda1".to_string()),
+            ..QemuConfig::default()
+        };
+        let cfg = parse_config_args(&argv(&["boot-android", "--virgl"]), plain);
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga-gl"));
+        assert_eq!(cfg.append.as_deref(), Some("root=/dev/ram0 DATA=/dev/sda1"));
     }
 
     #[test]

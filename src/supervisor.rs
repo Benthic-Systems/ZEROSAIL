@@ -165,6 +165,12 @@ pub struct QemuConfig {
     /// that parse it (observed: FGO/CRIWARE); a silent-backend device
     /// gives the guest HAL an output to enumerate.
     pub audio_device: Option<String>,
+    /// QEMU `-audiodev` backend name for the sound device ("dsound",
+    /// "pa", "none", ...). None = "dsound" (real host audio; probed
+    /// 2026-12-12: dsound present in the local Windows build, waveout
+    /// not compiled into it). "none" = the silent backend (old default;
+    /// deterministic headless runs with no host-audio dependency).
+    pub audio_backend: Option<String>,
     /// Internal qcow2 VM snapshot to restore at startup (-loadvm <tag>):
     /// restores RAM+device+disk state captured by save_snapshot. The
     /// accel/cpu/smp/memory/machine tuple must match the capture run.
@@ -276,6 +282,7 @@ impl Default for QemuConfig {
             adb_hostfwd_port: None,
             net_device: None,
             audio_device: None,
+            audio_backend: None,
             loadvm: None,
             snapshot_after_boot: None,
             snapshot_before_shutdown: None,
@@ -467,10 +474,14 @@ impl QemuConfig {
             args.push(format!("{dev},netdev=n0"));
         }
         if let Some(dev) = &self.audio_device {
-            // Silent backend (no host audio hardware needed, deterministic
-            // in headless runs) — the guest still enumerates the device.
+            // Backend: explicit --audio-backend wins; the default is real
+            // host audio (dsound — probed 2026-12-12 on the reference
+            // Windows build; waveout is not compiled into it). "none"
+            // restores the old silent/deterministic behavior. The guest
+            // enumerates the sound device either way.
+            let backend = self.audio_backend.as_deref().unwrap_or("dsound");
             args.push("-audiodev".to_string());
-            args.push("none,id=snd0".to_string());
+            args.push(format!("{backend},id=snd0"));
             match dev.as_str() {
                 "ac97" | "AC97" => {
                     args.push("-device".to_string());
@@ -4682,7 +4693,8 @@ mod tests {
             ..QemuConfig::default()
         };
         let joined = cfg.build_args().join(" ");
-        assert!(joined.contains("-audiodev none,id=snd0"), "args: {joined}");
+        assert!(joined.contains("-audiodev dsound,id=snd0"), "args: {joined}");
+        assert!(!joined.contains("-audiodev none,"), "args: {joined}");
         assert!(joined.contains("-device intel-hda,id=hda0"), "args: {joined}");
         assert!(joined.contains("-device hda-duplex,bus=hda0.0,audiodev=snd0"), "args: {joined}");
         assert!(joined.contains("-M q35"), "args: {joined}");
@@ -4700,6 +4712,18 @@ mod tests {
             "args: {joined}"
         );
         assert!(joined.contains("virtio-net-pci,netdev=n0"), "args: {joined}");
+        // Explicit --audio-backend overrides the dsound default; "none"
+        // restores the silent backend.
+        let silent = QemuConfig {
+            audio_device: Some("intel-hda".to_string()),
+            audio_backend: Some("none".to_string()),
+            ..QemuConfig::default()
+        };
+        let silent_joined = silent.build_args().join(" ");
+        assert!(
+            silent_joined.contains("-audiodev none,id=snd0"),
+            "args: {silent_joined}"
+        );
         // Socket serial supersedes file serial when both are configured.
         assert!(
             joined.contains("socket,id=ser0,host=127.0.0.1,port=7777,server=on,wait=off"),

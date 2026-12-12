@@ -124,14 +124,18 @@ own disk, for your own build.
 
 ## Why is there no sound?
 
-Silent by design. Android boots attach a silent-backend
-`intel-hda`/`hda-duplex` audio device (`-audiodev none`) so that the
-guest audio HAL enumerates an output device — without any sound
-device, `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null, and
-FGO's CRIWARE init crashes about 7 s after launch
-(`Integer.parseInt(null)` → ART abort). The silent device makes the
-sample rate non-null; actual audible output is not part of the
-setup.
+It should not be (2026-12-12): Android boots attach an
+`intel-hda`/`hda-duplex` audio device and the QEMU backend now
+defaults to `dsound` — real host audio. What the device is for has
+not changed: without any sound device,
+`AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null, and FGO's
+CRIWARE init crashes about 7 s after launch (`Integer.parseInt(null)`
+→ ART abort); the attached device makes the sample rate non-null.
+Audible output used to be out of scope (silent `-audiodev none`
+backend); `--audio-backend none` opts back into that
+deterministic-silence mode, and `--audio-backend` selects any backend
+the QEMU build has (this build: `dsound`; `waveout` is not compiled
+in).
 
 If you override it away you get the crash back:
 `--audio-device none` removes the device and reproduces the
@@ -143,7 +147,7 @@ CRIWARE null-sample-rate failure. See
 - **Sensors, camera, telephony:** the supervisor's QEMU config
   attaches no sensor, camera or telephony device (the attached
   devices are the kernel/initrd boot devices, CD-ROM, data disk,
-  user-mode NIC and the silent audio device — see
+  user-mode NIC and the audio device — see
   [architecture.md QEMU command line](architecture.md#qemu-command-line-qemuconfigbuild_args)).
   Anything in the game that expects those devices will not find
   them.

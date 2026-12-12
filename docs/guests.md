@@ -29,6 +29,13 @@ profile: the `GuestProfile` doc comment in `main.rs` records that the
 default HWC path wants a real GPU, so Bliss boots with modesetting and
 hardware acceleration off.
 
+`--virgl` overrides that software-rendering shape with the verified
+VirGL combat shape (2026-12-12, Bliss 15 arm64): it selects
+`--vga-device virtio-vga-gl` (unless given explicitly) and swaps the
+extra for `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`; an
+explicit `--append` still overrides. See the field log in
+[optimization.md](optimization.md).
+
 ## ARM bridges
 
 How ARM APKs run on each x86 guest differs per profile:

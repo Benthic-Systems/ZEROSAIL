@@ -74,8 +74,11 @@ GL-capable `--vga-device` is set (a GL device cannot realize under
   NIC device (default `virtio-net-pci`). This is QEMU user-mode
   networking; the guest is statically addressed at 10.0.2.15 by the
   serial setup below (gateway 10.0.2.2, DNS 10.0.2.3 in that same code).
-- Audio: `-audiodev none,id=snd0` (silent backend) plus `intel-hda` +
-  `hda-duplex`, or `AC97`, or a named `--audio-device` value.
+- Audio: `-audiodev <backend>,id=snd0` plus `intel-hda` +
+  `hda-duplex`, or `AC97`, or a named `--audio-device` value. The
+  backend defaults to `dsound` (real host audio; 2026-12-12 probe:
+  present in the local Windows build, `waveout` not compiled into
+  it); `--audio-backend none` restores the old silent backend.
 - Experimental touch path: `-device qemu-xhci` + `-device usb-tablet`
   when `usb_tablet` is set (`--usb-tablet`) and the display is
   windowed — headless runs ignore the flag. Bliss maps the tablet to
