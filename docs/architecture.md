@@ -25,7 +25,7 @@ CLI (src/main.rs)
 
 With no subcommand, `probe` runs. Subcommands: `probe [--json]`,
 `check-qemu`, `plan`, `smoke`, `boot-linux`, `boot-android`, `fgo-test`,
-`setup`, `checkpoint`, `help`. Shared flags parsed by
+`setup`, `checkpoint`, `play`, `help`. Shared flags parsed by
 `parse_config_args` include `--accel`, `--memory`, `--smp`, `--cpu`,
 `--machine`, `--audio-device`, `--window`, `--loadvm`,
 `--snapshot-after-boot`, `--snapshot-before-shutdown`, `--usb-tablet`
@@ -225,6 +225,20 @@ metadata text file — disk files, not internal snapshots (`savevm` is
 blocked on the WHPX path). `list` re-verifies, `restore` keeps a `.bak`
 of the current disk and re-checks. See [packaging.md](packaging.md) and
 [user-guide.md](user-guide.md).
+
+## Interactive launcher (`src/tui.rs`)
+
+`zero-sail play` is a ratatui/crossterm TUI that fronts the same code
+paths: `AndroidSession::spawn`/`shutdown` for the VM (run on worker
+threads so the UI keeps rendering) and the `launcher` checkpoint
+functions. The state machine keeps key handling pure (`App::handle_key`
+returns `Effect` values) and receives background results over channels
+(`VmEvent`/`JobEvent`); the runtime half executes the effects. Per-profile
+settings (memory, SMP, CPU, renderer, video mode, append override, audio
+backend) persist in `images/launcher-settings.json` and are layered onto
+the shared `profile_base_config` launch shape. `QemuConfig::quiet_stdio`
+keeps QEMU's own output off the TUI's terminal. Screens, keys and the
+config format: [launcher.md](launcher.md).
 
 ## Screendumps under headless GL (`src/vnc_client.rs`)
 

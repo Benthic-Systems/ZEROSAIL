@@ -14,6 +14,7 @@
 mod launcher;
 mod probe;
 mod supervisor;
+mod tui;
 mod vnc_client;
 
 use std::path::PathBuf;
@@ -139,6 +140,13 @@ USAGE:
                              refuse to spawn when host available RAM < guest `--memory` + N GiB.
                              Default off: warn-only when available < guest + 4 GiB (spawn
                              continues). `plan` never spawns, so it never refuses.
+  zero-sail play [--guest NAME] [--config PATH]
+                             Interactive launcher (TUI, docs/launcher.md):
+                             pick a guest profile, start/stop the VM,
+                             launch FGO, edit per-profile QEMU settings,
+                             save/list/restore/delete disk checkpoints,
+                             and tail the serial log. --config defaults
+                             to images/launcher-settings.json.
   zero-sail setup [--guest NAME] [--apk-dir DIR] [--memory MB] [--yes]
                              First-run wizard (Phase 5): check QEMU, adb and
                              the HypervisorPlatform feature (each missing
@@ -462,18 +470,18 @@ pub(crate) struct GuestProfile {
     /// TCG form passes `--accel tcg --cpu max` explicitly and its snapshot
     /// tags encode that accel/cpu tuple, so no coded default there may
     /// preempt or alter the explicit form.
-    cpu_default: &'static str,
+    pub(crate) cpu_default: &'static str,
 }
 
 /// The Bliss profiles' software-rendering append extra, hoisted to a
 /// constant so `--virgl` can replace it (see `parse_config_args`).
-const SW_RENDER_APPEND_EXTRA: &str = " nomodeset HWACCEL=0";
+pub(crate) const SW_RENDER_APPEND_EXTRA: &str = " nomodeset HWACCEL=0";
 
 /// Append fragment of the verified VirGL combat shape (Bliss 15 arm64,
 /// 2026-12-12 field log in docs/optimization.md): modeset + virtio-gpu
 /// DRM stack with the arcvm gralloc. `--virgl` swaps this in for
 /// `SW_RENDER_APPEND_EXTRA` and defaults `-device virtio-vga-gl`.
-const VIRGL_APPEND_EXTRA: &str =
+pub(crate) const VIRGL_APPEND_EXTRA: &str =
     " video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm";
 
 /// Enriched default `-cpu` for `--guest bliss` (BlissOS 15): bare `qemu64`
@@ -537,6 +545,45 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
             append_extra: "",
             cpu_default: "qemu64",
         },
+    }
+}
+
+/// The per-profile base `QemuConfig` shared by the Android boot paths
+/// (`boot-android`, `fgo-test`) and the interactive launcher: direct
+/// kernel boot of the profile's kernel/initrd with the ISO as CD-ROM
+/// and the profile data disk, a bidirectional serial socket on 7777
+/// (guest serial mirrored to `images/android-boot.log`), adb hostfwd
+/// on 5555, virtio-net, and the intel-hda sound device Android's audio
+/// HAL needs (see `QemuConfig::audio_device`). `memory_mb` is the one
+/// field the callers differ on (`boot-android` 4096, `fgo-test` 8192;
+/// the launcher takes it from the persisted settings).
+pub(crate) fn profile_base_config(prof: &GuestProfile, memory_mb: u32) -> QemuConfig {
+    QemuConfig {
+        accel: probe::recommended_accel_only(),
+        memory_mb,
+        smp: 4,
+        machine: Some("q35".to_string()),
+        // Profile default cpu: bare qemu64, or the enriched SSE qemu64
+        // for bliss (see boot-android / BLISS_CPU_DEFAULT); host/max
+        // trip the WHPX XSAVE bug there. --cpu overrides.
+        cpu: Some(prof.cpu_default.to_string()),
+        kernel: Some(prof.kernel.clone()),
+        initrd: Some(prof.initrd.clone()),
+        append: Some(format!(
+            "root=/dev/ram0 console=ttyS0,115200 loglevel=7 SETUPWIZARD=0 DATA=/dev/sda1{}",
+            prof.append_extra
+        )),
+        serial_log: Some(PathBuf::from("images/android-boot.log")),
+        serial_socket_port: Some(7777),
+        cdrom: Some(prof.cdrom.clone()),
+        disk: Some(prof.disk.clone()),
+        adb_hostfwd_port: Some(5555),
+        net_device: Some("virtio-net-pci".to_string()),
+        // Guest audio output: without a sound device the Android audio
+        // HAL has no output and AudioManager's
+        // PROPERTY_OUTPUT_SAMPLE_RATE is null (crashes FGO/CRIWARE).
+        audio_device: Some("intel-hda".to_string()),
+        ..QemuConfig::default()
     }
 }
 
@@ -702,36 +749,7 @@ fn main() -> ExitCode {
         }
         "boot-android" => {
             let prof = guest_profile(&args);
-            let mut cfg = QemuConfig {
-                accel: probe::recommended_accel_only(),
-                memory_mb: 4096,
-                smp: 4,
-                machine: Some("q35".to_string()),
-                // NOTE: -cpu host/max under WHPX on this QEMU build fails with
-                // "failed to get xsave state" / "Unexpected VP exit code 4"
-                // once the guest uses XSAVE/AVX. The profile default avoids
-                // XSAVE exposure: bare qemu64 for android-x86/bliss16, the
-                // enriched SSE qemu64 for bliss (Houdini64 gate; see
-                // BLISS_CPU_DEFAULT). Override wholesale with --cpu if desired.
-                cpu: Some(prof.cpu_default.to_string()),
-                kernel: Some(prof.kernel.clone()),
-                initrd: Some(prof.initrd.clone()),
-                append: Some(format!(
-                    "root=/dev/ram0 console=ttyS0,115200 loglevel=7 SETUPWIZARD=0 DATA=/dev/sda1{}",
-                    prof.append_extra
-                )),
-                serial_log: Some(PathBuf::from("images/android-boot.log")),
-                serial_socket_port: Some(7777),
-                cdrom: Some(prof.cdrom.clone()),
-                disk: Some(prof.disk.clone()),
-                adb_hostfwd_port: Some(5555),
-                net_device: Some("virtio-net-pci".to_string()),
-                // Guest audio output: without a sound device the Android
-                // audio HAL has no output and AudioManager's
-                // PROPERTY_OUTPUT_SAMPLE_RATE is null (crashes FGO/CRIWARE).
-                audio_device: Some("intel-hda".to_string()),
-                ..QemuConfig::default()
-            };
+            let mut cfg = profile_base_config(&prof, 4096);
             cfg = parse_config_args(&args, cfg);
             if let Some(note) = enriched_cpu_default_note(&cfg, &prof) {
                 eprintln!("{note}");
@@ -829,33 +847,7 @@ fn main() -> ExitCode {
         }
         "fgo-test" => {
             let prof = guest_profile(&args);
-            let mut cfg = QemuConfig {
-                accel: probe::recommended_accel_only(),
-                memory_mb: 8192,
-                smp: 4,
-                machine: Some("q35".to_string()),
-                // Profile default cpu: bare qemu64, or the enriched SSE
-                // qemu64 for bliss (see boot-android / BLISS_CPU_DEFAULT);
-                // host/max trip the WHPX XSAVE bug there. --cpu overrides.
-                cpu: Some(prof.cpu_default.to_string()),
-                kernel: Some(prof.kernel.clone()),
-                initrd: Some(prof.initrd.clone()),
-                append: Some(format!(
-                    "root=/dev/ram0 console=ttyS0,115200 loglevel=7 SETUPWIZARD=0 DATA=/dev/sda1{}",
-                    prof.append_extra
-                )),
-                serial_log: Some(PathBuf::from("images/android-boot.log")),
-                serial_socket_port: Some(7777),
-                cdrom: Some(prof.cdrom.clone()),
-                disk: Some(prof.disk.clone()),
-                adb_hostfwd_port: Some(5555),
-                net_device: Some("virtio-net-pci".to_string()),
-                // Guest audio output: without a sound device the Android
-                // audio HAL has no output and AudioManager's
-                // PROPERTY_OUTPUT_SAMPLE_RATE is null (crashes FGO/CRIWARE).
-                audio_device: Some("intel-hda".to_string()),
-                ..QemuConfig::default()
-            };
+            let mut cfg = profile_base_config(&prof, 8192);
             cfg = parse_config_args(&args, cfg);
             if let Some(note) = enriched_cpu_default_note(&cfg, &prof) {
                 eprintln!("{note}");
@@ -1005,6 +997,7 @@ fn main() -> ExitCode {
         }
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
+        "play" => tui::run_play(&args),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             ExitCode::SUCCESS

@@ -80,8 +80,9 @@ despite the B/C lettering). Modifiers: + = milestone fully completed
 - [ ] **Phase 4** — FGO investigation (`fgo-test`); results below.
   Bliss 16 WHPX is blocked upstream (F16C/VEX); Bliss 15 ARM32 is blocked
   by 32-bit VA exhaustion at title load.
-- [ ] **Phase 5** — packaging / first-run UX: `setup` and `checkpoint` are
-  implemented (`src/launcher.rs`); release packaging is planned
+- [ ] **Phase 5** - packaging / first-run UX: `setup`, `checkpoint` and the
+  interactive `play` launcher are implemented (`src/launcher.rs`,
+  `src/tui.rs`); release packaging is planned
   ([docs/packaging.md](docs/packaging.md)).
 
 Hardware constraints: WHPX requires the `qemu64` CPU family (no XSAVE
@@ -96,8 +97,9 @@ exit and a host RAM guardrail (`--ram-guard-gb`, commit-aware on Windows).
 - [Snapshots](docs/snapshots.md) — `--snapshot-after-boot` / `--loadvm` / `--snapshot-before-shutdown` / `--skip-install`: mechanics, tag rules, and restore trade-offs.
 - [Troubleshooting](docs/troubleshooting.md) — recorded failure signatures as symptom → cause → fix/diagnostic.
 - [Development](docs/development.md) — build/test/run commands, repo layout, environment variables, `images/` policy, and code-style notes.
-- [User guide](docs/user-guide.md) — clean-Windows first run: prerequisites, guest prep, first boot, your own splits, screens and timings you will see.
-- [Packaging](docs/packaging.md) — Phase 5: first-run wizard + checkpoint commands (implemented) and the release-packaging analysis.
+- [User guide](docs/user-guide.md) - clean-Windows first run: prerequisites, guest prep, first boot, your own splits, screens and timings you will see.
+- [Launcher](docs/launcher.md) - `zero-sail play`: the interactive TUI (screens, keybindings, settings JSON).
+- [Packaging](docs/packaging.md) - Phase 5: first-run wizard + checkpoint commands (implemented) and the release-packaging analysis.
 - [Optimization](docs/optimization.md) — single-variable boot/load experiment runbook, measured baselines, and the lever table.
 - [Diagnostics](docs/diagnostics.md) — automatic `fgo-test` captures, manual adb captures, in-guest tool builds, frame-file naming, and QMP notes.
 - [FAQ](docs/faq.md) — honest answers and known limitations (login/save status, TCG speed, downloads, audio, missing hardware).
@@ -160,6 +162,9 @@ cargo run -- setup --guest bliss --yes
 cargo run -- checkpoint save --profile bliss --name post-download
 cargo run -- checkpoint list
 cargo run -- checkpoint restore --profile bliss --name post-download
+# Interactive launcher (TUI): profile picker, start/stop the VM,
+# launch FGO, per-profile settings, checkpoints, serial-log tail.
+cargo run -- play
 cargo test                    # unit tests (accel selection, QEMU args)
 ```
 
@@ -331,11 +336,16 @@ FGO splits, and prints the exact next `fgo-test` command;
 `zero-sail checkpoint save|list|restore` wraps the disk-file checkpoint
 convention (`images/checkpoints/<name>.qcow2` + sha256 + metadata; `savevm`
 is blocked on WHPX, so these are disk files, not internal snapshots). Both are
-CI-friendly via `--guest`/`--apk-dir`/`--yes`.
+CI-friendly via `--guest`/`--apk-dir`/`--yes`. `zero-sail play` adds the
+interactive launcher on top: a ratatui/crossterm TUI for picking a profile,
+starting/stopping the VM through the existing supervisor path, launching FGO,
+editing per-profile settings (persisted to `images/launcher-settings.json`),
+managing checkpoints, and tailing the serial log - see
+[docs/launcher.md](docs/launcher.md).
 
 Release build: `cargo build --release` → `zero-sail.exe`. The first-run UX is
-a console wizard (not a GUI shell); `zero-sail help` lists the `setup` /
-`checkpoint` entries.
+a console wizard plus the `play` TUI (not a GUI shell); `zero-sail help` lists
+the `play` / `setup` / `checkpoint` entries.
 
 ## Non-goals
 

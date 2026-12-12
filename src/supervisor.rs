@@ -256,6 +256,13 @@ pub struct QemuConfig {
     /// re-spawned on the next launch. Supervisor-side only; never emits
     /// a QEMU arg.
     pub bridge: Option<bool>,
+    /// Discard QEMU's own stdout/stderr instead of forwarding it to
+    /// this process's terminal (see `spawn_qemu`). Set by the
+    /// interactive launcher (`zero-sail play`), whose full-screen TUI
+    /// owns stdout; guest serial output is unaffected (it goes to
+    /// `serial_log` / the serial socket). Supervisor-side only; never
+    /// emits a QEMU arg.
+    pub quiet_stdio: bool,
 }
 
 impl Default for QemuConfig {
@@ -295,6 +302,7 @@ impl Default for QemuConfig {
             no_drive_taps: false,
             hold_open: false,
             bridge: None,
+            quiet_stdio: false,
         }
     }
 }
@@ -661,6 +669,17 @@ fn configure_qemu_stdio(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn configure_qemu_stdio(_cmd: &mut Command) {}
 
+/// Stdio for a TUI-owned QEMU spawn: nothing inherited, nothing
+/// forwarded (`quiet_stdio`; see `spawn_qemu`). The serial log/socket
+/// and QMP are QEMU args/sockets, so guest output is unaffected.
+fn configure_qemu_stdio_quiet(cmd: &mut Command) {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    apply_no_window(cmd);
+}
+
 /// Default host-RAM guard margin in MiB for the warn-only mode
 /// (`ram_guard_gb == None`): warn when available RAM drops below
 /// guest + this margin. 4 GiB leaves headroom for other host
@@ -930,13 +949,22 @@ fn ram_guard_check(
 pub fn spawn_qemu(binary: &Path, cfg: &QemuConfig) -> std::io::Result<Child> {
     let mut cmd = Command::new(binary);
     cmd.args(cfg.build_args());
-    configure_qemu_stdio(&mut cmd);
-    let mut child = cmd.spawn()?;
-    if let Some(out) = child.stdout.take() {
-        forward_piped_stdio(out, std::io::stdout());
+    if cfg.quiet_stdio {
+        // TUI mode: the launcher owns the terminal, so QEMU's own
+        // diagnostics are discarded rather than forwarded into the
+        // alternate screen. No window on Windows either way.
+        configure_qemu_stdio_quiet(&mut cmd);
+    } else {
+        configure_qemu_stdio(&mut cmd);
     }
-    if let Some(err) = child.stderr.take() {
-        forward_piped_stdio(err, std::io::stderr());
+    let mut child = cmd.spawn()?;
+    if !cfg.quiet_stdio {
+        if let Some(out) = child.stdout.take() {
+            forward_piped_stdio(out, std::io::stdout());
+        }
+        if let Some(err) = child.stderr.take() {
+            forward_piped_stdio(err, std::io::stderr());
+        }
     }
     Ok(child)
 }
@@ -2490,6 +2518,13 @@ impl AndroidSession {
         self.steps.push(format!("snapshot-before-shutdown '{tag}': {msg}"));
     }
 
+    /// Non-blocking child status: `Some` once QEMU has exited, `None`
+    /// while it is still running (or when the wait itself errored).
+    /// Used by the interactive launcher to poll a background VM.
+    pub fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+        self.child.try_wait().ok().flatten()
+    }
+
     /// Graceful-ish shutdown: 1 s grace for an already-exited guest,
     /// then ACPI powerdown over a fresh QMP connection (wait 10 s), then
     /// QMP `quit` via `try_qmp_quit` (wait 5 s), then kill + reap.
@@ -2534,6 +2569,24 @@ impl AndroidSession {
             std::thread::sleep(Duration::from_millis(200));
         }
         read_log(&self.serial_log)
+    }
+}
+
+impl Drop for AndroidSession {
+    /// Safety net: a session dropped without `shutdown` (e.g. the TUI
+    /// quits while the launch worker is still finishing) must not leave
+    /// QEMU running in the background. Kill + reap the child (and the
+    /// bridge). Normal run paths have already shut the guest down, so
+    /// this is a no-op there.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        if let Some(mut bridge) = self.bridge.take() {
+            let _ = bridge.kill();
+            let _ = bridge.wait();
+        }
     }
 }
 

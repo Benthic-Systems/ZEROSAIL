@@ -6,9 +6,9 @@ theme under a single Unreleased section. There are no tagged
 releases yet, so there are no version sections: this file is a
 milestone log derived from the README Status list and the git
 history (`git log --oneline`), not a release record. The release
-process itself is still TBD — Phase 5 first-run UX (setup wizard,
-checkpoint commands) is implemented; release packaging (icon,
-installer) is planned but undecided; see
+process itself is still TBD - Phase 5 first-run UX (setup wizard,
+checkpoint commands, the interactive `play` launcher) is implemented;
+release packaging (icon, installer) is planned but undecided; see
 [README Packaging](README.md#packaging).
 
 ## [Unreleased]
@@ -227,6 +227,31 @@ installer) is planned but undecided; see
     timestamp formatting, flag parsing, and a qemu-img scratch-disk
     round-trip under `target/`. See
     [docs/packaging.md](docs/packaging.md) §3.
+  - `zero-sail play` (interactive launcher, `src/tui.rs`): ratatui +
+    crossterm TUI over the existing paths. Home lists the three guest
+    profiles with file/FGO readiness plus Start VM, Stop VM, Launch
+    FGO, Settings, Checkpoints, Logs and Quit; the header shows VM
+    state (stopped/starting/running/stopping), profile, adb address and
+    uptime. Start runs `AndroidSession::spawn` on a worker thread (the
+    same launch path as `boot-android`/`fgo-test`), Stop runs the
+    existing `AndroidSession::shutdown` ladder. Settings edits memory/
+    SMP/CPU/renderer (software vs VirGL)/video mode/append override/
+    audio backend per profile and persists to
+    `images/launcher-settings.json` (`--config` overrides), loaded on
+    the next start. Checkpoints wrap the disk-file
+    save/list/restore/delete functions; Logs tails
+    `images/android-boot.log`. Resize is handled per frame; raw mode +
+    alternate screen are restored on exit and via a panic hook.
+    QEMU's own stdio is discarded in TUI mode (`QemuConfig::quiet_stdio`)
+    so it cannot corrupt the screen. Keys, screens and the config format:
+    [docs/launcher.md](docs/launcher.md).
+  - Dependencies: `ratatui 0.29.0` + `crossterm 0.28.1` (pinned,
+    known-compatible pair).
+  - Launcher unit tests: key-driven state-machine tests (navigation,
+    settings editing + JSON round-trip, VirGL shape, checkpoint
+    confirm/prompt flow, log scrolling, VM start-failure event,
+    deferred FGO rule) and ratatui `TestBackend` render/resize tests.
+    No test spawns QEMU.
 
 ### Changed
 

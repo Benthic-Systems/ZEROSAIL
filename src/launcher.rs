@@ -41,13 +41,14 @@ use crate::supervisor;
 // ---------------------------------------------------------------------
 
 /// Checkpoint convention directory, cwd-relative like every other
-/// `images/...` path in the repo (docs/packaging.md §2).
-fn checkpoint_dir() -> PathBuf {
+/// `images/...` path in the repo (docs/packaging.md §2). Also used by
+/// the interactive launcher's Checkpoints screen.
+pub(crate) fn checkpoint_dir() -> PathBuf {
     PathBuf::from("images/checkpoints")
 }
 
 /// The qcow2 file for a checkpoint name: `<dir>/<name>.qcow2`.
-fn checkpoint_qcow2_path(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn checkpoint_qcow2_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.qcow2"))
 }
 
@@ -64,7 +65,7 @@ fn txt_record_path(qcow2: &Path) -> PathBuf {
 /// Checkpoint names are filename-safe tokens (no separators, no `..`,
 /// no leading/trailing dot); they only ever name files under the
 /// checkpoint directory.
-fn valid_checkpoint_name(name: &str) -> bool {
+pub(crate) fn valid_checkpoint_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && !name.starts_with('.')
@@ -77,9 +78,9 @@ fn valid_checkpoint_name(name: &str) -> bool {
 /// The guest profiles `--profile` accepts; must stay in sync with
 /// `guest_profile` in main.rs (an unknown name would silently pick the
 /// android-x86 fallback disk there).
-const PROFILE_NAMES: [&str; 3] = ["android-x86", "bliss", "bliss16"];
+pub(crate) const PROFILE_NAMES: [&str; 3] = ["android-x86", "bliss", "bliss16"];
 
-fn valid_profile(name: &str) -> bool {
+pub(crate) fn valid_profile(name: &str) -> bool {
     PROFILE_NAMES.contains(&name)
 }
 
@@ -166,7 +167,7 @@ fn confirm(question: &str, default_yes: bool) -> bool {
 }
 
 /// Human-readable byte size (GiB/MiB/B).
-fn human_size(bytes: u64) -> String {
+pub(crate) fn human_size(bytes: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     const GIB: u64 = 1024 * MIB;
     if bytes >= GIB {
@@ -401,13 +402,13 @@ fn sha256_file_upper(path: &Path) -> std::io::Result<String> {
 // ---------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Status {
+pub(crate) enum Status {
     Ok,
     Warn,
     Fail,
 }
 
-fn status_tag(st: Status) -> &'static str {
+pub(crate) fn status_tag(st: Status) -> &'static str {
     match st {
         Status::Ok => "OK  ",
         Status::Warn => "WARN",
@@ -527,8 +528,9 @@ fn run_streaming(command_line: &str) -> Result<(), String> {
 
 /// The splits check: base APK + the ABI-matching config split are
 /// required; `main.N` expansion files are optional (FGO downloads its
-/// asset pack in-game — the v2.141.1 xapk ships none).
-fn check_fgo_splits(apk_dir: &Path) -> (Status, String) {
+/// asset pack in-game — the v2.141.1 xapk ships none). Shared with the
+/// interactive launcher's Home screen readiness line.
+pub(crate) fn check_fgo_splits(apk_dir: &Path) -> (Status, String) {
     let xapk_hint = "extract your own .xapk into it (a .xapk is a ZIP: \
                      `Expand-Archive <file>.xapk <dir>` in PowerShell, or 7-Zip); \
                      Zero Sail never downloads splits (docs/user-guide.md §4)";
@@ -946,24 +948,25 @@ fn disk_free_for_use(disk: &Path) -> Result<(), String> {
 
 /// What a successful `save_checkpoint` produced (paths + verification).
 #[derive(Debug)]
-struct SaveInfo {
-    checkpoint: PathBuf,
-    sha_record: PathBuf,
-    txt_record: PathBuf,
-    source_disk: PathBuf,
-    profile: String,
-    size_bytes: u64,
-    sha256: String,
-    check: String,
-    created: String,
+pub(crate) struct SaveInfo {
+    pub(crate) checkpoint: PathBuf,
+    pub(crate) sha_record: PathBuf,
+    pub(crate) txt_record: PathBuf,
+    pub(crate) source_disk: PathBuf,
+    pub(crate) profile: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) sha256: String,
+    pub(crate) check: String,
+    pub(crate) created: String,
 }
 
 /// Copy `disk` to `<dir>/<name>.qcow2` (refusing to overwrite), verify
 /// the copy (sha256 against the source + `qemu-img check`), and write
 /// the `.sha256` + `.txt` records beside it. Pure path logic — the
 /// CLI layer resolves the profile disk; unit tests drive this with
-/// scratch dirs.
-fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result<SaveInfo, String> {
+/// scratch dirs. The interactive launcher reuses it for its Checkpoints
+/// screen.
+pub(crate) fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result<SaveInfo, String> {
     if !valid_profile(profile) {
         return Err(format!(
             "unknown profile {profile:?} (valid: android-x86, bliss, bliss16)"
@@ -1064,15 +1067,15 @@ fn save_checkpoint(disk: &Path, profile: &str, name: &str, dir: &Path) -> Result
 
 /// One row of `checkpoint list`.
 #[derive(Debug)]
-struct CheckpointInfo {
-    name: String,
-    profile: Option<String>,
-    size_bytes: u64,
-    created: Option<String>,
-    recorded_sha: Option<String>,
+pub(crate) struct CheckpointInfo {
+    pub(crate) name: String,
+    pub(crate) profile: Option<String>,
+    pub(crate) size_bytes: u64,
+    pub(crate) created: Option<String>,
+    pub(crate) recorded_sha: Option<String>,
     /// `Some(true/false)` when verification ran and a record existed;
     /// `None` when skipped (verification is opt-in) or nothing to compare.
-    verified: Option<bool>,
+    pub(crate) verified: Option<bool>,
 }
 
 /// Read one `key: value` line from a `.txt` record.
@@ -1085,7 +1088,7 @@ fn record_field(txt: &str, key: &str) -> Option<String> {
 
 /// Tabulate `<dir>/*.qcow2` (name, profile, size, created, recorded
 /// sha256, and — unless `verify` is false — a sha256 re-verification).
-fn list_checkpoints(dir: &Path, verify: bool) -> Result<Vec<CheckpointInfo>, String> {
+pub(crate) fn list_checkpoints(dir: &Path, verify: bool) -> Result<Vec<CheckpointInfo>, String> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -1134,19 +1137,20 @@ fn list_checkpoints(dir: &Path, verify: bool) -> Result<Vec<CheckpointInfo>, Str
 
 /// What a successful `restore_checkpoint` did.
 #[derive(Debug)]
-struct RestoreInfo {
-    checkpoint: PathBuf,
-    disk: PathBuf,
-    backup: Option<PathBuf>,
-    check: String,
-    verified_sha: Option<String>,
+pub(crate) struct RestoreInfo {
+    pub(crate) checkpoint: PathBuf,
+    pub(crate) disk: PathBuf,
+    pub(crate) backup: Option<PathBuf>,
+    pub(crate) check: String,
+    pub(crate) verified_sha: Option<String>,
 }
 
 /// Copy `cp` over `disk` (keeping `<disk>.bak` of the previous disk
 /// when one exists), after verifying `cp` against its `.sha256`
 /// record. The caller handles the confirm prompt and profile→path
-/// resolution; this core is path-explicit for unit tests.
-fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, String> {
+/// resolution; this core is path-explicit for unit tests. The
+/// interactive launcher reuses it for its Checkpoints screen.
+pub(crate) fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, String> {
     if !cp.exists() {
         return Err(format!("checkpoint {} does not exist", cp.display()));
     }
@@ -1215,7 +1219,7 @@ fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, String> {
 /// Checkpoint names are unique and `save` refuses to overwrite, so
 /// `delete` is how a stale checkpoint is cleared. Err when none of
 /// the three files exist; returns the removed paths.
-fn delete_checkpoint(name: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn delete_checkpoint(name: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
     if !valid_checkpoint_name(name) {
         return Err(format!(
             "invalid checkpoint name {name:?} (allowed: letters, digits, '.', '_', '-';\n\
