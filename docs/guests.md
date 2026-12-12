@@ -46,6 +46,14 @@ How ARM APKs run on each x86 guest differs per profile:
 | Bliss 15.9.2 | Houdini in-system | Bliss ships Houdini + libnb under `/system`, so no sideload is needed (per `scripts/prepare-bliss.py`). |
 | Bliss 16.9.7 | `libndk_translation` | Not Houdini; see the accel constraint below and [README Phase 4](../README.md#phase-4-results-so-far). |
 
+> **Houdini blob expiry (2028-02-01).** A user-supplied Houdini 14 blob
+> (not shipped, `14.0.0_z.leidian_com1.0a`) carries the date string
+> `20280201` in `ibt_get_expire_date` (`vendor/lib{,64}/libhoudini.so`;
+> decoded from `.rodata` bytes `f68b88e4faf6a156`, identical in both
+> ABIs). Whether the date is enforced is unverified. Before 2028-02-01:
+> renew the license or use a newer licensed build - do not patch the
+> blob to bypass the expiry.
+
 ## Prep scripts (host-side, into `images/`)
 
 - Android-x86 9.0-r2: `python scripts/prepare-android.py` — downloads
