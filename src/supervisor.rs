@@ -1024,17 +1024,40 @@ impl QmpClient {
     /// read timeout, reads the greeting line, and requires it to carry
     /// a `QMP` key. Does not negotiate capabilities (see type docs).
     pub fn connect(port: u16, child: &mut Child) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::connect_inner(port, Some(child), Duration::from_secs(10))
+    }
+
+    /// Connect to an already-running QMP server (no child process to
+    /// watch), retrying for up to 15 s like `connect`, with an explicit
+    /// read timeout applied before the greeting is read. Used by the
+    /// host-side `measure-fps` tool, which attaches to a guest the
+    /// supervisor already launched (the script's 30 s command timeout
+    /// covers both greeting and commands).
+    pub fn connect_port_with_timeout(
+        port: u16,
+        read_timeout: Duration,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::connect_inner(port, None, read_timeout)
+    }
+
+    fn connect_inner(
+        port: u16,
+        mut child: Option<&mut Child>,
+        read_timeout: Duration,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let addr = format!("127.0.0.1:{port}");
         let deadline = Instant::now() + Duration::from_secs(15);
         let stream = loop {
             match TcpStream::connect(&addr) {
                 Ok(s) => break s,
                 Err(e) => {
-                    if let Some(status) = child.try_wait()? {
-                        return Err(
-                            format!("QEMU exited early ({status}) while waiting for QMP at {addr}")
-                                .into(),
-                        );
+                    if let Some(child) = child.as_mut() {
+                        if let Some(status) = child.try_wait()? {
+                            return Err(format!(
+                                "QEMU exited early ({status}) while waiting for QMP at {addr}"
+                            )
+                            .into());
+                        }
                     }
                     if Instant::now() >= deadline {
                         return Err(format!("timed out connecting to QMP at {addr}: {e}").into());
@@ -1043,7 +1066,7 @@ impl QmpClient {
                 }
             }
         };
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(read_timeout))?;
         let writer = stream.try_clone()?;
         let mut client = Self {
             writer,
@@ -1381,6 +1404,16 @@ pub(crate) fn run_with_timeout(
     cmd: &mut Command,
     timeout: Duration,
 ) -> Option<(std::process::ExitStatus, String)> {
+    run_with_timeout_split(cmd, timeout).map(|(status, out, err)| (status, out + &err))
+}
+
+/// `run_with_timeout` with stdout and stderr kept separate: the adb
+/// helpers must tell an adbd shell answer from adb's own stderr errors
+/// (the Python tools capture the two streams separately).
+pub(crate) fn run_with_timeout_split(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Option<(std::process::ExitStatus, String, String)> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1432,15 +1465,15 @@ pub(crate) fn run_with_timeout(
         }
     };
     let _ = child.wait();
-    let mut text = std::fs::read(&out_path)
+    let out = std::fs::read(&out_path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    if let Ok(b) = std::fs::read(&err_path) {
-        text.push_str(&String::from_utf8_lossy(&b));
-    }
+    let err = std::fs::read(&err_path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
-    Some((status, text))
+    Some((status, out, err))
 }
 
 /// Locate adb, trying in order: `$ZERO_SAIL_ADB`, then legacy
