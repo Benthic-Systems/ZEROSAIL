@@ -58,6 +58,14 @@ const ADB_PORT: u16 = 5555;
 /// (`QemuConfig::stdio_log`); its tail is surfaced in VM failure messages.
 const QEMU_STDIO_LOG: &str = "target/qemu-play.log";
 
+/// How much of the serial log the Logs pane follows. The file grows for
+/// the whole run; re-reading it whole every 200 ms would make the TUI's
+/// memory grow with it, and the pane only ever displays the tail.
+const SERIAL_LOG_TAIL_BYTES: u64 = 256 * 1024;
+
+/// How much of QEMU's stdio log is kept for the 6-line failure tail.
+const QEMU_STDIO_TAIL_BYTES: u64 = 64 * 1024;
+
 const ACTION_NAMES: [&str; 7] = [
     "Start VM",
     "Stop VM",
@@ -1590,7 +1598,7 @@ pub fn run_play(args: &[String]) -> ExitCode {
     };
     let checkpoints = list_checkpoints(&checkpoint_dir(), false).unwrap_or_default();
     let log_path = PathBuf::from(SERIAL_LOG_PATH);
-    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let log_text = supervisor::read_text_tail(&log_path, SERIAL_LOG_TAIL_BYTES);
     let mut app = App::new(
         profile_views(),
         settings,
@@ -1664,7 +1672,7 @@ fn profile_views() -> Vec<ProfileView> {
 }
 
 fn qemu_stdio_tail() -> String {
-    let text = std::fs::read_to_string(QEMU_STDIO_LOG).unwrap_or_default();
+    let text = supervisor::read_text_tail(Path::new(QEMU_STDIO_LOG), QEMU_STDIO_TAIL_BYTES);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return String::new();
@@ -1773,7 +1781,10 @@ fn event_loop<B: ratatui::backend::Backend>(
                 execute_effect(app, effect);
             }
             if app.log_follow {
-                if let Ok(text) = std::fs::read_to_string(&app.log_path) {
+                // Bounded tail, not the whole growing log: this runs every
+                // 200 ms for as long as the launcher is open.
+                let text = supervisor::read_text_tail(&app.log_path, SERIAL_LOG_TAIL_BYTES);
+                if !text.is_empty() {
                     app.set_log_text(&text);
                 }
             }

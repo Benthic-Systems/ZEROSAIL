@@ -32,7 +32,7 @@
 //! spellings), PATH, and well-known install dirs (see `locate_qemu` /
 //! `locate_adb`).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -1230,11 +1230,43 @@ pub fn run_smoke(cfg: &QemuConfig) -> Result<String, Box<dyn std::error::Error>>
 /// Its presence in the serial log is the Phase 2a pass criterion.
 pub const GUEST_MARKER: &str = "ZERO-SAIL-GUEST-MARKER-OK";
 
+/// How much of the serial log `serial_log_text` keeps (the log grows for
+/// the whole run; only its tail is ever printed or classified).
+const SERIAL_LOG_TAIL_BYTES: u64 = 1024 * 1024;
+
 fn read_log(path: &Path) -> String {
     match std::fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(_) => String::new(), // missing yet, or held open by QEMU
     }
+}
+
+/// Tail of a text file, at most `max_bytes` and aligned to a line
+/// boundary. The serial log grows for the whole run (`loglevel=7` Android
+/// boots append for hours) and every consumer only shows or classifies
+/// its tail, so reading it whole wastes RAM and time. Missing file = "".
+pub(crate) fn read_text_tail(path: &Path, max_bytes: u64) -> String {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let skip = len.saturating_sub(max_bytes);
+    if skip > 0 && f.seek(SeekFrom::Start(skip)).is_err() {
+        return read_log(path);
+    }
+    let mut bytes = Vec::new();
+    if f.read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if skip > 0 {
+        // The seek can land mid-line (and mid-UTF-8): drop the partial
+        // first line; lossy decoding already replaced broken sequences.
+        if let Some(nl) = text.find('\n') {
+            text.drain(..=nl);
+        }
+    }
+    text
 }
 
 fn log_tail(log: &str, n: usize) -> String {
@@ -2655,7 +2687,8 @@ impl AndroidSession {
         exited
     }
 
-    /// Final serial drain, then the whole serial log as text.
+    /// Final serial drain, then the serial log tail as text (bounded:
+    /// callers only print/classify the end of the log).
     pub fn serial_log_text(&mut self) -> String {
         for _ in 0..3 {
             if let Some(link) = self.serial_link.as_mut() {
@@ -2663,7 +2696,7 @@ impl AndroidSession {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        read_log(&self.serial_log)
+        read_text_tail(&self.serial_log, SERIAL_LOG_TAIL_BYTES)
     }
 }
 
@@ -4568,6 +4601,26 @@ mod tests {
         cfg.bridge = Some(false);
         cfg.headless = false;
         assert!(!super::bridge_wanted(&cfg), "--no-bridge forces off");
+    }
+
+    #[test]
+    fn text_tail_is_bounded_line_aligned_and_lossy_safe() {
+        let dir = std::env::temp_dir().join(format!("zero-sail-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.log");
+        let mut body = String::new();
+        for i in 0..10_000 {
+            body.push_str(&format!("line {i:05} padding padding padding\n"));
+        }
+        std::fs::write(&p, &body).unwrap();
+        let tail = super::read_text_tail(&p, 4096);
+        assert!(tail.len() <= 4096 + 64, "tail grew to {} bytes", tail.len());
+        assert!(tail.contains("line 09999"), "last line missing");
+        assert!(!tail.contains("line 00000"), "head should be dropped");
+        // A file under the cap is returned whole; a missing file is "".
+        assert_eq!(super::read_text_tail(&p, 10 * 1024 * 1024), body);
+        assert_eq!(super::read_text_tail(&dir.join("missing.log"), 4096), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

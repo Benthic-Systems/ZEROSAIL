@@ -1024,10 +1024,14 @@ pub fn collect_members(members: &[TarMember], prefixes: &[&str]) -> BTreeMap<Str
 /// decompressed sd_mod.ko.
 pub fn extract_apk(apk: &Path, kernel_out: &Path, config_out: &Path) -> Result<Vec<u8>, String> {
     let data = fs::read(apk).map_err(|e| format!("read {}: {e}", apk.display()))?;
+    // apk_members owns a decompressed copy of every member; drop the
+    // compressed APK buffer before processing them (peak = 2x APK, not 3x).
+    let members = apk_members(&data);
+    drop(data);
     let mut found_kernel = false;
     let mut found_config = false;
     let mut sd_mod: Option<Vec<u8>> = None;
-    for m in apk_members(&data) {
+    for m in members {
         if m.symlink {
             continue;
         }

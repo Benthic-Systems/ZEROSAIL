@@ -20,6 +20,7 @@
 //! screendump/savevm is expected to land.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -155,9 +156,18 @@ fn frame_filename(index: u32, wall: &WallClock, offset: f64, suffix: &str) -> St
 }
 
 fn sha256_file_lower(path: &Path) -> std::io::Result<String> {
-    let data = std::fs::read(path)?;
+    // Stream the frame file: screendumps can be multi-MB and the burst
+    // loop hashes one per interval, so never hold the whole file.
+    let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
-    h.update(&data);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
     Ok(hex_lower(&h.finalize()))
 }
 
