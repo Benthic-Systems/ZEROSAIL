@@ -6,9 +6,9 @@ QEMU, and drives the guest over QMP, a serial socket, and adb.
 In the run path, `src/probe.rs` supplies the default accelerator
 recommendation; separately, `probe` is its own subcommand reporting
 OS/arch, CPU, memory and disks.
-Research results themselves live in the [README](../README.md) — see
-[Phase 4 results](../README.md#phase-4-results-so-far); this page describes
-how the code runs, not what any guest achieved.
+Research results themselves live in the [README](../README.md) summary
+and [results.md](results.md) evidence; this page describes how the code
+runs, not what any guest achieved.
 
 ```text
 CLI (src/main.rs)
@@ -25,20 +25,26 @@ CLI (src/main.rs)
 
 With no subcommand, `probe` runs. Subcommands: `probe [--json]`,
 `check-qemu`, `plan`, `smoke`, `boot-linux`, `boot-android`, `fgo-test`,
-`setup`, `checkpoint`, `play`, `help`. Shared flags parsed by
+`prep`, `setup`, `checkpoint`, `play`, `bridge`, `input-probe`,
+`fps-overlay`, `measure-fps`, `watch-boot`, `parse-anim`,
+`attribute-pcdump`, `help`. Shared flags parsed by
 `parse_config_args` include `--accel`, `--memory`, `--smp`, `--cpu`,
-`--machine`, `--audio-device`, `--window`, `--loadvm`,
-`--snapshot-after-boot`, `--snapshot-before-shutdown`, `--usb-tablet`
-(experimental touch path; windowed only — see below), and
-`--ram-guard-gb` (strict host-RAM guard; see the RAM guard note under
+`--machine`, `--audio-device`, `--audio-backend`, `--window`,
+`--no-grab` (deprecated no-op), `--bridge`/`--no-bridge`,
+`--vga-device`, `--virgl`, `--qmp-port`, `--vnc-port`, `--loadvm`,
+`--snapshot-after-boot`, `--snapshot-before-shutdown`, `--skip-install`,
+`--no-reinstall`, `--setprop`, `--launch-unity-extra`, `--no-drive-taps`,
+`--hold-open`, `--usb-tablet` (experimental touch path; windowed only —
+see below), and `--ram-guard-gb` (strict host-RAM guard; see the RAM
+guard note under
 [Data flow: `boot-android`](#data-flow-boot-android)).
 `boot-android`/`fgo-test` additionally select a guest profile with
 `--guest` and accept path/port overrides (`--kernel`, `--initrd`,
 `--cdrom`, `--disk`, `--serial-log`, `--serial-port`, `--adb-port`,
 `--net-device`, `--append`, `--timeout`, `--screendump` /
 `--apk-dir`, `--screendump-dir`, `--rounds`).
-Per-guest defaults are in [guests.md](guests.md); full command list in
-[README Usage](../README.md#usage).
+Per-guest defaults are in [guests.md](guests.md); the full command
+cookbook is in [usage.md](usage.md).
 
 ## Accelerators (`src/probe.rs`)
 
@@ -78,8 +84,8 @@ GL-capable `--vga-device` is set (a GL device cannot realize under
   `hda-duplex`, or `AC97`, or a named `--audio-device` value. The
   backend defaults to the host platform's (`dsound` on Windows; real
   host audio; 2026-12-12 probe: present in the local Windows build,
-  `waveout` not compiled into it); `--audio-backend none` restores the
-  old silent backend.
+  which offers `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`);
+  `--audio-backend none` restores the old silent backend.
 - Experimental touch path: `-device qemu-xhci` + `-device usb-tablet`
   when `usb_tablet` is set (`--usb-tablet`) and the display is
   windowed — headless runs ignore the flag. Bliss maps the tablet to
@@ -171,7 +177,7 @@ stall snapshot, network strace) also run between launch and driving.
 drive/late phases early if the game main pid disappears, and
 `--no-drive-taps` / `--setprop` / `--launch-unity-extra` alter driving
 and launch as documented in the CLI help.
-Full evidence and outcomes: [README Phase 4](../README.md#phase-4-results-so-far).
+Full evidence and outcomes: [results.md](results.md).
 
 ```mermaid
 flowchart TD
@@ -223,7 +229,8 @@ command) and `checkpoint save|list|restore|delete` live in `launcher.rs`,
 dispatched from `main.rs`. Checkpoints are host-side copies of the
 profile data disk under `images/checkpoints/` with a sha256 record and a
 metadata text file — disk files, not internal snapshots (`savevm` is
-blocked on the WHPX path). `list` re-verifies, `restore` keeps a `.bak`
+blocked on the WHPX path). `list` shows the recorded sha256 state
+(`--verify` re-hashes), `restore` keeps a `.bak`
 of the current disk and re-checks. See [packaging.md](packaging.md) and
 [user-guide.md](user-guide.md).
 
@@ -296,7 +303,7 @@ flowchart TD
     K -- "yes" --> M["QEMU -loadvm restores the tag<br/>RAM and disk revert to the snapshot point"]
     M --> N["Work after the snapshot point is discarded<br/>an after-boot restore saves boot time, not game progress"]
     N --> O{"Skip-install resume of a mid-download checkpoint?"}
-    O -- "yes" --> P["Skip install, Houdini push and wait, logcat clear and monkey launch<br/>pm path still verifies the package<br/>drive and late phases shepherd the restored app"]
+    O -- "yes" --> P["Skip install, Houdini push and wait, restored-logcat preserve + clear, monkey launch<br/>pm path still verifies the package<br/>drive and late phases shepherd the restored app"]
     O -- "no" --> Q["Proceed with the normal run path<br/>for example reinstall after an after-boot restore"]
 ```
 

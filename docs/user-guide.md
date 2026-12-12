@@ -9,7 +9,8 @@ links there instead of restating them. Build/test commands and repo
 layout are in [development.md](development.md); failure signatures are
 in [troubleshooting.md](troubleshooting.md).
 
-Rank terms below follow the [README rank scale](../README.md#rank-scale-what-done-means-for-research):
+Rank terms below follow the
+[README rank scale](../README.md#rank-scale-what-done-means-for-research):
 **S** Android boots, **A** FGO launches, **C** asset download
 progresses, **B** title renders, **D** login reached, **EX** beyond
 the standard scale (past Rank D, e.g. sustained gameplay). Bliss 16
@@ -139,20 +140,21 @@ reachable yet (see
 
 Zero Sail never downloads or bundles FGO splits; you supply your own.
 Extract your `.xapk` splits into a directory under `images/fgo/`,
-named by ABI, matching the paths the README examples use:
+named by ABI, matching the paths the examples use:
 
 ```text
 images/fgo/armeabi_v7a/    (default --apk-dir for fgo-test)
 images/fgo/arm64_v8a/
 ```
 
-Pick the directory that matches your guest's bridge (see
+Pick the ABI your guest's ARM bridge can run (see
 [guests.md ARM bridges](guests.md#arm-bridges)): armeabi-v7a for
-Android-x86 9 and Bliss 15, arm64-v8a for Bliss 16.
+Android-x86 9; Bliss 15 can run either (armeabi-v7a for the ARM32
+experiments, arm64-v8a for the Rank EX route); Bliss 16 uses arm64-v8a.
 
 `zero-sail setup` defaults `--apk-dir` to `images/fgo/arm64_v8a` for
-every guest, so Android-x86 9 and Bliss 15 (armeabi-v7a) users must
-pass `--apk-dir images/fgo/armeabi_v7a` to setup.
+every guest, so Android-x86 9 users (and Bliss 15 ARM32 experiments)
+must pass `--apk-dir images/fgo/armeabi_v7a` to setup.
 
 ## 5. Run `fgo-test`
 
@@ -164,7 +166,7 @@ cargo run -- fgo-test --guest bliss --rounds 6 --window
 cargo run -- fgo-test --guest bliss16 --apk-dir images/fgo/arm64_v8a --accel tcg --cpu max --rounds 30
 ```
 
-Full command list is in [README Usage](../README.md#usage).
+Full command cookbook is in [usage.md](usage.md).
 `--rounds N` shortens/lengthens the late-observation phase (default
 8); slow TCG runs need many rounds. The supervisor installs the
 splits, launches the game, drives the opening screens with taps over
@@ -324,7 +326,8 @@ Everything generated lands under `images/` (gitignored):
 - `images/fgo-test/` — `fgo-test` screendump frames (`fgo-launch-*`,
   `fgo-drive-*`, `fgo-late-*`), `fgo-logcat.txt`, and the smaps/maps,
   PC, strace and stall-snapshot captures when produced. Naming and
-  phases: [diagnostics.md frame naming](diagnostics.md#run-outputs-and-frame-file-naming).
+  phases:
+  [diagnostics.md frame naming](diagnostics.md#run-outputs-and-frame-file-naming).
 - `images/android-boot.log` — serial log, **overwritten each run**
   (the previous run's log is removed at session start; the formatter
   has its own `images/format-data.log`). Caveats:
@@ -363,7 +366,7 @@ current disk; a later restore overwrites that `.bak`.
 
 ## See also
 
-- [README Usage](../README.md#usage) — every command form.
+- [Usage](usage.md) — every command form.
 - [Guests](guests.md) — profiles, bridges, accel/CPU constraints.
 - [Snapshots](snapshots.md) — boot/restore/checkpoint flags.
 - [Troubleshooting](troubleshooting.md) — recorded failure signatures.

@@ -12,7 +12,7 @@ Different tools, different jobs. Zero Sail's stated goal is a
 QEMU-supervised research launcher on PC that records precisely how
 far the FGO APK gets under a general-purpose emulator — and exactly
 where and why it blocks (see the
-[README TL;DR](../README.md#tldr)). Classification evidence
+[README overview](../README.md)). Classification evidence
 (screendumps, logcat, smaps, PC samples) is the product here. An
 official development emulator or your own phone may well be the
 right tool for development or for normal play; this project neither
@@ -53,13 +53,14 @@ own risk, since emulators are unsupported by the publisher. See
 
 TCG is QEMU's software CPU emulation: it works without hardware
 virtualization, but every guest instruction is translated
-(BLISS 16's arm64 workload is already translated once by
+(Bliss 16's arm64 workload is already translated once by
 `ndk_translation`, then emulated again by TCG — see
-[README Bliss 16](../README.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host)).
+[results.md Bliss 16](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host)).
 Software emulation of an already-translated workload is simply
 slow; the recorded consequences are minutes-long cold boots and a
 download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
-promise — see [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
+promise — see
+[user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
 On FPS: **60 fps is not a target on this stack**, and loading/static
 screens do not measure gameplay. The measured `gfxinfo` example
@@ -110,37 +111,35 @@ Two practical consequences:
 
 ## Do snapshots and downloads survive a game update?
 
-No. Downloaded assets are version-locked to the game build they
-were downloaded for (the README
-[packaging notes](../README.md#packaging) state this
-explicitly), and a snapshot holds the disk — including the game
+No. Downloaded assets are version-locked to the game build they were
+downloaded for, and a snapshot holds the disk — including the game
 data — exactly as it was at capture time. After a game update the
-recorded guidance is: redo the install/download on the new build,
-then take a fresh checkpoint. Do not expect a pre-update data disk
-or snapshot to carry across an update, and do not treat any
-checkpoint as a distributable preload: redistributing FGO data is
-out of scope, and a checkpoint holds only data downloaded on your
-own disk, for your own build.
+recorded guidance is: redo the install/download on the new build, then
+take a fresh checkpoint. Do not expect a pre-update data disk or
+snapshot to carry across an update, and do not treat any checkpoint as a
+distributable preload: redistributing FGO data is out of scope, and a
+checkpoint holds only data downloaded on your own disk, for your own
+build.
 
-## Why is there no sound?
+## What about sound?
 
-It should not be (2026-12-12): Android boots attach an
-`intel-hda`/`hda-duplex` audio device and the QEMU backend now
-defaults to `dsound` — real host audio. What the device is for has
-not changed: without any sound device,
+Sound works on Windows (2026-12-12): Android boots attach an
+`intel-hda`/`hda-duplex` audio device and the QEMU backend defaults to
+`dsound` — real host audio. What the device is for has not changed:
+without any sound device,
 `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null, and FGO's
 CRIWARE init crashes about 7 s after launch (`Integer.parseInt(null)`
 → ART abort); the attached device makes the sample rate non-null.
 Audible output used to be out of scope (silent `-audiodev none`
 backend); `--audio-backend none` opts back into that
 deterministic-silence mode, and `--audio-backend` selects any backend
-the QEMU build has (this build: `dsound`; `waveout` is not compiled
-in).
+the QEMU build has (the Windows default is `dsound`; this build offers
+`none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`).
 
 If you override it away you get the crash back:
 `--audio-device none` removes the device and reproduces the
 CRIWARE null-sample-rate failure. See
-[troubleshooting.md CRIWARE](troubleshooting.md#criware-crash-on-a-null-sample-rate-silent-intel-hda-default).
+[troubleshooting.md CRIWARE](troubleshooting.md#criware-crash-on-a-null-sample-rate-no-audio-device).
 
 ## What hardware is missing?
 
@@ -151,18 +150,20 @@ CRIWARE null-sample-rate failure. See
   [architecture.md QEMU command line](architecture.md#qemu-command-line-qemuconfigbuild_args)).
   Anything in the game that expects those devices will not find
   them.
-- **Software rendering only:** the Bliss profiles boot with
+- **Software rendering by default:** the Bliss profiles boot with
   `nomodeset HWACCEL=0` (software rendering; the default hardware
   path wants a real GPU — see
-  [guests.md profile table](guests.md#profile-table)). There is no
-  GPU passthrough in the recorded set-up.
+  [guests.md profile table](guests.md#profile-table)); `--virgl`
+  switches to the verified virtio-gpu shape. There is no GPU
+  passthrough in the recorded set-up.
 - **Display/input limits:** SDL `--window` plus headless QMP
   screendumps and adb `input` taps are implemented, with an
   automatic loopback VNC/RFB screendump fallback (`5269df8`) when
   QMP returns `no surface` (egl-headless observability); interactive
-  VNC display is not implemented (README Phase 3). An experimental
+  VNC display is not implemented. An experimental
   `--usb-tablet` touch path (windowed only, default off) exists for
-  the battle UI's touch requirement — see [README Status/Phase 3](../README.md#status)
+  the battle UI's touch requirement — see
+  [user-guide driving the window](user-guide.md#driving-the-window-by-hand)
   for its caveats.
 
 ## Is this affiliated with Aniplex or Delightworks?
@@ -171,7 +172,7 @@ No. Zero Sail is an independent research prototype. It is not
 affiliated with, endorsed by, or connected to Aniplex or
 Delightworks, and nothing proprietary is bundled or downloaded by
 it: guest images come from their official sources via the prep
-scripts, and FGO splits are user-supplied only (see
+commands, and FGO splits are user-supplied only (see
 [development.md images policy](development.md#images-policy)).
 
 ## What is this project not?

@@ -55,7 +55,7 @@ The volume identifier is the 32-byte field at offset 40 of each volume
 descriptor (descriptor sequence starts at sector 16, 2048 bytes per sector):
 
 | descriptor | type | encoding | padding |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | Primary Volume Descriptor | 1 | ASCII | `0x20` |
 | Joliet Supplementary Volume Descriptor | 2 (with a `%/` escape sequence) | UTF-16BE | `0x00 0x20` |
 

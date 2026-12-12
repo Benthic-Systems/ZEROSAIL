@@ -49,7 +49,8 @@ guest), not a host-platform assumption.
 - **Audio backends are unverified.** `pa` (Linux) and `coreaudio`
   (macOS) are QEMU backend names, but the local QEMU build may not
   include them; nothing probes `-audiodev help`. On Windows `dsound` was
-  verified on the reference build (`waveout` was not compiled in).
+  verified on the reference build (the build's drivers are
+  `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`).
 - **QEMU/adb packaging and discovery.** `locate_qemu`/`locate_adb`
   search Windows install locations first; Linux/macOS depend on
   `ZERO_SAIL_QEMU`/`ZERO_SAIL_ADB` or PATH. No Linux/macOS packages or

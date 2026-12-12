@@ -22,9 +22,8 @@ progresses, **B** title renders, **D** login reached.
 **(Recommended) Ship a portable zip first; defer installer and winget
 until a signed, GUI/productized release is actually wanted.** The zip
 is just the recorded ~1.2 MB release exe (`cargo build --release`; size
-as recorded in the [README](../README.md#packaging) and
-[development.md](development.md#build-test-run)) plus docs, licenses
-and prep commands. It needs no admin rights, upgrades by extracting
+recorded in [development.md](development.md#build-test-run)) plus docs,
+licenses and prep commands. It needs no admin rights, upgrades by extracting
 over the old folder while `images/` (data disks, internal snapshots,
 user splits) stays untouched, and uninstalls by deleting the folder.
 Its honest costs are unsigned-exe warnings and manual prerequisite
@@ -33,8 +32,8 @@ steps that no delivery mechanism can automate anyway (below).
 ## Verified starting points (from this repo)
 
 - **One exe, external prerequisites.** `cargo build --release`
-  produces `zero-sail.exe` (recorded as ~1.2 MB, in the
-  [README](../README.md#packaging)). QEMU and adb are never
+  produces `zero-sail.exe` (recorded as ~1.2 MB in
+  [development.md](development.md#build-test-run)). QEMU and adb are never
   bundled: `locate_qemu()` tries `ZERO_SAIL_QEMU` (legacy
   `FGO_EMU_QEMU`), PATH, then `C:\Program Files\qemu\...` on Windows;
   `locate_adb()` tries `ZERO_SAIL_ADB` (legacy `FGO_EMU_ADB`), PATH,
@@ -217,9 +216,10 @@ Current failures are raw errors, and ordering can mislead:
   treat as guaranteed). `plan` is a dry run and substitutes the bare
   binary name rather than failing.
 - **Missing adb:** there is no `check-adb` subcommand in the current
-  CLI ([README Usage](../README.md#usage)). On the Android boot path a
+  CLI ([usage.md](usage.md)). On the Android boot path a
   missing adb only produces a warning ("cannot poll boot_completed")
-  and the run continues without its PASS signal ([user-guide §1](user-guide.md#android-platform-tools-adb)
+  and the run continues without its PASS signal
+  ([user-guide §1](user-guide.md#android-platform-tools-adb)
   documents the WinGet install and the `locate_adb()` search order).
 - **Missing guest images:** kernel/initrd/ISO errors name the missing
   file and a prep command. The Rust prep port made the setup hints
@@ -243,7 +243,8 @@ every check, accumulates the failures, and ends by printing the next
    `images/` will be created (cwd today); if unwritable (e.g. under
    `Program Files`), say to extract to a writable folder and rerun.
 2. **QEMU:** run the `check-qemu` logic; if missing, print both
-   options from the user-guide — `winget install -e --id SoftwareFreedomConservancy.QEMU`
+   options from the user-guide —
+   `winget install -e --id SoftwareFreedomConservancy.QEMU`
    (commonly published id; hedge as the user-guide does) or
    <https://www.qemu.org/download/#windows> + add
    `C:\Program Files\qemu` to PATH or set `ZERO_SAIL_QEMU`.
@@ -287,14 +288,16 @@ here).
    accel/cpu/smp/memory tuple; snapshot restore is measured much
    faster than cold boot on Bliss 16/TCG, [snapshots.md](snapshots.md)).
    A TCG cold boot is slow (measured ~3 min to `boot_completed=1` on
-   Bliss 16; [user-guide §7](user-guide.md#7-how-long-things-take-measured-not-promised)) —
-   budget for it, don't promise WHPX timings that aren't recorded.
+   Bliss 16; see
+   [user-guide §7](user-guide.md#7-how-long-things-take-measured-not-promised))
+   — budget for it, don't promise WHPX timings that aren't recorded.
 4. **Stage from an allowlist:** copy only the §2 layout into a fresh
    staging folder. Verify `LICENSE-MIT`/`LICENSE-APACHE` are inside;
    verify `scripts/` present; verify the only file under staged
    `images/` is the placeholder `README.txt`.
 5. **Keep real `images/` out:** `/images/` is gitignored
-   ([.gitignore](../.gitignore), [development.md images policy](development.md#images-policy)) —
+   ([.gitignore](../.gitignore),
+   [development.md images policy](development.md#images-policy)) —
    confirm with `git status --porcelain` (nothing under `images/`
    tracked/staged) and by listing the staged folder/zip contents
    before publishing. Never zip the working tree recursively.

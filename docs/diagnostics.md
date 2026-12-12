@@ -42,9 +42,9 @@ dir (default `images/fgo-test/`; see
   either way.
 - **In-guest PC sampling, stall snapshots and strace
   (Android-x86 only).** These run only when the serial console shell
-  answered (`serial_diag_sent`, which README notes exists only on
-  Android-x86 9 — Bliss has no console shell, while the core
-  install/launch/drive flow works on all guests):
+  answered (`serial_diag_sent`; only Android-x86 9 presents that
+  console shell — see
+  [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)):
   - **PC sampler:** pushes `pcdump` from `images/strace-guest/` into
     the guest, runs it against the game pid (`pcdump <pid> 16 150`
     via the serial shell), and pulls the result to `fgo-pc.txt`
@@ -109,7 +109,8 @@ shell redirect is fine here.
 
 The game process is not readable from the unprivileged adb shell
 domain; escalate first. The harness's sequence is `adb root`, answer
-poll, reconnect (root restarts adbd; since `f1b8c12`), and this is the manual equivalent:
+poll, reconnect (root restarts adbd; since `f1b8c12`), and this is the manual
+equivalent:
 
 ```powershell
 adb -s 127.0.0.1:5555 shell pidof com.aniplex.fategrandorder
@@ -253,9 +254,9 @@ the serial-gated diagnostics run, `fgo-pc.txt`,
 the game crashed. `boot-android` separately writes its PASS
 screendump to `images/android-boot.png` by default. Companion files in the default
 `images/fgo-test/` are overwritten every run too — `fgo-logcat.txt`, `fgo-smaps-*.txt`,
-and `fgo-maps-*.txt` included (so README's "2.2 GiB mapped at the Android-x86 stall
-point" has no surviving artifact); use a separate `--screendump-dir` per
-experiment/guest when prior captures must survive.
+and `fgo-maps-*.txt` included (so the Android-x86 stall-point memory
+figures have no surviving artifact); use a separate
+`--screendump-dir` per experiment/guest when prior captures must survive.
 
 ## Serial log caveats
 
@@ -329,11 +330,11 @@ cargo run -- measure-fps --seconds 30 --interval 0.25
 ```
 
 Defaults: `--port 4444`, `--seconds 30`, `--interval 0.25`,
-`--out images/fps-burst`. The script (stdlib-only) holds one QMP
+`--out images/fps-burst`. The tool holds one QMP
 connection to `127.0.0.1:<port>` for the burst, negotiates
 `qmp_capabilities`, then repeatedly issues `screendump` (PNG
 first, PPM fallback — the supervisor's format order; unlike the
-supervisor, this script holds one QMP connection for the whole
+supervisor, this tool holds one QMP connection for the whole
 burst) at `--interval`
 for the window. It never sends a QMP quit/shutdown command; it
 disconnects when done. Because the connection is held for the
@@ -381,7 +382,7 @@ How to read it:
   durations, but only part of a dump may pause the guest, so
   treat that subtraction as an approximation. If screendump time
   dominates the burst (≥90% of elapsed, or a one-frame burst),
-  the script marks that figure "not meaningful" instead of
+  the tool marks that figure "not meaningful" instead of
   printing an inflated number. A burst mixing PNG and PPM frames
   also gets a caution: hashes cover raw encoded bytes, so a
   format switch can look like a picture change.
@@ -416,32 +417,96 @@ operations, so prefer `--interval 0.5` during long supervisor runs
 and run bursts between supervisor operations when you need
 undisturbed timings.
 
-The Python overlay's Tk window, `--integrate` click-through graph
+The old Python overlay's Tk window, `--integrate` click-through graph
 panel and `--title-only` QEMU-title mode are not ported: they are
 dev-only presentation, and the sampled estimate is the useful part.
 
 ### Title-screen FPS method: SF `--latency` + thread census (2026-12-11)
 
-Measure on an **animated** screen (title art, not LOADING/disclaimer), untouched; use a ≥60 s hold for a sustained claim.
+Measure on an **animated** screen (title art, not LOADING/disclaimer),
+untouched; use a ≥60 s hold for a sustained claim.
 
-- **BLAST layer name:** list layers and query the game's `SurfaceView[com.aniplex.fategrandorder/…](BLAST)#0` layer via `dumpsys SurfaceFlinger --latency '<BLAST layer>'` — the similarly named `ActivityRecordInputSink …` layer returns all-zero rows and measures nothing.
-- **Ring-buffer caveat:** `--latency` keeps only the last 127 presented frames (~4 s at 30 fps), so its median present interval is a final-window number, not a 60 s sustained FPS. Discard zero timestamps, the first interval, and intervals >1000 ms (scene-cut/stale-ring mixing); corroborate sustained claims with a `--timestats` window over the hold, or word the claim as the final-window median.
-- **Supervisor taps straddle title:** drive/late taps fire on timers during a hold; a tap landing mid-measurement makes the window scene-mixed — discard and rerun, unless A/B screencaps prove title throughout.
-- **Thread census:** sample per-thread `comm`+`stat` ~20 s apart and delta utime+stime (fields 14/15, after the last `)`):
+- **BLAST layer name:** list layers and query the game's
+  `SurfaceView[com.aniplex.fategrandorder/…](BLAST)#0` layer via
+  `dumpsys SurfaceFlinger --latency '<BLAST layer>'` — the similarly named
+  `ActivityRecordInputSink …` layer returns all-zero rows and measures nothing.
+- **Ring-buffer caveat:** `--latency` keeps only the last 127 presented frames
+  (~4 s at 30 fps), so its median present interval is a final-window number, not
+  a 60 s sustained FPS. Discard zero timestamps, the first interval, and
+  intervals >1000 ms (scene-cut/stale-ring mixing); corroborate sustained claims
+  with a `--timestats` window over the hold, or word the claim as the
+  final-window median.
+- **Supervisor taps straddle title:** drive/late taps fire on timers during a
+  hold; a tap landing mid-measurement makes the window scene-mixed — discard and
+  rerun, unless A/B screencaps prove title throughout.
+- **Thread census:** sample per-thread `comm`+`stat` ~20 s apart and delta
+  utime+stime (fields 14/15, after the last `)`):
 
-    pid=$(pidof com.aniplex.fategrandorder); for d in /proc/$pid/task/*; do echo "== $(basename $d) $(cat $d/comm)"; cat $d/stat; done
+  ```bash
+  pid=$(pidof com.aniplex.fategrandorder); for d in /proc/$pid/task/*; do echo "== $(basename $d) $(cat $d/comm)"; cat $d/stat; done
+  ```
 
-  Write braced `${12}`-style field forms in the guest shell, never bare `$12` (`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe `getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for cores/thread.
-- **Clean-segment check (2026-12-11 r4, Bliss 15 arm64 WHPX, untapped `--hold-open` dwell):** title (SF `--latency` BLAST layer, tail-40, 127/127 valid) median 32.711 ms = **30.57 FPS**, period identical; census 1.454 cores total, UnityMain 0.415. Battle dwell: median **30.57 FPS col2 / 28.65 col3**, period ~28.4 FPS; census 2.711 cores total, UnityMain 0.729. Ring-window/tail numbers, not by themselves sustained-FPS claims.
-- **Tail-slice bug found+fixed (r4 measurement script):** a PowerShell `..` precedence bug in the tail slice was fixed by computing `$tailStart`/`$tailEnd` first (`$allRows[$tailStart..$tailEnd]`); pre-fix tail slices should be recomputed, not quoted.
-- **Attack-animation FPS (2026-12-11 evening, Bliss 15 arm64 WHPX):** SF `--latency` BLAST tail-40, window proven by pre/post screencaps (card-burst → 3rd Attack Arts) + enemy HP delta. r5 period-avg **8.83 FPS (113.2 ms)** / tail-median 13.10 FPS (76.3 ms) / full-window median 18.3 FPS; r6 same-session baseline anim@800 period 7.34 FPS (136.2 ms) / median 11.46 FPS (87.2 ms). Zero frames ≤20 ms in the animation window (never exceeds the cap during combat); dwell stays 30.57 FPS. Interpretation: raster/CPU-bound during effects, not vsync-cap-bound.
-- **Mid-battle `wm size` downscale lesson (2026-12-11 evening):** `wm size 640x480` set mid-battle only letterboxed — the Unity surface does not resize live (system restart-app toast) — so that attempt is invalid as a raster test. Correct method (**TODO**): set the size before app launch, then measure.
-- **TailRows param-collision note (2026-12-11 evening):** a `$tailRows` parameter collision in the temp `measure_fps` script was fixed live (temp script only, distinct from the r4 `..` bug above); any pre-fix tail slices from that script should be recomputed, not quoted.
-- **Ring recapture caveat (2026-12-12, combat rings `b-*`/`e5*`):** the 127-frame SF ring overlaps between files at the ~5 s cadence (actual ~5.05 s): 32% of timestamps repeat and ~42% of >50 ms "spikes" are recaptures of the same frame (`b-*` set: 1002 raw → 581 unique). Dedupe by timestamp before quoting spike totals; per-file medians are unaffected. `anim-cap-*` files are byte-identical to `b-*` (same SHA-256) — not an independent capture and not a menu baseline.
-- **Dwell "median" is a tail statistic:** the quoted dwell median is the median of the 40 slowest frames, not the full distribution; the recomputed `b-*` dwell mean is 36.9 ms. Name which statistic a number is before comparing configs.
-- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works under `adb root` + Permissive SELinux; `zero-sail-guest-tools dso-attr` drives it and attributes the dump with the shared `pcattr` core (`zero-sail attribute-pcdump` on the host) mapping SAMPLE RIP values (x86_64 `R64` index 16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
-- **One-command combat bracket:** `zero-sail-guest-tools census-cap <prefix> <n>` (formerly `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
-- **Attack-window interpretation update (2026-12-12):** the r5/r6 "raster/CPU-bound" reading is refined by attribution — under VirGL the attack-effect cost is dominated by Houdini translation (translator runtime + JIT arena ≈93% of UnityMain samples), not rasterization; the fill-rate lever (in-game 低解像度) measures flat (ring `e5e`). See the field log in [optimization.md](optimization.md).
+  Write braced `${12}`-style field forms in the guest shell, never bare `$12`
+  (`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe
+  `getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for
+  cores/thread.
+- **Clean-segment check (2026-12-11 r4, Bliss 15 arm64 WHPX, untapped
+  `--hold-open` dwell):** title (SF `--latency` BLAST layer, tail-40, 127/127
+  valid) median 32.711 ms = **30.57 FPS**, period identical; census 1.454 cores
+  total, UnityMain 0.415. Battle dwell: median **30.57 FPS col2 / 28.65 col3**,
+  period ~28.4 FPS; census 2.711 cores total, UnityMain 0.729. Ring-window/tail
+  numbers, not by themselves sustained-FPS claims.
+- **Tail-slice bug found+fixed (r4 measurement script):** a PowerShell `..`
+  precedence bug in the tail slice was fixed by computing
+  `$tailStart`/`$tailEnd` first (`$allRows[$tailStart..$tailEnd]`); pre-fix tail
+  slices should be recomputed, not quoted.
+- **Attack-animation FPS (2026-12-11 evening, Bliss 15 arm64 WHPX):** SF
+  `--latency` BLAST tail-40, window proven by pre/post screencaps (card-burst →
+  3rd Attack Arts) + enemy HP delta. r5 period-avg **8.83 FPS (113.2 ms)** /
+  tail-median 13.10 FPS (76.3 ms) / full-window median 18.3 FPS; r6 same-session
+  baseline anim@800 period 7.34 FPS (136.2 ms) / median 11.46 FPS (87.2 ms).
+  Zero frames ≤20 ms in the animation window (never exceeds the cap during
+  combat); dwell stays 30.57 FPS. Interpretation: raster/CPU-bound during
+  effects, not vsync-cap-bound.
+- **Mid-battle `wm size` downscale lesson (2026-12-11 evening):**
+  `wm size 640x480` set mid-battle only letterboxed — the Unity surface does not
+  resize live (system restart-app toast) — so that attempt is invalid as a
+  raster test. Correct method (**TODO**): set the size before app launch, then
+  measure.
+- **TailRows param-collision note (2026-12-11 evening):** a `$tailRows`
+  parameter collision in the temp `measure_fps` script was fixed live (temp
+  script only, distinct from the r4 `..` bug above); any pre-fix tail slices
+  from that script should be recomputed, not quoted.
+- **Ring recapture caveat (2026-12-12, combat rings `b-*`/`e5*`):** the
+  127-frame SF ring overlaps between files at the ~5 s cadence (actual ~5.05 s):
+  32% of timestamps repeat and ~42% of >50 ms "spikes" are recaptures of the
+  same frame (`b-*` set: 1002 raw → 581 unique). Dedupe by timestamp before
+  quoting spike totals; per-file medians are unaffected. `anim-cap-*` files are
+  byte-identical to `b-*` (same SHA-256) — not an independent capture and not a
+  menu baseline.
+- **Dwell "median" is a tail statistic:** the quoted dwell median is the median
+  of the 40 slowest frames, not the full distribution; the recomputed `b-*`
+  dwell mean is 36.9 ms. Name which statistic a number is before comparing
+  configs.
+- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works
+  under `adb root` + Permissive SELinux; `zero-sail-guest-tools dso-attr` drives
+  it and attributes the dump with the shared `pcattr` core
+  (`zero-sail attribute-pcdump` on the host) mapping SAMPLE RIP values
+  (x86_64 `R64` index
+  16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4%
+  `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`),
+  6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the
+  pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
+- **One-command combat bracket:**
+  `zero-sail-guest-tools census-cap <prefix> <n>` (formerly
+  `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census
+  + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
+- **Attack-window interpretation update (2026-12-12):** the r5/r6
+  "raster/CPU-bound" reading is refined by attribution — under VirGL the
+  attack-effect cost is dominated by Houdini translation (translator runtime +
+  JIT arena ≈93% of UnityMain samples), not rasterization; the fill-rate lever
+  (in-game 低解像度) measures flat (ring `e5e`). See the field log in
+  [optimization.md](optimization.md).
 
 ### What to expect
 

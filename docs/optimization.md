@@ -51,7 +51,8 @@ Measured on the reference host (see
 - Snapshot restore to `boot_completed=1`: `waited` **26–29 s**
   (snapshots.md records a 26 s measurement).
 - Resumed download segment 77.4% → 100% in ~13 min (**~1.8%/min**,
-  measured). The 2–5%/min figure in [faq.md](faq.md#why-is-tcg-so-slow-what-fps-should-i-expect)
+  measured). The 2–5%/min figure in
+  [faq.md](faq.md#why-is-tcg-so-slow-what-fps-should-i-expect)
   / [user-guide.md](user-guide.md#7-how-long-things-take-measured-not-promised)
   is a circa estimate for the in-game download generally, not this
   resumed segment.
@@ -104,7 +105,8 @@ string (`tcg,thread=multi,tb-size=2048` is one value, per
   and the final `boot-android OK` / `NOT COMPLETE` verdict. The
   supervisor clock starts at QEMU spawn and it polls every 10 s after
   an initial 15 s (Phase 1 measurements, pre-patch; since `f1b8c12`
-  the first attempt is at 5 s with 2 s cadence once adbd answers), so `waited` cross-checks the watcher's
+  the first attempt is at 5 s with 2 s cadence once adbd answers), so `waited`
+  cross-checks the watcher's
   script-start clock rather than replacing it. Note the baseline
   watcher polled at 15 s and Phase 1 uses 5 s: treat differences on
   the order of the poll interval cautiously.
@@ -320,7 +322,8 @@ foreground poll inside the first 6 s launch window. Estimated savings
 TCG cold −12–25 s; plus install actuals when `--no-reinstall` is used.
 
 The headline item is an upstream QEMU fix merged after 11.1.0:
-commit [`3e985595ce`](https://gitlab.com/qemu-project/qemu/-/commit/3e985595ce6fb3b87021137aa49ea661f0c71eb8)
+commit
+[`3e985595ce`](https://gitlab.com/qemu-project/qemu/-/commit/3e985595ce6fb3b87021137aa49ea661f0c71eb8)
 (WHPX XSAVE-state error handling) and commit
 [`b63d6420ad`](https://gitlab.com/qemu-project/qemu/-/commit/b63d6420ad98510ff5bdb34ca0e83d7a29bb6719)
 (dynamic CPUID[0xD] EBX forwarding). Issue
@@ -340,31 +343,69 @@ established or locally verified fix.
 | P1 | Post-fix QEMU binary via `ZERO_SAIL_QEMU` for Bliss16 WHPX + F16C | The two commits above fix WHPX XSAVE get/set and CPUID[0xD] size reporting that make XSAVE/VEX models fail on 11.1.0–11.1.3; if Hyper-V then delivers the VEX F16C convert, `libndk_translation`'s hard `kHasF16C` check passes *and executes*. | **Tested 2026-12-11 — negative** (main-session live run; evidence `images/fgo-test-p1-weil/fgo-logcat-live.txt`): Weil `qemu-w64-setup-20261211` (self-reports QEMU 11.1.93 / v11.2.0-rc3-12140-g4b87b3e9ee; SHA-512 verified against publisher, installed side-by-side at `C:\qemu-weil12`, selected via `ZERO_SAIL_QEMU`) boots Bliss 16 WHPX (cpu `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+x2apic,+f16c,+xsave`, smp4/8192/q35) with no XSAVE VP-exit — only repeated `WHPX: Failed to set register 00002095, hr=c0350005` warnings — so the upstream XSAVE-state fix works for boot. But FGO still SIGILLs identically (`ndk_translation` init 20:20:05; `Cannot process signal 4` at `ConvertF16F32+15` 20:20:09; SIGABRT `UnityGfxDeviceW` ~5 s after Unity init): VEX F16C execution remains broken under WHPX on this Ryzen 5700X3D host, Bliss 16 arm64 stays TCG-only here, matching the #5031 pattern (messages vanish, crash persists). No code change — `locate_qemu()` already honors `ZERO_SAIL_QEMU`; do not `--loadvm` old snapshots under the new binary. |
 | P2 | Runtime `wm size`/`wm density` downscale (TCG snapshots; the override is accelerator-independent) | SwiftShader rasterization, SurfaceFlinger composition, and screendump cost scale with framebuffer pixels; supervisor taps are fractions of the runtime size, so the harness keeps driving correctly, and the tuple is unchanged so snapshots stay valid. | Untried on a restored session; a mid-battle `wm size 640x480` attempt on the Bliss 15 WHPX route only letterboxed because Unity's surface does not resize live ([diagnostics.md](diagnostics.md#title-screen-fps-method-sf---latency--thread-census-2026-12-11)) — invalid as a raster test. Correct method: set size/density **before** app launch. Plausibly 1.5–2.5× render-bound gain *(est., unmeasured)* at 640×480 vs 1024×768 — iteration speed on TCG, not playability alone. Treat as a per-boot runtime setting (override persistence across reboot unverified) and reapply after restore. |
 | P3 | Bliss `ANGLE=1` append | Bliss cmdline docs: `nomodeset ANGLE=1` or `HWACCEL=0 ANGLE=1` in a VM selects SwiftShader-Vulkan via ANGLE (SwANGLE) instead of the legacy SwiftShader EGL fork. | Untried; append-only (no code change) but needs a cold boot, so the login snapshot cannot be reused. Unknown sign/magnitude *(no perf data found)* — falsify cheaply and verify the renderer actually changed (`dumpsys SurfaceFlinger` / `ro.hardware.egl`). |
-| P4 | VirGL `virtio-vga-gl` + `HWC=drm_minigbm`/`GRALLOC=minigbm_arcvm` | Guest Mesa virgl forwards GLES to the host `libvirglrenderer`/ANGLE GPU (the research report notes the host DLLs are present in the installed QEMU), removing SwiftShader from the guest CPU path; needs modeset, so drop `nomodeset HWACCEL=0`, plus `video=<res>` in the append. | **Verified shape in combat 2026-12-12** — FGO-under-VirGL measured on arm64 (field log below); arm32 still pending — status, evidence and TODOs in [P4 - VirGL deep-dive](#p4---virgl-deep-dive). |
+| P4 | VirGL `virtio-vga-gl` + `HWC=drm_minigbm`/`GRALLOC=minigbm_arcvm` | Guest Mesa virgl forwards GLES to the host `libvirglrenderer`/ANGLE GPU (the research report notes the host DLLs are present in the installed QEMU), removing SwiftShader from the guest CPU path; needs modeset, so drop `nomodeset HWACCEL=0`, plus `video=<res>` in the append. | **Verified shape in combat 2026-12-12** — FGO-under-VirGL measured on arm64 (field log below); arm32 still pending — status, evidence and TODOs in [P4 — VirGL deep-dive](#p4--virgl-deep-dive). |
 | P5 | TCG `tb-size=2048`, separately `--smp 8`, as sustained-FPS single variables | `tb-size=2048` delays full TB-cache flush/retranslation of hot Unity+`ndk_translation` code; `--smp 8` gives job/render workers more vCPUs. Boot time is not the metric (Phase 1 E3/E1 already boot slower — see the results table above). | Untried for *sustained* FPS; modest at best *(est. 0–50%)* and each is a tuple change that invalidates snapshots, so only after P2/P3. Never combine the two. |
 | P6 | Bridge-version identification props | Query Bliss15's in-system Houdini version (`ro.dalvik.vm.native.bridge` / logcat `Found … libhoudini.so`) and Bliss16's `ro.ndk_translation.version` to select the correct transplant candidate. | Diagnostic only, trivial cost — grab during any scheduled run; Bliss15's Houdini version is currently unrecorded locally. De-risks P7. |
 | P7 | Houdini 13 transplant into Bliss16 | Intel Houdini 13.0.0a (WSA13, `wsa-13` branch) replaces `libndk_translation` and has no documented F16C requirement, avoiding the F16C gate entirely; needs props + binfmt_misc registration and a repacked/overlay system image (Bliss `system.sfs` is read-only). | Licensing-gated — do not bundle or commit the blobs; treated like the user-local `houdini9_y.sfs` precedent at most, and there is no official endpoint for Houdini 13. Maintainer decision required before this leaves the documented-option state; staged smoke test (Houdini loads, test binary runs) before any FGO attempt. |
 | P8 | `-accel whpx,ssd=off` on any working WHPX route | Disabling WHPX's separate security domain gives a significant MMIO performance increase (QEMU WHPX doc); software-rendered framebuffers are MMIO-heavy. | **Tested 2026-12-12 — dwell parity; animation pending** (Bliss 15 WHPX route, single variable vs the r5/r6 baselines): battle dwell median 32.711 ms = 30.57 FPS — identical to baseline (Unity 30-cap, no dwell headroom, as expected). The discriminating metric — attack-animation FPS (r6 same-session baseline: period-avg 7.34 FPS / median 11.46; r5: period-avg 8.83 FPS / tail-median 13.10) — is mid-measurement (SF `--latency` capture window armed; in-combat input verified: host taps → guest `BTN_MOUSE`). Methodology note: continuous 2.5 s adb polling degraded guest frame pacing to ~18 FPS (measurement artifact); 8 s polling verified cadence-clean (30.6 FPS); baselines used one-shot samples. Security tradeoff (a Hyper-V mitigation switched off) — documented local research-VM setting only; never a shipped default. |
 | P9 | `--machine pc` probe for WHPX F16C on the old binary | QEMU's WHPX quick-start uses `-M pc` while the local default is `q35`; XSAVE handling is accel-level, not chipset-level, so the prior is low. | Low prior *(est. <10%)*; a one-flag cold test worth running only if P1 is unavailable. Issue #4385 persisting on `q35` argues machine type is not the lever. |
 
-### P4 - VirGL deep-dive
+### P4 — VirGL deep-dive
 
-**Research update 2026-12-11 — was blocked/unverified (headless smoke since PASSed, below):** `-display none` + a GL device realize-fails; `--window` was required until egl-headless plumbing landed. Shipped ISOs contain a Virgl boot entry (`HWC=drm_minigbm GRALLOC=minigbm_arcvm`). Kernels are 6.1.112 with `CONFIG_DRM_VIRTIO_GPU=m` (module load by Bliss init **UNKNOWN** — TODO: verify). Guest Mesa 24.0.8 is GL-only: no Venus/Vulkan (Venus needs ≥24.2), and no venus/blob/hostmem on WIN32. QMP screendump is likely black under `sdl,gl=on` — judge by the `--window` framebuffer + `adb screencap`, not QMP frames.
+**Research update 2026-12-11 — was blocked/unverified (headless smoke since
+PASSed, below):** `-display none` + a GL device realize-fails; `--window` was
+required until egl-headless plumbing landed. Shipped ISOs contain a Virgl boot
+entry (`HWC=drm_minigbm GRALLOC=minigbm_arcvm`). Kernels are 6.1.112 with
+`CONFIG_DRM_VIRTIO_GPU=m` (module load by Bliss init **UNKNOWN** — TODO:
+verify). Guest Mesa 24.0.8 is GL-only: no Venus/Vulkan (Venus needs ≥24.2), and
+no venus/blob/hostmem on WIN32. QMP screendump is likely black under `sdl,gl=on`
+— judge by the `--window` framebuffer + `adb screencap`, not QMP frames.
 
-The supervisor's `--vga-device` plumbing (`-vga none` + `-device D`, `sdl,gl=on` when windowed) exists; since `97cc990` headless GL devices also get `-display egl-headless,gl=on` automatically, so VirGL runs no longer require `--window`. Distinct from the wedged `drmfb`+`gbm` on std VGA — here a real DRM device is intended.
+The supervisor's `--vga-device` plumbing (`-vga none` + `-device D`, `sdl,gl=on`
+when windowed) exists; since `97cc990` headless GL devices also get
+`-display egl-headless,gl=on` automatically, so VirGL runs no longer require
+`--window`. Distinct from the wedged `drmfb`+`gbm` on std VGA — here a real DRM
+device is intended.
 
-**Host GPU update 2026-12-11:** an RTX 5070 is present (`Win32_VideoController`), so the VirGL→ANGLE→D3D11 hardware path is viable on this host (not WARP-only).
+**Host GPU update 2026-12-11:** an RTX 5070 is present
+(`Win32_VideoController`), so the VirGL→ANGLE→D3D11 hardware path is viable on
+this host (not WARP-only).
 
-Headless VirGL plumbing is live (`97cc990`: headless GL devices auto-use `-display egl-headless,gl=on`); the Bliss 15 WHPX headless VirGL boot-smoke **PASSed 2026-12-11 21:27** (boot 32 s to `sys.boot_completed=1`; GLES `Mesa, virgl (ANGLE (NVIDIA GeForce RTX 5070…), OpenGL ES 2.0 Mesa 24.0.8`) — **pending** honesty retained for FGO-under-VirGL: `fgo-test` virgl-r1 **HUNG at Unity gfx init** (last Unity log `Product Name: Fate/GO` 21:29:47, no disclaimer and no Fatal signal through log end 21:33:10, on the smoke's `GRALLOC=minigbm_arcvm` pairing; host `SET_SCANOUT` spam decoded — ctrl `0x103` = `VIRTIO_GPU_CMD_SET_SCANOUT`, error `0x1203` = `VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID`, i.e. invalid-resource, narrowed to unknown resource or no D3D11 shared texture). Fix candidate `GRALLOC=minigbm` — **TODO live**. An arm64 VirGL driver is prepped temp-only (enriched CPU string, `GRALLOC=minigbm` default; **not executed**).
+Headless VirGL plumbing is live (`97cc990`: headless GL devices auto-use
+`-display egl-headless,gl=on`); the Bliss 15 WHPX headless VirGL boot-smoke
+**PASSed 2026-12-11 21:27** (boot 32 s to `sys.boot_completed=1`; GLES
+`Mesa, virgl (ANGLE (NVIDIA GeForce RTX 5070…), OpenGL ES 2.0 Mesa 24.0.8`) —
+**pending** honesty retained for FGO-under-VirGL: `fgo-test` virgl-r1 **HUNG at
+Unity gfx init** (last Unity log `Product Name: Fate/GO` 21:29:47, no disclaimer
+and no Fatal signal through log end 21:33:10, on the smoke's
+`GRALLOC=minigbm_arcvm` pairing; host `SET_SCANOUT` spam decoded — ctrl `0x103`
+= `VIRTIO_GPU_CMD_SET_SCANOUT`, error `0x1203` =
+`VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID`, i.e. invalid-resource, narrowed to
+unknown resource or no D3D11 shared texture). Fix candidate `GRALLOC=minigbm` —
+**TODO live**. An arm64 VirGL driver is prepped temp-only (enriched CPU string,
+`GRALLOC=minigbm` default; **not executed**).
 
-QMP screendump under `egl-headless` + `virtio-vga-gl` fails `no surface` deterministically: after guest `SET_SCANOUT` the console kind is `SCANOUT_TEXTURE` and `qemu_console_surface()` returns NULL for non-SURFACE kinds, despite egl-headless's pixman shadow surface; since `5269df8` the supervisor automatically falls back to a loopback VNC/RFB screendump for headless GL (QMP attempted first), with adb `screencap` remaining the independent cross-check (346,098 B screencap captured in the smoke).
+QMP screendump under `egl-headless` + `virtio-vga-gl` fails `no surface`
+deterministically: after guest `SET_SCANOUT` the console kind is
+`SCANOUT_TEXTURE` and `qemu_console_surface()` returns NULL for non-SURFACE
+kinds, despite egl-headless's pixman shadow surface; since `5269df8` the
+supervisor automatically falls back to a loopback VNC/RFB screendump for
+headless GL (QMP attempted first), with adb `screencap` remaining the
+independent cross-check (346,098 B screencap captured in the smoke).
 
-QEMU exited `0xc0000005` after the smoke (supervisor had already recorded boot-android OK, **Rank S**) — watch item.
+QEMU exited `0xc0000005` after the smoke (supervisor had already recorded
+boot-android OK, **Rank S**) — watch item.
 
 FGO-under-VirGL is **measured on arm64** (2026-12-12 — see the field log
 below); arm32 remains pending/TODO.
 
-The arm64 r1 run (2026-12-11 evening; `GRALLOC=minigbm`, `HWC=drm_minigbm`, `video=1280x720`) was **NEVER-LAUNCHED**: Unity hardware-warning → "Unable to initialize the Unity Engine Graphics API"; 52× `SET_SCANOUT` (ctrl `0x103` / error `0x1203`; same root-cause family as the ARM32 hang, error-exit manifestation); supervisor VNC+QMP screendumps all failed (0 frames; driver adb screencaps worked); QEMU exited `0xc0000005` (access violation) at the end of r1. That falsifies the simple "drop `_arcvm`" fix for arm64.
+The arm64 r1 run (2026-12-11 evening; `GRALLOC=minigbm`, `HWC=drm_minigbm`,
+`video=1280x720`) was **NEVER-LAUNCHED**: Unity hardware-warning → "Unable to
+initialize the Unity Engine Graphics API"; 52× `SET_SCANOUT` (ctrl `0x103` /
+error `0x1203`; same root-cause family as the ARM32 hang, error-exit
+manifestation); supervisor VNC+QMP screendumps all failed (0 frames; driver adb
+screencaps worked); QEMU exited `0xc0000005` (access violation) at the end of
+r1. That falsifies the simple "drop `_arcvm`" fix for arm64.
 
 Next candidate V2 `HWC=drmfb` is prepped temp-only (**TODO** live; not run).
 
@@ -374,9 +415,9 @@ The verified VirGL shape ran FGO combat end-to-end on Bliss 15 arm64
 (WHPX, 8 GiB, `-smp 4`, windowed `sdl,gl=on` + `-device virtio-vga-gl`,
 append `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no
 `nomodeset HWACCEL=0`; encoded in the launcher as `--virgl`
-(2026-12-12); exact manual invocation shape in
-`target/handoff-bridge-fps.md` "Current state"). Rings:
-`scripts/census-cap.sh` (pre/post screencaps + head-ordered `top -H`
+(2026-12-12); see [usage.md](usage.md) for the command forms). Rings:
+`zero-sail-guest-tools census-cap` (formerly
+`scripts/census-cap.sh`; pre/post screencaps + head-ordered `top -H`
 census + SF `--latency` BLAST ring, ~5–6 s cadence), parsed with
 `zero-sail parse-anim`. Caveats: ~42% of raw >50 ms ring "spikes" are
 recaptures of the same frame (dedupe before quoting totals), and the
@@ -416,7 +457,7 @@ were commissioned 2026-12-12 (research handoff Task 3).
 - **`icount` for FPS** — system emulation falls back to
   single-threaded round-robin under `-icount` per QEMU's MTTCG
   design doc; it is a determinism tool that costs wall-clock speed.
-  Source: https://www.qemu.org/docs/master/devel/multi-thread-tcg.html
+  Source: <https://www.qemu.org/docs/master/devel/multi-thread-tcg.html>
 - **Explicit `thread=multi`** — already the default for x86_64
   TCG (same doc; also Phase 1 E3 above). No-op.
 - **qemu-3dfx** — Glide/Mesa passthrough patching QEMU ≤9.2 for
@@ -425,7 +466,8 @@ were commissioned 2026-12-12 (research handoff Task 3).
 - **BlissOS 14 on Windows QEMU** — Bliss's own QEMU guide says it
   will not work due to the lack of software rendering on Bliss 14;
   no newer sourced contradicting evidence was found.
-  Source: https://docs.blissos.org/installation/install-in-a-virtual-machine/install-in-qemu/
+  Source:
+  <https://docs.blissos.org/installation/install-in-a-virtual-machine/install-in-qemu/>
 - **BlissOS 17 as an alternative guest** — the SourceForge
   `BlissOS17/` folders are empty placeholders (0 downloads), so
   there is no image to boot. (BlissOS 20 exists only as a tablet
@@ -468,12 +510,15 @@ were commissioned 2026-12-12 (research handoff Task 3).
   signatures, and the minimal-CPU strings above are TCG experiments,
   not WHPX fixes — see the
   [XSAVE signature](troubleshooting.md#whpx-crashes-with--cpu-host-or-max-xsave--vp-exit),
-  the [F16C/VEX signature](troubleshooting.md#ndk_translation-khasf16c-abort-and-sigill-with-vex-bliss-16),
-  and the [host caveat](compatibility.md#host-cpu-caveat-whpx--xsave-ryzen-7-5700x3d-reference-host).
+  the
+  [F16C/VEX signature](troubleshooting.md#ndk_translation-khasf16c-abort-and-sigill-with-vex-bliss-16),
+  and the
+  [host caveat](compatibility.md#host-cpu-caveat-whpx--xsave-ryzen-7-5700x3d-reference-host).
   Even a `qemu64` WHPX boot does not make WHPX viable for the Bliss 16
   game bundle (the `ndk_translation` F16C path — same link).
 - **Cold Bliss 16 boots land on the lock screen** (swipe-up unlock;
-  see [Keyguard lock after snapshot restore](troubleshooting.md#keyguard-lock-after-snapshot-restore)).
+  see
+  [Keyguard lock after snapshot restore](troubleshooting.md#keyguard-lock-after-snapshot-restore)).
   This is irrelevant to Phase 1: `boot-android` polls
   `sys.boot_completed` over adb and never needs the unlock. It only
   matters inside `fgo-test`, which already sends the swipe.
@@ -491,9 +536,10 @@ were commissioned 2026-12-12 (research handoff Task 3).
 
 ## See also
 
-- [Snapshots](snapshots.md) — tag discipline, capture/restore mechanics, measured numbers.
+- [Snapshots](snapshots.md) — tag discipline, capture/restore mechanics,
+  measured numbers.
 - [Troubleshooting](troubleshooting.md) — TCG/WHPX failure signatures.
 - [Compatibility](compatibility.md) — tested versions and the WHPX/XSAVE host caveat.
 - [Guests](guests.md) — profiles, disks, accel/CPU constraints.
 - [Diagnostics](diagnostics.md) — automatic captures and frame-file naming.
-- [README Usage](../README.md#usage) — the known-working Bliss 16 TCG forms these experiments vary.
+- [Usage](usage.md) — the known-working Bliss 16 TCG forms these experiments vary.
