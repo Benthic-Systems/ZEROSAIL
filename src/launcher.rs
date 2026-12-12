@@ -18,9 +18,10 @@
 //! checkpoints established, see docs/snapshots.md): `save` copies the
 //! profile's data disk while QEMU is off, verifies the copy with
 //! `qemu-img check` + sha256, and records both; `list` tabulates the
-//! checkpoints with a sha256 re-verification; `restore` copies a
-//! checkpoint back over the profile data disk (keeping a `.bak` of
-//! the current disk first) and re-checks; `delete` removes a
+//! checkpoints with a sha256 re-verification; `restore` stages a
+//! checkpoint beside the profile data disk (`.restore.part`), verifies
+//! it, then swaps it in atomically (keeping a `.bak` of the current
+//! disk) and re-checks; `delete` removes a
 //! checkpoint's qcow2 and both records (checkpoint names are unique
 //! and `save` refuses to overwrite, so `delete` is how a stale one is
 //! cleared). These are disk-file
@@ -1202,23 +1203,114 @@ pub(crate) struct RestoreInfo {
     pub(crate) verified_sha: Option<String>,
 }
 
-/// Copy `cp` over `disk` (keeping `<disk>.bak` of the previous disk
-/// when one exists), after verifying `cp` against its `.sha256`
-/// record. The caller handles the confirm prompt and profile→path
-/// resolution; this core is path-explicit for unit tests. The
-/// interactive launcher reuses it for its Checkpoints screen.
-pub(crate) fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, String> {
+/// `<disk>.restore.part`: the staged checkpoint during a restore.
+fn restore_part_path(disk: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.restore.part", disk.display()))
+}
+
+/// `<disk>.bak`: the previous disk kept by a restore.
+fn backup_path(disk: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.bak", disk.display()))
+}
+
+/// Swap a verified staged restore file into place: the current disk is
+/// moved aside to `<disk>.bak` first (on Windows a rename needs its
+/// destination to be absent), then the staged file is renamed over the
+/// disk. When the final rename fails the previous disk is moved back
+/// and the staged file removed; an error says where things are if even
+/// that rollback fails.
+fn swap_restored_disk(part: &Path, disk: &Path) -> Result<Option<PathBuf>, String> {
+    let bak = backup_path(disk);
+    let had_disk = disk.exists();
+    if had_disk {
+        if bak.exists() {
+            if let Err(e) = std::fs::remove_file(&bak) {
+                let _ = std::fs::remove_file(part);
+                return Err(format!(
+                    "cannot replace backup {}: {e} (disk unchanged)",
+                    bak.display()
+                ));
+            }
+        }
+        if let Err(e) = std::fs::rename(disk, &bak) {
+            let _ = std::fs::remove_file(part);
+            return Err(format!(
+                "cannot move {} aside to {}: {e} (disk unchanged)",
+                disk.display(),
+                bak.display()
+            ));
+        }
+    }
+    if let Err(e) = std::fs::rename(part, disk) {
+        if had_disk {
+            return match std::fs::rename(&bak, disk) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(part);
+                    Err(format!(
+                        "restore swap {} -> {} failed: {e} — original disk kept",
+                        part.display(),
+                        disk.display()
+                    ))
+                }
+                Err(re) => Err(format!(
+                    "restore swap {} -> {} failed: {e} AND moving {} back failed: {re} \
+                     — inspect {} (previous disk at {})",
+                    part.display(),
+                    disk.display(),
+                    bak.display(),
+                    disk.display(),
+                    bak.display()
+                )),
+            };
+        }
+        let _ = std::fs::remove_file(part);
+        return Err(format!(
+            "restore swap {} -> {} failed: {e} (disk was absent)",
+            part.display(),
+            disk.display()
+        ));
+    }
+    Ok(if had_disk { Some(bak) } else { None })
+}
+
+/// Staged restore core: copy `cp` to `<disk>.restore.part`, verify the
+/// copy against `cp`'s `.sha256` record (when one exists), flush it,
+/// then swap it in with [`swap_restored_disk`]. `check` runs on the
+/// swapped-in disk; its failure rolls the original disk back. On any
+/// failure the original disk is intact and the `.part` is removed.
+fn restore_checkpoint_with<F>(cp: &Path, disk: &Path, check: F) -> Result<RestoreInfo, String>
+where
+    F: FnOnce(&Path) -> Result<String, String>,
+{
     if !cp.exists() {
         return Err(format!("checkpoint {} does not exist", cp.display()));
     }
     let recorded = std::fs::read_to_string(sha_record_path(cp))
         .ok()
         .and_then(|s| s.split_whitespace().next().map(str::to_string));
-    let got =
-        sha256_file_upper(cp).map_err(|e| format!("cannot hash {}: {e}", cp.display()))?;
+    if disk.exists() {
+        disk_free_for_use(disk)?;
+    }
+    let part = restore_part_path(disk);
+    if let Err(e) = std::fs::copy(cp, &part) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "restore staging copy {} -> {} failed: {e}",
+            cp.display(),
+            part.display()
+        ));
+    }
+    let got = match sha256_file_upper(&part) {
+        Ok(g) => g,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("cannot hash {}: {e}", part.display()));
+        }
+    };
     let verified_sha = match recorded {
         Some(want) => {
             if !want.eq_ignore_ascii_case(&got) {
+                let _ = std::fs::remove_file(&part);
                 return Err(format!(
                     "sha256 mismatch for {}: recorded {want}, actual {got} — refusing to restore",
                     cp.display()
@@ -1228,40 +1320,41 @@ pub(crate) fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, 
         }
         None => None,
     };
-    if disk.exists() {
-        disk_free_for_use(disk)?;
+    // Make the staged bytes durable before they replace the disk.
+    if let Err(e) = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&part)
+        .and_then(|f| f.sync_all())
+    {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("cannot flush {}: {e}", part.display()));
     }
-    let backup = if disk.exists() {
-        let bak = PathBuf::from(format!("{}.bak", disk.display()));
-        std::fs::copy(disk, &bak).map_err(|e| {
-            format!(
-                "cannot back up {} -> {}: {e}",
-                disk.display(),
-                bak.display()
-            )
-        })?;
-        Some(bak)
-    } else {
-        None
-    };
-    std::fs::copy(cp, disk)
-        .map_err(|e| format!("restore copy {} -> {} failed: {e}", cp.display(), disk.display()))?;
-    let check = match locate_qemu_img() {
-        Some(img) => match qemu_img_check(&img, disk) {
-            Ok(_) => "exit=0".to_string(),
-            Err(e) => {
-                return Err(format!(
-                    "disk was replaced but qemu-img check failed — inspect {} \
-                     (previous content kept at {}): {e}",
-                    disk.display(),
-                    backup
-                        .as_ref()
-                        .map(|b| b.display().to_string())
-                        .unwrap_or_else(|| "none (disk was absent)".to_string())
-                ))
-            }
-        },
-        None => "skipped (qemu-img not found)".to_string(),
+    let backup = swap_restored_disk(&part, disk)?;
+    let check = match check(disk) {
+        Ok(s) => s,
+        Err(e) => {
+            // The swapped-in disk failed verification: put the original back.
+            let rollback = (|| -> Result<(), String> {
+                std::fs::remove_file(disk)
+                    .map_err(|re| format!("cannot remove {}: {re}", disk.display()))?;
+                if let Some(b) = &backup {
+                    std::fs::rename(b, disk).map_err(|re| {
+                        format!("cannot move {} back to {}: {re}", b.display(), disk.display())
+                    })?;
+                }
+                Ok(())
+            })();
+            return Err(match rollback {
+                Ok(()) => format!(
+                    "qemu-img check failed on the restored disk: {e} — original disk restored"
+                ),
+                Err(re) => format!(
+                    "qemu-img check failed on the restored disk: {e} AND rollback failed: {re} \
+                     — inspect {}",
+                    disk.display()
+                ),
+            });
+        }
     };
     Ok(RestoreInfo {
         checkpoint: cp.to_path_buf(),
@@ -1269,6 +1362,18 @@ pub(crate) fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, 
         backup,
         check,
         verified_sha,
+    })
+}
+
+/// Restore `cp` over `disk` through a staged copy (see
+/// [`restore_checkpoint_with`]), verifying with `qemu-img check` when
+/// it is available. The caller handles the confirm prompt and
+/// profile→path resolution; this core is path-explicit for unit tests.
+/// The interactive launcher reuses it for its Checkpoints screen.
+pub(crate) fn restore_checkpoint(cp: &Path, disk: &Path) -> Result<RestoreInfo, String> {
+    restore_checkpoint_with(cp, disk, |p| match locate_qemu_img() {
+        Some(img) => qemu_img_check(&img, p).map(|_| "exit=0".to_string()),
+        None => Ok("skipped (qemu-img not found)".to_string()),
     })
 }
 
@@ -1470,8 +1575,8 @@ fn cmd_checkpoint_restore(args: &[String]) -> ExitCode {
     ]);
     let cp = checkpoint_qcow2_path(&checkpoint_dir(), &name);
     // Warn before the confirm that a previous restore's .bak is about
-    // to be overwritten (restore_checkpoint copies over it silently).
-    let bak_path = PathBuf::from(format!("{}.bak", prof.disk.display()));
+    // to be overwritten (restore_checkpoint replaces it silently).
+    let bak_path = backup_path(&prof.disk);
     if prof.disk.exists() && bak_path.exists() {
         println!(
             "note: {} already exists and will be overwritten by this restore",
@@ -1544,10 +1649,11 @@ USAGE:
                              multi-GB disks); --no-verify is accepted
                              as an explicit override.
   zero-sail checkpoint restore --profile P --name N [--yes]
-                             Copy a checkpoint back over the profile's
-                             data disk (keeps a .bak of the current
-                             disk first; re-verifies sha256 +
-                             qemu-img check). Confirmation unless --yes.
+                             Stage a checkpoint beside the profile's
+                             data disk, verify it, then swap it in
+                             atomically (keeps a .bak of the current
+                             disk; re-verifies sha256 + qemu-img
+                             check). Confirmation unless --yes.
   zero-sail checkpoint delete --name N [--yes]
                              Remove a checkpoint (qcow2 + sha256 + txt
                              records). Confirmation unless --yes.
@@ -1872,6 +1978,109 @@ mod tests {
         std::fs::write(info.checkpoint.with_extension("qcow2.sha256"), "0000\n").unwrap();
         let err = restore_checkpoint(&info.checkpoint, &disk).unwrap_err();
         assert!(err.contains("sha256 mismatch"), "{err}");
+        remove_scratch(&root);
+    }
+
+    // -- staged restore (small plain files, no qemu-img) -----------------
+
+    /// A checkpoint file plus its `.sha256` record for `data`.
+    fn checkpoint_with_record(dir: &Path, data: &[u8]) -> PathBuf {
+        let cp = dir.join("cp.qcow2");
+        std::fs::write(&cp, data).unwrap();
+        std::fs::write(
+            sha_record_path(&cp),
+            format!("{}  {}\n", sha256_hex(data), cp.display()),
+        )
+        .unwrap();
+        cp
+    }
+
+    #[test]
+    fn restore_stages_swaps_and_keeps_backup() {
+        let root = scratch_dir("restore-happy");
+        let payload = b"checkpoint contents".to_vec();
+        let cp = checkpoint_with_record(&root, &payload);
+        let disk = root.join("data.qcow2");
+        std::fs::write(&disk, b"current disk contents").unwrap();
+        // A .bak from an earlier restore is replaced, not appended to.
+        std::fs::write(backup_path(&disk), b"stale backup").unwrap();
+        let info = restore_checkpoint_with(&cp, &disk, |_| Ok("exit=0".to_string())).unwrap();
+        assert_eq!(std::fs::read(&disk).unwrap(), payload);
+        assert_eq!(
+            std::fs::read(backup_path(&disk)).unwrap(),
+            b"current disk contents"
+        );
+        assert_eq!(info.backup.as_deref(), Some(backup_path(&disk).as_path()));
+        assert_eq!(info.verified_sha.as_deref(), Some(sha256_hex(&payload).as_str()));
+        assert!(!restore_part_path(&disk).exists());
+        // Absent disk: restored from the checkpoint, no backup.
+        let disk2 = root.join("absent.qcow2");
+        let info2 = restore_checkpoint_with(&cp, &disk2, |_| Ok("ok".to_string())).unwrap();
+        assert!(info2.backup.is_none());
+        assert_eq!(std::fs::read(&disk2).unwrap(), payload);
+        assert!(!restore_part_path(&disk2).exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn restore_checksum_mismatch_leaves_disk_intact() {
+        let root = scratch_dir("restore-sha-mismatch");
+        let cp = root.join("cp.qcow2");
+        std::fs::write(&cp, b"checkpoint bytes").unwrap();
+        std::fs::write(sha_record_path(&cp), "0000\n").unwrap();
+        let disk = root.join("data.qcow2");
+        std::fs::write(&disk, b"original disk bytes").unwrap();
+        let err = restore_checkpoint_with(&cp, &disk, |_| Ok("unused".to_string())).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
+        assert!(!restore_part_path(&disk).exists());
+        assert!(!backup_path(&disk).exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn restore_copy_failure_leaves_disk_intact() {
+        let root = scratch_dir("restore-copy-fail");
+        // A directory where the checkpoint file should be: staging fails.
+        let cp = root.join("cp.qcow2");
+        std::fs::create_dir(&cp).unwrap();
+        let disk = root.join("data.qcow2");
+        std::fs::write(&disk, b"original disk bytes").unwrap();
+        let err = restore_checkpoint_with(&cp, &disk, |_| Ok("unused".to_string())).unwrap_err();
+        assert!(err.contains("staging copy"), "{err}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
+        assert!(!restore_part_path(&disk).exists());
+        assert!(!backup_path(&disk).exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn restore_swap_rename_failure_rolls_back() {
+        let root = scratch_dir("restore-rename-fail");
+        let disk = root.join("data.qcow2");
+        std::fs::write(&disk, b"original disk bytes").unwrap();
+        // Missing staged file: the final rename fails after the disk was
+        // moved aside, so the swap must move the original back.
+        let part = restore_part_path(&disk);
+        let err = swap_restored_disk(&part, &disk).unwrap_err();
+        assert!(err.contains("original disk kept"), "{err}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
+        assert!(!backup_path(&disk).exists());
+        assert!(!part.exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn restore_check_failure_rolls_back_original() {
+        let root = scratch_dir("restore-check-fail");
+        let cp = checkpoint_with_record(&root, b"checkpoint bytes");
+        let disk = root.join("data.qcow2");
+        std::fs::write(&disk, b"original disk bytes").unwrap();
+        let err = restore_checkpoint_with(&cp, &disk, |_| Err("bad qcow2".to_string())).unwrap_err();
+        assert!(err.contains("original disk restored"), "{err}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
+        assert!(!backup_path(&disk).exists());
+        assert!(!restore_part_path(&disk).exists());
         remove_scratch(&root);
     }
 

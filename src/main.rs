@@ -187,11 +187,12 @@ USAGE:
                              created, sha256 ok?); --no-verify skips the
                              sha256 re-hash.
   zero-sail checkpoint restore --profile P --name N [--yes]
-                             Copy a checkpoint back over the profile's data
-                             disk (keeps a .bak of the current disk first;
-                             re-verifies sha256 + qemu-img check). Cold
-                             boot: RAM state is not carried. Interactive
-                             confirmation unless --yes.
+                             Stage a checkpoint beside the profile's data
+                             disk, verify it, then swap it in atomically
+                             (keeps a .bak of the current disk; re-verifies
+                             sha256 + qemu-img check). Cold boot: RAM state
+                             is not carried. Interactive confirmation
+                             unless --yes.
   zero-sail checkpoint delete --name N [--yes]
                              Remove a checkpoint (qcow2 + sha256 + txt
                              records) from images/checkpoints/. Names are
