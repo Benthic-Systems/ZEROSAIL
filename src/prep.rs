@@ -421,19 +421,50 @@ fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
 static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn curl(url: &str, dest: &Path) -> Result<(), String> {
+    // TODO(merge): main's prep branch uses reqwest; consolidate this
+    // downloader onto it when rust-port is merged (no HTTP crate exists on
+    // this branch). Until then curl is the transport, but the transfer is
+    // staged and bounded so an interrupted/stalled download can never be
+    // mistaken for a cache hit:
+    //  - write to <dest>.part and rename only after a non-empty transfer,
+    //  - abort after 60 s below 1 KiB/s (a stalled mirror cannot hang prep).
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     }
+    let mut part_os = dest.as_os_str().to_os_string();
+    part_os.push(".part");
+    let part = PathBuf::from(part_os);
+    let _ = std::fs::remove_file(&part);
     let status = Command::new("curl")
-        .args(["-fsSL", "--retry", "3", "--connect-timeout", "30", "-o"])
-        .arg(dest)
+        .args([
+            "-fsSL",
+            "--retry",
+            "3",
+            "--connect-timeout",
+            "30",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
+            "-o",
+        ])
+        .arg(&part)
         .arg(url)
         .status()
         .map_err(|e| format!("cannot run curl ({e}); install curl to fetch guest images"))?;
     if !status.success() {
+        let _ = std::fs::remove_file(&part);
         return Err(format!("curl failed for {url} ({status})"));
     }
-    Ok(())
+    let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if len == 0 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("curl wrote no data for {url}"));
+    }
+    // Windows rename does not replace an existing file.
+    let _ = std::fs::remove_file(dest);
+    std::fs::rename(&part, dest)
+        .map_err(|e| format!("rename {} -> {}: {e}", part.display(), dest.display()))
 }
 
 /// Download to `dest` unless it is already a non-empty cache file

@@ -301,8 +301,8 @@ mod win {
         GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
         PeekMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowsHookExW, TranslateMessage,
         UnhookWindowsHookEx, HHOOK, MSG, MSLLHOOKSTRUCT, PM_REMOVE, WH_MOUSE_LL, WM_LBUTTONDBLCLK,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-        WM_RBUTTONUP,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_QUIT,
+        WM_RBUTTONDOWN, WM_RBUTTONUP,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -925,7 +925,20 @@ mod win {
         }
     }
 
-    unsafe fn acquire_mutex() -> Option<HANDLE> {
+    /// Owns the single-instance mutex: released and closed on EVERY return
+    /// path (early failures included), not just the normal pump exit.
+    struct MutexGuard(HANDLE);
+
+    impl Drop for MutexGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = ReleaseMutex(self.0);
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    unsafe fn acquire_mutex() -> Option<MutexGuard> {
         let name: Vec<u16> = MUTEX_NAME
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -933,7 +946,7 @@ mod win {
         let handle = CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr())).ok()?;
         let wait = WaitForSingleObject(handle, 0);
         if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
-            Some(handle)
+            Some(MutexGuard(handle))
         } else {
             // Another live instance holds it: two bridges shadow each other
             // in the LL hook chain ("alive but silent" input).
@@ -956,7 +969,7 @@ mod win {
 
         unsafe {
             enable_dpi();
-            let Some(mutex) = acquire_mutex() else {
+            let Some(_mutex) = acquire_mutex() else {
                 println!("mouse-bridge: another instance holds {MUTEX_NAME} - exiting");
                 return ExitCode::SUCCESS;
             };
@@ -1056,10 +1069,20 @@ mod win {
                     break;
                 }
                 // Pump: PeekMessage drains the thread queue, which is what
-                // makes WH_MOUSE_LL callbacks fire on this thread.
+                // makes WH_MOUSE_LL callbacks fire on this thread. WM_QUIT
+                // ends the pump (the bridge itself never posts it, but an
+                // external PostThreadMessage/close must not be ignored).
+                let mut quitting = false;
                 while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        quitting = true;
+                        break;
+                    }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
+                }
+                if quitting {
+                    break;
                 }
 
                 // Drain swallowed events.
@@ -1148,8 +1171,6 @@ mod win {
                 std::thread::sleep(Duration::from_millis(5));
             }
             uninstall_hook();
-            let _ = ReleaseMutex(mutex);
-            let _ = CloseHandle(mutex);
             println!("mouse-bridge: stopped (hook removed)");
             ExitCode::SUCCESS
         }

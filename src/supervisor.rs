@@ -2576,6 +2576,14 @@ fn bridge_wanted(cfg: &QemuConfig) -> bool {
 /// the VM itself is never affected. The child is killed by
 /// `AndroidSession::shutdown`.
 fn spawn_mouse_bridge(adb_serial: &str, steps: &mut Vec<String>) -> Option<Child> {
+    // The bridge is a Windows-only WH_MOUSE_LL hook; on other hosts the
+    // child would exit FAILURE immediately, so never claim "auto-started".
+    if !cfg!(windows) {
+        steps.push(
+            "mouse-bridge: Windows-only (WH_MOUSE_LL hook); skipped on this host".to_string(),
+        );
+        return None;
+    }
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {

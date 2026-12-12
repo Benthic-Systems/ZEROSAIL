@@ -617,8 +617,17 @@ mod win {
 
     pub(super) fn run_probe(opts: &ProbeOptions) -> ExitCode {
         unsafe {
+            // Per-monitor-v2 like bridge.rs: hook/host coordinates are
+            // physical px, so an unaware (virtualized) process would map
+            // ClientToScreen and SetCursorPos differently on mixed-DPI
+            // displays. Legacy fallback only if PMv2 is unavailable.
+            use windows::Win32::UI::HiDpi::{
+                SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            };
             use windows::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
-            let _ = SetProcessDPIAware();
+            if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).0 == 0 {
+                let _ = SetProcessDPIAware();
+            }
         }
         if opts.list_windows {
             println!("Top-level visible windows (pid, hwnd, title):");
