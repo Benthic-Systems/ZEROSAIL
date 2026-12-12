@@ -116,7 +116,7 @@ public static class WinBridge {
     private static HookProc _proc;
     private static IntPtr _hook = IntPtr.Zero;
 
-    private static bool IsInsideQemuClient(int x, int y) {
+    public static bool IsInsideQemuClient(int x, int y) {
         IntPtr h = QemuHwnd;
         if (h == IntPtr.Zero) return false;
         POINT p = new POINT();
@@ -425,11 +425,15 @@ function Send-Tap([int]$gx, [int]$gy) {
         if ($script:AdbShell.HasExited) { Start-AdbShell }
         if ($script:AdbShell -and -not $script:AdbShell.HasExited) {
             try {
-                $script:AdbShellIn.WriteLine("input tap $gx $gy")
-                return
-            } catch {
-                $script:AdbShell = $null; $script:AdbShellIn = $null
-            }
+                # Bounded write: HasExited only detects a dead process - a
+                # shell that is alive but no longer reading stdin would block
+                # WriteLine forever and stall the pump that services the hook.
+                $task = $script:AdbShellIn.WriteLineAsync("input tap $gx $gy")
+                if ($task.Wait(200) -and -not $task.IsFaulted) { return }
+                Write-Host "warn: adb shell write stalled - recycling"
+            } catch { }
+            try { $script:AdbShell.Kill() } catch {}
+            $script:AdbShell = $null; $script:AdbShellIn = $null
         }
     }
     [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "tap", "$gx", "$gy"))
@@ -630,7 +634,10 @@ try {
             # input, which caused false re-installs while typing.
             $cur = New-Object WinBridge+POINT
             $curOk = [WinBridge]::GetCursorPos([ref]$cur)
-            $moved = $curOk -and (($cur.X -ne $lastCursorX) -or ($cur.Y -ne $lastCursorY))
+            # Only cursor movement OVER the QEMU window counts: movement
+            # elsewhere (or keyboard input) must not trigger a reinstall.
+            $moved = $curOk -and (($cur.X -ne $lastCursorX) -or ($cur.Y -ne $lastCursorY)) -and
+                     [WinBridge]::IsInsideQemuClient($cur.X, $cur.Y)
             if ($moved -and ($events -eq $lastEvents)) {
                 $newHook = [WinBridge]::Reinstall()
                 if ($newHook -eq [IntPtr]::Zero) {
