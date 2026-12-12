@@ -86,6 +86,8 @@ fn escape(s: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            // A leading '#' would turn a data line into a comment line.
+            '#' => out.push_str("\\#"),
             _ => out.push(c),
         }
     }
@@ -105,6 +107,7 @@ fn unescape(s: &str) -> String {
             Some('t') => out.push('\t'),
             Some('n') => out.push('\n'),
             Some('r') => out.push('\r'),
+            Some('#') => out.push('#'),
             Some(other) => {
                 out.push('\\');
                 out.push(other);
@@ -113,6 +116,29 @@ fn unescape(s: &str) -> String {
         }
     }
     out
+}
+
+/// Windows long-path prefix for host I/O (`\\?\C:\...`); a no-op
+/// elsewhere. Guest trees routinely exceed MAX_PATH.
+pub(crate) fn long_path(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_default().join(p)
+        };
+        let s = abs.as_os_str().to_string_lossy();
+        if s.starts_with(r"\\?\") {
+            abs
+        } else {
+            PathBuf::from(format!(r"\\?\{}", s))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        p.to_path_buf()
+    }
 }
 
 /// Render a manifest as TSV text (sorted by guest path).
@@ -193,12 +219,15 @@ pub(crate) fn default_manifest_path(tree: &Path) -> PathBuf {
 
 /// Load `<tree>.manifest.tsv` when it exists; `None` means "plain host
 /// tree, no guest metadata".
-pub(crate) fn load_manifest(tree: &Path, explicit: Option<&Path>) -> Result<Option<Vec<TreeEntry>>, String> {
+pub(crate) fn load_manifest(
+    tree: &Path,
+    explicit: Option<&Path>,
+) -> Result<Option<Vec<TreeEntry>>, String> {
     let path = match explicit {
         Some(p) => p.to_path_buf(),
         None => default_manifest_path(tree),
     };
-    match std::fs::read_to_string(&path) {
+    match std::fs::read_to_string(long_path(&path)) {
         Ok(text) => Ok(Some(parse_manifest(&text)?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && explicit.is_none() => Ok(None),
         Err(e) => Err(format!("cannot read manifest {}: {e}", path.display())),
@@ -208,7 +237,10 @@ pub(crate) fn load_manifest(tree: &Path, explicit: Option<&Path>) -> Result<Opti
 /// Characters NTFS rejects in a file name (plus `/`, control chars and
 /// `%`, which is the encoding escape). Non-ASCII stays UTF-8.
 fn needs_encoding(c: char) -> bool {
-    matches!(c, '%' | '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20
+    matches!(
+        c,
+        '%' | '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+    ) || (c as u32) < 0x20
 }
 
 /// Encode one guest path component into a Windows-safe host name.
@@ -270,7 +302,10 @@ pub(crate) fn unique_host_names(names: &[String]) -> Vec<String> {
         used.insert(candidate.to_lowercase(), 1);
         assigned[i] = Some(candidate);
     }
-    assigned.into_iter().map(|s| s.unwrap_or_default()).collect()
+    assigned
+        .into_iter()
+        .map(|s| s.unwrap_or_default())
+        .collect()
 }
 
 /// Diff two manifests by guest path. `ino` is ignored (inode numbers are
@@ -371,6 +406,39 @@ mod tests {
         let mut want = entries.clone();
         want.sort_by(|a, b| a.path.cmp(&b.path));
         assert_eq!(back, want);
+    }
+
+    #[test]
+    fn hash_prefixed_paths_are_not_treated_as_comments() {
+        let entries = vec![
+            TreeEntry {
+                path: "#hidden".into(),
+                host: "#hidden".into(),
+                kind: EntryKind::File,
+                mode: 0o100644,
+                uid: 0,
+                gid: 0,
+                size: 1,
+                ino: 5,
+                extra: "aa".into(),
+            },
+            TreeEntry {
+                path: "a/#b".into(),
+                host: "a/#b".into(),
+                kind: EntryKind::Dir,
+                mode: 0o40755,
+                uid: 0,
+                gid: 0,
+                size: 0,
+                ino: 6,
+                extra: "-".into(),
+            },
+        ];
+        let text = manifest_to_string(&entries);
+        let back = parse_manifest(&text).unwrap();
+        assert_eq!(back.len(), 2, "a '#' path was dropped:\n{text}");
+        assert_eq!(back[0].path, "#hidden");
+        assert_eq!(back[1].path, "a/#b");
     }
 
     #[test]

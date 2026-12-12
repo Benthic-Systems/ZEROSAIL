@@ -14,8 +14,9 @@
 //!   It never touches bitmaps, group descriptors or extent trees, so it
 //!   cannot add, remove or grow files - but it preserves everything else
 //!   (SELinux xattrs, timestamps of untouched files, inode numbers). It
-//!   refuses images with metadata checksums (no checksum update) and
-//!   warns before touching a journaled image.
+//!   restamps inode checksums on `metadata_csum` images (the only
+//!   checksummed structure it modifies) and warns before touching a
+//!   journaled image.
 //! * **rebuild** (`image apply` without `--in-place`, via `fstool`'s ext4
 //!   writer): a fresh ext4 from the tree, supporting add/remove/rename.
 //!   It does not preserve xattrs, timestamps, inode numbers or the
@@ -24,11 +25,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::manifest::{unique_host_names, EntryKind, TreeEntry};
+use super::manifest::{long_path, unique_host_names, EntryKind, TreeEntry};
 
 const EXT4_MAGIC: u16 = 0xEF53;
 const ROOT_INO: u32 = 2;
@@ -99,11 +100,7 @@ impl Ext4Info {
         let feature_incompat = le32(sb, 96);
         let feature_ro_compat = le32(sb, 100);
         let has_64bit = feature_incompat & 0x80 != 0;
-        let desc_size = if has_64bit {
-            le16(sb, 254).max(32)
-        } else {
-            32
-        };
+        let desc_size = if has_64bit { le16(sb, 254).max(32) } else { 32 };
         let blocks_lo = le32(sb, 4) as u64;
         let blocks_hi = if has_64bit { le32(sb, 0x150) as u64 } else { 0 };
         let free_lo = le32(sb, 12) as u64;
@@ -136,6 +133,35 @@ impl Ext4Info {
             has_metadata_csum: feature_ro_compat & 0x400 != 0,
             has_64bit,
         })
+    }
+
+    /// Features this reader/writer does not implement. They are refused
+    /// instead of being parsed as if absent: inline_data keeps file data in
+    /// `i_block`, meta_bg moves the group descriptor table, bigalloc changes
+    /// the block unit, encrypt hides names and ea_inode moves xattrs.
+    pub(crate) fn unsupported_features(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let inc = self.feature_incompat;
+        let ro = self.feature_ro_compat;
+        if inc & 0x1 != 0 {
+            out.push("compression");
+        }
+        if inc & 0x10 != 0 {
+            out.push("meta_bg");
+        }
+        if inc & 0x400 != 0 {
+            out.push("ea_inode");
+        }
+        if inc & 0x8000 != 0 {
+            out.push("inline_data");
+        }
+        if inc & 0x10000 != 0 {
+            out.push("encrypt");
+        }
+        if ro & 0x200 != 0 {
+            out.push("bigalloc");
+        }
+        out
     }
 
     pub(crate) fn uuid_string(&self) -> String {
@@ -303,7 +329,8 @@ pub(crate) struct Ext4Reader {
 
 impl Ext4Reader {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let file = File::open(long_path(path))
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         Self::from_file(file, path)
     }
 
@@ -311,14 +338,17 @@ impl Ext4Reader {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(path)
+            .open(long_path(path))
             .map_err(|e| format!("cannot open {} read-write: {e}", path.display()))?;
         Self::from_file(file, path)
     }
 
     fn from_file(mut file: File, path: &Path) -> Result<Self, String> {
         if file.metadata().map(|m| m.len()).unwrap_or(0) < 2048 {
-            return Err(format!("{} is too small to hold an ext4 superblock", path.display()));
+            return Err(format!(
+                "{} is too small to hold an ext4 superblock",
+                path.display()
+            ));
         }
         let mut sb = [0u8; 1024];
         file.seek(SeekFrom::Start(1024))
@@ -330,6 +360,16 @@ impl Ext4Reader {
         }
         if info.inodes_per_group == 0 || info.blocks_per_group == 0 {
             return Err("ext4 superblock has zero inodes/blocks per group".to_string());
+        }
+        let unsupported = info.unsupported_features();
+        if !unsupported.is_empty() {
+            return Err(format!(
+                "{}: unsupported ext4 feature(s): {} - refusing to read or write this image \
+                 (inline_data/meta_bg/bigalloc/encrypt/ea_inode/compression are not implemented; \
+                 parsing them as a plain image would silently misread or corrupt it)",
+                path.display(),
+                unsupported.join(", ")
+            ));
         }
         let gdt_off = (info.first_data_block as u64 + 1) * info.block_size as u64;
         let csum_seed = if info.has_metadata_csum {
@@ -391,7 +431,10 @@ impl Ext4Reader {
 
     pub(crate) fn read_inode(&mut self, ino: u32) -> Result<Ext4Inode, String> {
         if ino == 0 || ino > self.info.inodes_count {
-            return Err(format!("inode {ino} out of range (1..={})", self.info.inodes_count));
+            return Err(format!(
+                "inode {ino} out of range (1..={})",
+                self.info.inodes_count
+            ));
         }
         let group = (ino - 1) / self.info.inodes_per_group;
         let index = (ino - 1) % self.info.inodes_per_group;
@@ -433,7 +476,9 @@ impl Ext4Reader {
         let max = le16(node, 4) as usize;
         let depth = le16(node, 6);
         if depth > MAX_EXTENT_DEPTH {
-            return Err(format!("extent tree depth {depth} exceeds {MAX_EXTENT_DEPTH}"));
+            return Err(format!(
+                "extent tree depth {depth} exceeds {MAX_EXTENT_DEPTH}"
+            ));
         }
         let cap = if depth == 0 { 12 } else { 12 };
         if entries > max || 12 + entries.saturating_mul(cap) > node.len() {
@@ -447,7 +492,11 @@ impl Ext4Reader {
                 let e = &node[12 + i * 12..];
                 let raw_len = le16(e, 4);
                 let initialized = raw_len <= 32768;
-                let len = if initialized { raw_len } else { raw_len - 32768 };
+                let len = if initialized {
+                    raw_len
+                } else {
+                    raw_len - 32768
+                };
                 if len == 0 {
                     continue;
                 }
@@ -557,7 +606,8 @@ impl Ext4Reader {
             let mut left = n;
             while left > 0 {
                 let take = left.min(zero.len() as u64) as usize;
-                out.write_all(&zero[..take]).map_err(|e| format!("write failed: {e}"))?;
+                out.write_all(&zero[..take])
+                    .map_err(|e| format!("write failed: {e}"))?;
                 left -= take as u64;
                 *written += take as u64;
             }
@@ -582,7 +632,8 @@ impl Ext4Reader {
                 while remaining > 0 {
                     let take = remaining.min(buf.len() as u64) as usize;
                     self.read_at(off, &mut buf[..take])?;
-                    out.write_all(&buf[..take]).map_err(|e| format!("write failed: {e}"))?;
+                    out.write_all(&buf[..take])
+                        .map_err(|e| format!("write failed: {e}"))?;
                     off += take as u64;
                     remaining -= take as u64;
                     written += take as u64;
@@ -638,7 +689,8 @@ impl Ext4Reader {
                     le16(&data, off + 6) as usize
                 };
                 if off + 8 + name_len <= data.len() && name_len > 0 {
-                    let name = String::from_utf8_lossy(&data[off + 8..off + 8 + name_len]).into_owned();
+                    let name =
+                        String::from_utf8_lossy(&data[off + 8..off + 8 + name_len]).into_owned();
                     if name != "." && name != ".." {
                         out.push(DirEntry { name, ino });
                     }
@@ -721,7 +773,9 @@ impl Ext4Reader {
         visited_dirs.insert(ROOT_INO);
         while let Some((dir_ino, orig_dir, host_dir)) = queue.pop_front() {
             if stats.entries > MAX_ENTRIES {
-                return Err(format!("more than {MAX_ENTRIES} entries - refusing to walk"));
+                return Err(format!(
+                    "more than {MAX_ENTRIES} entries - refusing to walk"
+                ));
             }
             let dir = self.read_inode(dir_ino)?;
             let entries = self.dir_entries(&dir)?;
@@ -747,7 +801,8 @@ impl Ext4Reader {
                 } else {
                     format!("{host_dir}/{host_name}")
                 };
-                let host_abs = dest.map(|d| d.join(host_rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
+                let host_abs =
+                    dest.map(|d| d.join(host_rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
                 let kind = inode.kind();
                 let (size, extra) = match kind {
                     EntryKind::Dir => {
@@ -769,12 +824,16 @@ impl Ext4Reader {
                         };
                         let bytes = if let Some(p) = &host_abs {
                             if let Some(parent) = p.parent() {
-                                fs::create_dir_all(long_path(parent))
-                                    .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+                                fs::create_dir_all(long_path(parent)).map_err(|err| {
+                                    format!("cannot create {}: {err}", parent.display())
+                                })?;
                             }
                             let mut out = File::create(long_path(p))
                                 .map_err(|err| format!("cannot create {}: {err}", p.display()))?;
-                            let mut w = TeeWriter { file: &mut out, sink: &mut sink };
+                            let mut w = TeeWriter {
+                                file: &mut out,
+                                sink: &mut sink,
+                            };
                             self.stream_data(&inode, &mut w)?
                         } else {
                             self.stream_data(&inode, &mut sink)?
@@ -791,8 +850,9 @@ impl Ext4Reader {
                         let text = String::from_utf8_lossy(&target).into_owned();
                         if let Some(p) = &host_abs {
                             if let Some(parent) = p.parent() {
-                                fs::create_dir_all(long_path(parent))
-                                    .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+                                fs::create_dir_all(long_path(parent)).map_err(|err| {
+                                    format!("cannot create {}: {err}", parent.display())
+                                })?;
                             }
                             write_host_symlink(p, &target)?;
                         }
@@ -850,8 +910,14 @@ impl Ext4Reader {
 
         // ---- pass 1: classify (no writes yet) ----
         enum Plan {
-            Dir { ino: u32 },
-            Data { ino: u32, new_size: u64, fast_symlink: bool },
+            Dir {
+                ino: u32,
+            },
+            Data {
+                ino: u32,
+                new_size: u64,
+                fast_symlink: bool,
+            },
             Unsupported(String),
         }
         let mut plans: Vec<(TreeEntry, Plan)> = Vec::new();
@@ -867,12 +933,17 @@ impl Ext4Reader {
                 }
                 continue;
             }
-            if !matches!(e.kind, EntryKind::File | EntryKind::Symlink | EntryKind::Hardlink) {
+            if !matches!(
+                e.kind,
+                EntryKind::File | EntryKind::Symlink | EntryKind::Hardlink
+            ) {
                 plans.push((e.clone(), Plan::Unsupported("special file".into())));
                 continue;
             }
             let host = tree.join(e.host.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let new_size = match fs::metadata(&host) {
+            // symlink_metadata, not metadata: on Unix the extracted symlink is
+            // a real link and metadata() would report the target's size.
+            let new_size = match fs::symlink_metadata(long_path(&host)) {
                 Ok(m) => m.len(),
                 Err(err) => {
                     plans.push((e.clone(), Plan::Unsupported(format!("host file: {err}"))));
@@ -886,17 +957,48 @@ impl Ext4Reader {
             let inode = self.read_inode(ino)?;
             match (e.kind, inode.kind()) {
                 (EntryKind::Symlink, EntryKind::Symlink) => {
-                    if new_size <= 60 && inode.blocks == 0 {
-                        plans.push((e.clone(), Plan::Data { ino, new_size, fast_symlink: true }));
+                    if new_size < 60 && inode.blocks == 0 {
+                        // A fast symlink lives entirely in i_block (< 60 bytes;
+                        // 60 does not fit - the kernel and fstool agree).
+                        plans.push((
+                            e.clone(),
+                            Plan::Data {
+                                ino,
+                                new_size,
+                                fast_symlink: true,
+                            },
+                        ));
+                    } else if new_size >= 60 && inode.blocks == 0 {
+                        plans.push((
+                            e.clone(),
+                            Plan::Unsupported(
+                                "symlink target needs a data block (grow not supported in place)"
+                                    .into(),
+                            ),
+                        ));
                     } else if self.fits(&inode, new_size)? {
-                        plans.push((e.clone(), Plan::Data { ino, new_size, fast_symlink: false }));
+                        plans.push((
+                            e.clone(),
+                            Plan::Data {
+                                ino,
+                                new_size,
+                                fast_symlink: false,
+                            },
+                        ));
                     } else {
                         plans.push((e.clone(), Plan::Unsupported("symlink does not fit".into())));
                     }
                 }
                 (EntryKind::File | EntryKind::Hardlink, EntryKind::File) => {
                     if new_size == 0 || self.fits(&inode, new_size)? {
-                        plans.push((e.clone(), Plan::Data { ino, new_size, fast_symlink: false }));
+                        plans.push((
+                            e.clone(),
+                            Plan::Data {
+                                ino,
+                                new_size,
+                                fast_symlink: false,
+                            },
+                        ));
                     } else {
                         plans.push((e.clone(), Plan::Unsupported("file does not fit".into())));
                     }
@@ -904,7 +1006,11 @@ impl Ext4Reader {
                 (EntryKind::Dir, EntryKind::Dir) => plans.push((e.clone(), Plan::Dir { ino })),
                 (want, got) => plans.push((
                     e.clone(),
-                    Plan::Unsupported(format!("type mismatch: tree {} vs image {}", want.as_str(), got.as_str())),
+                    Plan::Unsupported(format!(
+                        "type mismatch: tree {} vs image {}",
+                        want.as_str(),
+                        got.as_str()
+                    )),
                 )),
             }
         }
@@ -952,13 +1058,28 @@ impl Ext4Reader {
                         stats.unchanged += 1;
                     }
                 }
-                Plan::Data { ino, new_size, fast_symlink } => {
+                Plan::Data {
+                    ino,
+                    new_size,
+                    fast_symlink,
+                } => {
                     let inode = self.read_inode(ino)?;
                     let host = tree.join(e.host.replace('/', std::path::MAIN_SEPARATOR_STR));
                     if fast_symlink {
                         let target = read_host_entry(&host)?;
-                        let same = inode.size == new_size
-                            && inode.block[..new_size as usize] == target[..];
+                        // The tree can change between pass 1 and pass 2:
+                        // re-check the fast-symlink limit before packing
+                        // bytes into i_block.
+                        if target.len() >= 60 {
+                            return Err(format!(
+                                "{}: symlink target grew to {} bytes after classification \
+                                 (fast symlinks hold < 60); re-run apply",
+                                e.path,
+                                target.len()
+                            ));
+                        }
+                        let same = inode.size == target.len() as u64
+                            && inode.block[..target.len()] == target[..];
                         if same {
                             stats.unchanged += 1;
                         } else {
@@ -975,7 +1096,7 @@ impl Ext4Reader {
                         }
                         continue;
                     }
-                    let mut host_file = File::open(&host)
+                    let mut host_file = File::open(long_path(&host))
                         .map_err(|err| format!("cannot open {}: {err}", host.display()))?;
                     if self.same_content(&inode, &mut host_file, new_size)? {
                         stats.unchanged += 1;
@@ -1096,11 +1217,9 @@ impl Ext4Reader {
         // past EOF within the last allocated block.
         if new_size % bs != 0 && new_size > 0 {
             let last_block = new_size / bs;
-            if let Some(e) = extents
-                .iter()
-                .filter(|e| e.initialized)
-                .find(|e| (e.logical as u64) <= last_block && last_block < e.logical as u64 + e.len as u64)
-            {
+            if let Some(e) = extents.iter().filter(|e| e.initialized).find(|e| {
+                (e.logical as u64) <= last_block && last_block < e.logical as u64 + e.len as u64
+            }) {
                 let within = (new_size % bs) as usize;
                 let phys = e.phys * bs + (last_block - e.logical as u64) * bs;
                 let zeros = vec![0u8; bs as usize - within];
@@ -1185,9 +1304,10 @@ fn now_secs() -> u32 {
 /// Read a host tree entry's bytes: for a real symlink that is its target,
 /// for the Windows placeholder file it is the file content.
 pub(crate) fn read_host_entry(path: &Path) -> Result<Vec<u8>, String> {
-    match fs::read_link(path) {
+    let p = long_path(path);
+    match fs::read_link(&p) {
         Ok(target) => Ok(target.to_string_lossy().into_owned().into_bytes()),
-        Err(_) => fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display())),
+        Err(_) => fs::read(&p).map_err(|e| format!("cannot read {}: {e}", path.display())),
     }
 }
 
@@ -1241,29 +1361,6 @@ fn write_host_symlink(path: &Path, target: &[u8]) -> Result<(), String> {
         fs::write(long_path(path), target)
             .map_err(|e| format!("cannot write symlink placeholder {}: {e}", path.display()))?;
         Ok(())
-    }
-}
-
-/// Windows long-path prefix for host I/O (`\\?\C:\...`); a no-op
-/// elsewhere. Guest trees routinely exceed MAX_PATH.
-pub(crate) fn long_path(p: &Path) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let abs = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            std::env::current_dir().unwrap_or_default().join(p)
-        };
-        let s = abs.as_os_str().to_string_lossy();
-        if s.starts_with(r"\\?\") {
-            abs
-        } else {
-            PathBuf::from(format!(r"\\?\{}", s))
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        p.to_path_buf()
     }
 }
 

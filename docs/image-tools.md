@@ -14,7 +14,10 @@ bliss-v15.9.2.iso  (ISO9660)
 Everything here is implemented in `src/image.rs` +
 `src/image/{iso,squash,ext4,manifest}.rs`. Images are always streamed
 (no full image is ever held in memory), and the input files are opened
-read-only - every command writes to a new path.
+read-only - every command writes to a new path. Output paths are checked
+against the inputs first (canonical path *and* file identity), so a
+`--force` overwrite can never truncate the source through a case,
+relative-path, symlink or hardlink alias.
 
 ## Commands
 
@@ -138,9 +141,14 @@ The generated ISO can be checked the same way with
   recreated by the rebuild writer.
 - The in-place writer never allocates blocks: growing a file or adding
   one requires the rebuild path. It warns on journaled images (writes
-  bypass the journal; unmount cleanly first).
-- ISO files are single-extent (the 4 GiB ISO9660 file-size limit);
-  multi-extent ISOs are read only up to their first extent.
+  bypass the journal; unmount cleanly first). On `metadata_csum` images
+  it restamps the inode checksums it changes.
+- Images using `inline_data`, `meta_bg`, `bigalloc`, `encrypt`,
+  `ea_inode` or `compression` are refused with a clear error instead of
+  being misread.
+- The ISO writer emits single-extent files (the 4 GiB ISO9660 limit);
+  multi-extent files in existing ISOs are read in full, but range reads
+  refuse them.
 - The generated ISO is not bootable by itself (see `pack`).
 
 ## Where the pieces came from

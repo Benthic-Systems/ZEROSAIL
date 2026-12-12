@@ -14,6 +14,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::manifest::long_path;
+
 pub(crate) const ISO_SECTOR: u64 = 2048;
 const PVD_SECTOR: u64 = 16;
 /// Sanity cap for a directory extent read into memory.
@@ -29,6 +31,23 @@ pub(crate) struct IsoEntry {
     pub extent: u64,
     pub size: u64,
     pub is_dir: bool,
+    /// Multi-extent file (ISO9660 "not final record" flag): `extent`/
+    /// `size` are the first extent / total size, `extents` every extent.
+    pub multi_extent: bool,
+    pub extents: Vec<(u64, u64)>,
+}
+
+impl IsoEntry {
+    fn single(name: String, extent: u64, size: u64, is_dir: bool) -> Self {
+        Self {
+            name,
+            extent,
+            size,
+            is_dir,
+            multi_extent: false,
+            extents: vec![(extent, size)],
+        }
+    }
 }
 
 fn le32(b: &[u8], off: usize) -> u32 {
@@ -52,7 +71,7 @@ fn iso_name(raw: &[u8]) -> Option<String> {
     }
 }
 
-fn parse_dir_record(rec: &[u8]) -> Option<IsoEntry> {
+fn parse_dir_record(rec: &[u8]) -> Option<(IsoEntry, bool)> {
     if rec.len() < 34 {
         return None;
     }
@@ -60,16 +79,22 @@ fn parse_dir_record(rec: &[u8]) -> Option<IsoEntry> {
     if 33 + name_len > rec.len() {
         return None;
     }
-    Some(IsoEntry {
-        name: iso_name(&rec[33..33 + name_len])?,
-        extent: le32(rec, 2) as u64,
-        size: le32(rec, 10) as u64,
-        is_dir: rec[25] & 0x02 != 0,
-    })
+    let name = iso_name(&rec[33..33 + name_len])?;
+    let more = rec[25] & 0x80 != 0; // "not final record" (multi-extent)
+    Some((
+        IsoEntry::single(
+            name,
+            le32(rec, 2) as u64,
+            le32(rec, 10) as u64,
+            rec[25] & 0x02 != 0,
+        ),
+        more,
+    ))
 }
 
 fn parse_dir(data: &[u8]) -> Vec<IsoEntry> {
     let mut out = Vec::new();
+    let mut pending: Option<IsoEntry> = None;
     let mut off = 0usize;
     while off < data.len() {
         let len = data[off] as usize;
@@ -80,10 +105,34 @@ fn parse_dir(data: &[u8]) -> Vec<IsoEntry> {
         if off + len > data.len() {
             break;
         }
-        if let Some(e) = parse_dir_record(&data[off..off + len]) {
-            out.push(e);
+        if let Some((e, more)) = parse_dir_record(&data[off..off + len]) {
+            if let Some(mut p) = pending.take() {
+                if p.name == e.name {
+                    // Continuation of a multi-extent file: one logical
+                    // entry spanning several directory records.
+                    p.size = p.size.saturating_add(e.size);
+                    p.extents.push((e.extent, e.size));
+                    p.multi_extent = true;
+                    if more {
+                        pending = Some(p);
+                    } else {
+                        out.push(p);
+                    }
+                    off += len;
+                    continue;
+                }
+                out.push(p);
+            }
+            if more {
+                pending = Some(e);
+            } else {
+                out.push(e);
+            }
         }
         off += len;
+    }
+    if let Some(p) = pending {
+        out.push(p);
     }
     out
 }
@@ -98,8 +147,8 @@ pub(crate) struct IsoReader {
 
 impl IsoReader {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        let mut file =
-            File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let mut file = File::open(long_path(path))
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let len = file
             .metadata()
             .map_err(|e| format!("cannot stat {}: {e}", path.display()))?
@@ -130,16 +179,16 @@ impl IsoReader {
                 _ => {}
             }
         }
-        let pvd = pvd
-            .ok_or_else(|| format!("{} has no primary volume descriptor", path.display()))?;
+        let pvd =
+            pvd.ok_or_else(|| format!("{} has no primary volume descriptor", path.display()))?;
         let volume_id = String::from_utf8_lossy(&pvd[40..72]).trim().to_string();
         let rec = &pvd[156..];
-        let root = IsoEntry {
-            name: "/".to_string(),
-            extent: le32(rec, 2) as u64,
-            size: le32(rec, 10) as u64,
-            is_dir: true,
-        };
+        let root = IsoEntry::single(
+            "/".to_string(),
+            le32(rec, 2) as u64,
+            le32(rec, 10) as u64,
+            true,
+        );
         Ok(Self {
             file,
             volume_id,
@@ -185,7 +234,7 @@ impl IsoReader {
         Ok(cur)
     }
 
-    /// Read a byte range of a file entry.
+    /// Read a byte range of a file entry (single-extent only).
     #[cfg(test)]
     pub(crate) fn read_range(
         &mut self,
@@ -193,6 +242,13 @@ impl IsoReader {
         offset: u64,
         buf: &mut [u8],
     ) -> Result<usize, String> {
+        if entry.multi_extent {
+            return Err(format!(
+                "{} is a multi-extent ISO file; read_range handles a single extent only \
+                 (use copy_file for the full content)",
+                entry.name
+            ));
+        }
         if entry.is_dir {
             return Err(format!("{} is a directory", entry.name));
         }
@@ -209,27 +265,45 @@ impl IsoReader {
         Ok(want)
     }
 
-    /// Stream a file entry to `out` in 1 MiB chunks.
+    /// Stream a file entry (all extents of a multi-extent file) to `out`
+    /// in 1 MiB chunks.
     pub(crate) fn copy_file(
         &mut self,
         entry: &IsoEntry,
         out: &mut dyn Write,
     ) -> Result<u64, String> {
-        self.file
-            .seek(SeekFrom::Start(entry.extent * ISO_SECTOR))
-            .map_err(|e| format!("ISO seek failed: {e}"))?;
-        let mut remaining = entry.size;
+        if entry.is_dir {
+            return Err(format!("{} is a directory", entry.name));
+        }
         let mut buf = vec![0u8; 1024 * 1024];
         let mut done = 0u64;
-        while remaining > 0 {
-            let take = remaining.min(buf.len() as u64) as usize;
+        for (extent, size) in entry.extents.iter().copied() {
+            let start = extent
+                .checked_mul(ISO_SECTOR)
+                .ok_or_else(|| format!("{}: extent offset overflows", entry.name))?;
+            if start.saturating_add(size) > self.len {
+                return Err(format!(
+                    "{}: extent {}..{} lies outside the ISO ({} bytes)",
+                    entry.name,
+                    start,
+                    start + size,
+                    self.len
+                ));
+            }
             self.file
-                .read_exact(&mut buf[..take])
-                .map_err(|e| format!("cannot read {} from ISO: {e}", entry.name))?;
-            out.write_all(&buf[..take])
-                .map_err(|e| format!("write failed: {e}"))?;
-            remaining -= take as u64;
-            done += take as u64;
+                .seek(SeekFrom::Start(start))
+                .map_err(|e| format!("ISO seek failed: {e}"))?;
+            let mut remaining = size;
+            while remaining > 0 {
+                let take = remaining.min(buf.len() as u64) as usize;
+                self.file
+                    .read_exact(&mut buf[..take])
+                    .map_err(|e| format!("cannot read {} from ISO: {e}", entry.name))?;
+                out.write_all(&buf[..take])
+                    .map_err(|e| format!("write failed: {e}"))?;
+                remaining -= take as u64;
+                done += take as u64;
+            }
         }
         Ok(done)
     }
@@ -363,7 +437,10 @@ fn build_root_dir(root_extent: u32, root_size: u32, files: &[(String, u32, u32)]
     push(dir_record(&[0], root_extent, root_size, true), &mut data);
     push(dir_record(&[1], root_extent, root_size, true), &mut data);
     for (name, extent, size) in files {
-        push(dir_record(name.as_bytes(), *extent, *size, false), &mut data);
+        push(
+            dir_record(name.as_bytes(), *extent, *size, false),
+            &mut data,
+        );
     }
     while data.len() % ISO_SECTOR as usize != 0 {
         data.push(0);
@@ -372,11 +449,7 @@ fn build_root_dir(root_extent: u32, root_size: u32, files: &[(String, u32, u32)]
 }
 
 /// Write a flat-root ISO9660 image. Returns the total byte size.
-pub(crate) fn write_iso(
-    out: &Path,
-    volume_id: &str,
-    files: &[IsoFile],
-) -> Result<u64, String> {
+pub(crate) fn write_iso(out: &Path, volume_id: &str, files: &[IsoFile]) -> Result<u64, String> {
     let plan: Vec<(String, u32, u64)> = files
         .iter()
         .map(|f| {
@@ -418,15 +491,21 @@ pub(crate) fn write_iso(
     f.set_len(total_sectors * ISO_SECTOR)
         .map_err(|e| format!("cannot size {}: {e}", out.display()))?;
 
-    // --- Path tables (flat root only): 10 bytes each. ---
+    // --- Path tables (flat root only): one record, padded to even size. ---
     let mut lpt = vec![1u8, 0];
     lpt.extend_from_slice(&(root_sector as u32).to_le_bytes());
     lpt.extend_from_slice(&1u16.to_le_bytes());
     lpt.push(0);
+    if lpt.len() % 2 == 1 {
+        lpt.push(0);
+    }
     let mut mpt = vec![1u8, 0];
     mpt.extend_from_slice(&(root_sector as u32).to_be_bytes());
     mpt.extend_from_slice(&1u16.to_be_bytes());
     mpt.push(0);
+    if mpt.len() % 2 == 1 {
+        mpt.push(0);
+    }
 
     // --- Primary volume descriptor. ---
     let mut pvd = vec![0u8; ISO_SECTOR as usize];
@@ -511,8 +590,7 @@ pub(crate) fn write_iso(
             IsoSource::Path(p) => {
                 let mut src =
                     File::open(p).map_err(|e| format!("cannot open {}: {e}", p.display()))?;
-                std::io::copy(&mut src, &mut f)
-                    .map_err(|e| format!("ISO write failed: {e}"))?;
+                std::io::copy(&mut src, &mut f).map_err(|e| format!("ISO write failed: {e}"))?;
             }
         }
     }
@@ -548,7 +626,8 @@ mod tests {
     #[test]
     fn directory_record_parses_back() {
         let rec = dir_record(b"FOO.TXT;1", 42, 100, false);
-        let e = parse_dir_record(&rec).unwrap();
+        let (e, more) = parse_dir_record(&rec).unwrap();
+        assert!(!more);
         assert_eq!(e.name, "FOO.TXT");
         assert_eq!(e.extent, 42);
         assert_eq!(e.size, 100);
@@ -612,6 +691,62 @@ mod tests {
             Err(e) => e,
         };
         assert!(err.contains("not an ISO9660"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn multi_extent_file_is_concatenated() {
+        let dir = scratch("multi");
+        let iso = dir.join("m.iso");
+        let files = vec![
+            IsoFile {
+                name: "a".into(),
+                source: IsoSource::Bytes(b"hello".to_vec()),
+            },
+            IsoFile {
+                name: "b".into(),
+                source: IsoSource::Bytes(b"world".to_vec()),
+            },
+        ];
+        write_iso(&iso, "MULTI", &files).unwrap();
+        let mut bytes = std::fs::read(&iso).unwrap();
+        // Patch the two root records into one multi-extent file: both
+        // named M.;1, the first marked "not final record" (0x80).
+        let base = (20 * ISO_SECTOR) as usize;
+        let mut off = base;
+        let mut patched = 0;
+        while off < base + ISO_SECTOR as usize {
+            let len = bytes[off] as usize;
+            if len == 0 {
+                break;
+            }
+            let name_len = bytes[off + 32] as usize;
+            let name = bytes[off + 33..off + 33 + name_len].to_vec();
+            if name == b"A.;1" || name == b"B.;1" {
+                bytes[off + 33..off + 33 + 4].copy_from_slice(b"M.;1");
+                if name == b"A.;1" {
+                    bytes[off + 25] |= 0x80;
+                }
+                patched += 1;
+            }
+            off += len;
+        }
+        assert_eq!(patched, 2);
+        let patched_iso = dir.join("m2.iso");
+        std::fs::write(&patched_iso, &bytes).unwrap();
+
+        let mut r = IsoReader::open(&patched_iso).unwrap();
+        let e = r.lookup("m").unwrap();
+        assert!(e.multi_extent);
+        assert_eq!(e.size, 10);
+        assert_eq!(e.extents.len(), 2);
+        let mut data = Vec::new();
+        r.copy_file(&e, &mut data).unwrap();
+        assert_eq!(data, b"helloworld");
+        // Range reads cannot express a multi-extent file: refuse loudly.
+        let mut one = [0u8; 4];
+        let err = r.read_range(&e, 0, &mut one).unwrap_err();
+        assert!(err.contains("multi-extent"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

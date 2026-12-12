@@ -9,10 +9,9 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use super::manifest::long_path;
 use backhand::compression::Compressor;
-use backhand::{
-    FilesystemCompressor, FilesystemReader, FilesystemWriter, InnerNode, NodeHeader,
-};
+use backhand::{FilesystemCompressor, FilesystemReader, FilesystemWriter, InnerNode, NodeHeader};
 
 /// Parsed SquashFS 4.0 superblock (the 96 bytes at the start).
 #[derive(Debug, Clone)]
@@ -98,21 +97,31 @@ impl SfsSuper {
 
 /// Read a SquashFS superblock from `path` at `offset`.
 pub(crate) fn read_super(path: &Path, offset: u64) -> Result<SfsSuper, String> {
-    let mut f = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut f =
+        File::open(long_path(path)).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     f.seek(SeekFrom::Start(offset))
         .map_err(|e| format!("seek {}: {e}", path.display()))?;
     let mut buf = [0u8; 96];
-    f.read_exact(&mut buf)
-        .map_err(|e| format!("cannot read squashfs superblock from {}: {e}", path.display()))?;
+    f.read_exact(&mut buf).map_err(|e| {
+        format!(
+            "cannot read squashfs superblock from {}: {e}",
+            path.display()
+        )
+    })?;
     SfsSuper::parse(&buf)
 }
 
 /// Open a SquashFS filesystem that starts at `offset` in `path`.
 pub(crate) fn open_at(path: &Path, offset: u64) -> Result<FilesystemReader<'static>, String> {
-    let f = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let f =
+        File::open(long_path(path)).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let reader = BufReader::new(f);
-    FilesystemReader::from_reader_with_offset(reader, offset)
-        .map_err(|e| format!("cannot read squashfs at offset {offset} in {}: {e}", path.display()))
+    FilesystemReader::from_reader_with_offset(reader, offset).map_err(|e| {
+        format!(
+            "cannot read squashfs at offset {offset} in {}: {e}",
+            path.display()
+        )
+    })
 }
 
 /// One entry of a SquashFS image.
@@ -232,7 +241,8 @@ impl<R: Read> Read for ProgressReader<R> {
 /// Write a zstd SquashFS (128 KiB blocks) containing `img` as
 /// `/system.img`. Returns the output size.
 pub(crate) fn write_sfs(out: &Path, img: &Path) -> Result<u64, String> {
-    let f = File::open(img).map_err(|e| format!("cannot open {}: {e}", img.display()))?;
+    let f =
+        File::open(long_path(img)).map_err(|e| format!("cannot open {}: {e}", img.display()))?;
     let mut source = ProgressReader {
         inner: BufReader::new(f),
         done: 0,
@@ -248,18 +258,15 @@ pub(crate) fn write_sfs(out: &Path, img: &Path) -> Result<u64, String> {
     writer.set_only_root_id();
     writer.set_no_padding();
     writer
-        .push_file(
-            &mut source,
-            "system.img",
-            NodeHeader::new(0o644, 0, 0, 0),
-        )
+        .push_file(&mut source, "system.img", NodeHeader::new(0o644, 0, 0, 0))
         .map_err(|e| format!("cannot add {} to squashfs: {e}", img.display()))?;
     let f = File::create(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
     let mut w = BufWriter::new(f);
     let (_, written) = writer
         .write(&mut w)
         .map_err(|e| format!("squashfs write failed: {e}"))?;
-    w.flush().map_err(|e| format!("flush {}: {e}", out.display()))?;
+    w.flush()
+        .map_err(|e| format!("flush {}: {e}", out.display()))?;
     Ok(written)
 }
 
