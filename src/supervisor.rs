@@ -1580,6 +1580,38 @@ fn disk_has_snapshot(qemu_binary: &Path, disk: &Path, tag: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Recover `<disk>` from `<disk>.bak` when a checkpoint restore was
+/// interrupted between moving the disk aside and swapping the new one
+/// in (a kill in that window leaves the data disk absent). Returns
+/// true when the backup was moved back. `ensure_qcow2` calls this
+/// before creating a fresh disk, so an interrupted restore can never
+/// silently lose the previous data.
+pub(crate) fn recover_disk_from_backup(disk: &Path) -> Result<bool, String> {
+    if disk.exists() {
+        return Ok(false);
+    }
+    let mut bak_name = disk.as_os_str().to_os_string();
+    bak_name.push(".bak");
+    let bak = PathBuf::from(bak_name);
+    if !bak.exists() {
+        return Ok(false);
+    }
+    std::fs::rename(&bak, disk).map_err(|e| {
+        format!(
+            "{} is missing but its backup {} exists and could not be moved back ({e}); \
+             refusing to create a fresh disk",
+            disk.display(),
+            bak.display()
+        )
+    })?;
+    eprintln!(
+        "recovered {} from {} (interrupted checkpoint restore)",
+        disk.display(),
+        bak.display()
+    );
+    Ok(true)
+}
+
 /// Create a fresh qcow2 disk image with qemu-img (sibling of the QEMU binary
 /// when available). No-op if the image already exists.
 fn ensure_qcow2(
@@ -1588,6 +1620,11 @@ fn ensure_qcow2(
     size: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if disk.exists() {
+        return Ok(());
+    }
+    // A crashed restore may have left the disk at `<disk>.bak`: recover
+    // it rather than creating a fresh empty disk over the user's data.
+    if recover_disk_from_backup(disk)? {
         return Ok(());
     }
     if let Some(parent) = disk.parent() {
@@ -4620,6 +4657,28 @@ mod tests {
         // A file under the cap is returned whole; a missing file is "".
         assert_eq!(super::read_text_tail(&p, 10 * 1024 * 1024), body);
         assert_eq!(super::read_text_tail(&dir.join("missing.log"), 4096), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_qcow2_recovers_interrupted_restore_backup() {
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-recover-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("data.qcow2");
+        let bak = dir.join("data.qcow2.bak");
+        std::fs::write(&bak, b"previous disk bytes").unwrap();
+        // qemu-img is never reached when the backup is recovered.
+        super::ensure_qcow2(
+            std::path::Path::new("qemu-img-does-not-exist"),
+            &disk,
+            "16G",
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&disk).unwrap(), b"previous disk bytes");
+        assert!(!bak.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1155,12 +1155,42 @@ pub(crate) struct RestoreInfo {
 
 /// `<disk>.restore.part`: the staged checkpoint during a restore.
 fn restore_part_path(disk: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.restore.part", disk.display()))
+    disk_sidecar(disk, ".restore.part")
 }
 
 /// `<disk>.bak`: the previous disk kept by a restore.
 fn backup_path(disk: &Path) -> PathBuf {
-    PathBuf::from(format!("{}.bak", disk.display()))
+    disk_sidecar(disk, ".bak")
+}
+
+/// Append a suffix to the disk's file name without going through
+/// `Path::display()` (which is lossy for non-UTF-8 paths).
+fn disk_sidecar(disk: &Path, suffix: &str) -> PathBuf {
+    let mut name = disk.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Fsync the directory holding a renamed file so the rename itself is
+/// durable. POSIX needs this; on Windows std cannot open a directory
+/// handle (FILE_FLAG_BACKUP_SEMANTICS is not set) and NTFS journals the
+/// rename, so it is a documented no-op there.
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Rename, then fsync the destination directory (best effort).
+fn rename_synced(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)?;
+    sync_parent_dir(to);
+    Ok(())
 }
 
 /// Swap a verified staged restore file into place: the current disk is
@@ -1182,7 +1212,7 @@ fn swap_restored_disk(part: &Path, disk: &Path) -> Result<Option<PathBuf>, Strin
                 ));
             }
         }
-        if let Err(e) = std::fs::rename(disk, &bak) {
+        if let Err(e) = rename_synced(disk, &bak) {
             let _ = std::fs::remove_file(part);
             return Err(format!(
                 "cannot move {} aside to {}: {e} (disk unchanged)",
@@ -1191,9 +1221,9 @@ fn swap_restored_disk(part: &Path, disk: &Path) -> Result<Option<PathBuf>, Strin
             ));
         }
     }
-    if let Err(e) = std::fs::rename(part, disk) {
+    if let Err(e) = rename_synced(part, disk) {
         if had_disk {
-            return match std::fs::rename(&bak, disk) {
+            return match rename_synced(&bak, disk) {
                 Ok(()) => {
                     let _ = std::fs::remove_file(part);
                     Err(format!(
@@ -1225,9 +1255,11 @@ fn swap_restored_disk(part: &Path, disk: &Path) -> Result<Option<PathBuf>, Strin
 
 /// Staged restore core: copy `cp` to `<disk>.restore.part`, verify the
 /// copy against `cp`'s `.sha256` record (when one exists), flush it,
-/// then swap it in with [`swap_restored_disk`]. `check` runs on the
-/// swapped-in disk; its failure rolls the original disk back. On any
-/// failure the original disk is intact and the `.part` is removed.
+/// then swap it in with [`swap_restored_disk`]. A disk left absent by a
+/// crashed earlier restore is first recovered from its `.bak`. `check`
+/// runs on the swapped-in disk; its failure rolls the original disk
+/// back. On any failure the original disk is intact and the `.part` is
+/// removed.
 fn restore_checkpoint_with<F>(cp: &Path, disk: &Path, check: F) -> Result<RestoreInfo, String>
 where
     F: FnOnce(&Path) -> Result<String, String>,
@@ -1235,6 +1267,9 @@ where
     if !cp.exists() {
         return Err(format!("checkpoint {} does not exist", cp.display()));
     }
+    // A kill between move-aside and swap leaves the disk absent: put the
+    // previous disk back before doing anything else.
+    supervisor::recover_disk_from_backup(disk)?;
     let recorded = std::fs::read_to_string(sha_record_path(cp))
         .ok()
         .and_then(|s| s.split_whitespace().next().map(str::to_string));
@@ -1288,7 +1323,7 @@ where
                 std::fs::remove_file(disk)
                     .map_err(|re| format!("cannot remove {}: {re}", disk.display()))?;
                 if let Some(b) = &backup {
-                    std::fs::rename(b, disk).map_err(|re| {
+                    rename_synced(b, disk).map_err(|re| {
                         format!("cannot move {} back to {}: {re}", b.display(), disk.display())
                     })?;
                 }
@@ -1983,6 +2018,26 @@ mod tests {
         assert_eq!(std::fs::read(&disk).unwrap(), b"original disk bytes");
         assert!(!restore_part_path(&disk).exists());
         assert!(!backup_path(&disk).exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn restore_recovers_disk_from_backup_when_absent() {
+        let root = scratch_dir("restore-recover");
+        // Simulate a kill between move-aside and swap: disk gone, .bak left.
+        let disk = root.join("data.qcow2");
+        std::fs::write(backup_path(&disk), b"previous disk bytes").unwrap();
+        // A bad record makes the restore fail *after* the recovery, so the
+        // recovered disk is observable (a successful restore would swap it
+        // into .bak again).
+        let cp = root.join("cp.qcow2");
+        std::fs::write(&cp, b"checkpoint bytes").unwrap();
+        std::fs::write(sha_record_path(&cp), "0000\n").unwrap();
+        let err = restore_checkpoint_with(&cp, &disk, |_| Ok("unused".to_string())).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"previous disk bytes");
+        assert!(!backup_path(&disk).exists());
+        assert!(!restore_part_path(&disk).exists());
         remove_scratch(&root);
     }
 
