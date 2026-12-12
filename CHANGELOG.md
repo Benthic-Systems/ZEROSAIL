@@ -262,6 +262,14 @@ installer) is planned but undecided; see
   collapses its denominator, warns on mixed PNG/PPM bursts, and
   the distinct-frame figure is described as an optimistic
   sampled-frame rate rather than a strict upper bound.
+- **`attribute-pcdump.py` lookup speedup (2026-12-12):** maps are
+  sorted once with bisect lookup (first-containing-range semantics
+  kept via max-hi prefix maxima), per-module indexes are cached,
+  hist tables return their page Counter, and offsets are bucketed
+  by page; `prepare-linux-smoke.py` downloads APKINDEX once per run.
+  ~3x faster on real captures (2.9 s → 1.0 s for two histograms)
+  with byte-identical output on all three captures across default,
+  `--hist` and custom flags.
 - **Bliss 16/WHPX retest (2026-12-11):** with
   `-cpu qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+f16c,+xsave`
   (XSAVE exposed, no AVX) under WHPX, Bliss 16 still fails:
@@ -297,6 +305,61 @@ installer) is planned but undecided; see
   position (live-verified: target (896,492) hit (1264,478));
   window matching is now `StartsWith` (title prefix), not
   substring.
+- **`input-probe.ps1` pixel diff in C# (2026-12-12):** the
+  PowerShell loop copied only one row into each buffer but indexed
+  every row, so only row 0 could ever count as changed (out-of-range
+  `byte[]` reads return null; `null -ne null` is false) — a
+  pre-existing bug. The C# helper compares the full frame with the
+  same R/G/B-only, alpha-ignored, 3-decimal rounding semantics:
+  720p drops from 30.2 s to 105 ms.
+- **Mouse-bridge wheel decode + fling tuning (2026-12-12):**
+  `WM_MOUSEWHEEL`'s signed notch delta is the HIGH word of
+  `mouseData` (the low word is key state), so the old
+  `mouseData & 0xFFFF` decode always produced 0: every fling carried
+  delta 0, the 120-unit accumulator never crossed its flush
+  threshold, and in-guest scroll never moved — with a clean log,
+  because nothing threw. Flings now move 240 px per notch over
+  250 ms (250–600 ms clamp) with a 100 ms idle debounce, so a fast
+  spin coalesces into one swipe instead of overlapping ones; the old
+  120 px / 100 ms swipe was too fast and short for FGO's list
+  physics. Static verification only (parser clean,
+  wheel-math-check 12/12); the live scroll test is pending.
+- **Mouse-bridge persistent tap shell + pump latency
+  (2026-12-12):** taps go through one persistent `adb shell` fed
+  `input tap` lines (reconnect on exit, detached-process fallback)
+  instead of a per-tap `CreateProcess`; writes are bounded
+  (`WriteLineAsync`, 50 ms after the latency pass) so an
+  alive-but-hung adb shell cannot stall the LL-hook pump (on timeout
+  it is killed and recycled, and the tap falls back to a detached
+  process); the watchdog counts cursor movement only over the QEMU
+  client area; window re-find is throttled to 1/s while QEMU is
+  absent (was `EnumWindows` every 5 ms tick, starving hook
+  callbacks); click-to-focus runs only on press; `POINT`/`RECT` are
+  reused in `Convert-ScreenToGuest`; adb connect retries every 10 s
+  instead of every 2 s; and the startup banner logs
+  `GetDpiForWindow`.
+- **Mouse-bridge `Start-AdbShell` call-before-definition crash
+  (2026-12-12):** PowerShell runs top-to-bottom and the startup call
+  sat ~50 lines before the definition, so the persistent tap shell
+  never opened (`CommandNotFoundException` in `mouse-bridge.log`)
+  and every tap fell back to the slow detached path; the call now
+  sits right after the `Send-Tap` definition.
+- **Mouse-bridge monotonic clock on Windows PowerShell 5.1
+  (2026-12-12):** the supervisor spawns the bridge with `powershell`
+  (5.1), where `[Environment]::TickCount64` does not exist and
+  silently yields NULL (wheel debounce never flushed, heartbeat
+  never fired, re-find throttle always on); all five call sites now
+  use a Stopwatch-based `Get-NowMs`. The arithmetic is written
+  `((Get-NowMs) - $x)` because PS parses `(Get-NowMs - $x)` as a
+  command call with stray arguments (observed live: ~40
+  heartbeats/s, dead debounce and throttle).
+- **Launcher/supervisor probes + checkpoint verification
+  (2026-12-12):** `locate_qemu`/`locate_adb` probe at most once per
+  process (`OnceLock`); `checkpoint list` no longer re-hashes every
+  multi-GB qcow2 by default (`--verify` restores it, `--no-verify`
+  still wins); `save_checkpoint` keeps source-before + copy hash +
+  `qemu-img check` but drops the post-copy source re-read
+  (source-before vs copy already detects a torn copy).
 - **RAM guardrail commit-aware (Windows, 2026-12-12):** the
   guard's warn/refuse verdict now runs on commit headroom
   (`GlobalMemoryStatusEx` `ullAvailPageFile` via raw FFI, no new

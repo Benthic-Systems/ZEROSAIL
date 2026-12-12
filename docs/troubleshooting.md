@@ -338,14 +338,20 @@ User-verified 2026-12-12: taps land at true varied positions and the
 window focuses on click — no Ctrl+Alt+G, no title-bar clicking.
 Usage: [user-guide](user-guide.md).
 
-**Known issue — wheel scroll delivers a zero delta (root-caused; fix
-parked).** The bridge's `WM_MOUSEWHEEL` branch reads the notch delta
-from the **low** word of `MSLLHOOKSTRUCT.mouseData`
-(`d.mouseData & 0xFFFF`, `scripts/mouse-bridge.ps1`); the signed
-±120-per-notch delta lives in the **high** word, so every enqueued
-fling carries delta 0 and in-guest scroll never moves. Root-caused
-2026-12-12; the one-word fix (`(short)((d.mouseData >> 16) & 0xFFFF)`)
-is parked per user request — not yet applied.
+**Fixed issue — wheel scroll delivered a zero delta (three root
+causes, all fixed at bridge HEAD).** The decode read the low word of
+`MSLLHOOKSTRUCT.mouseData` (key state, always 0) instead of the
+signed high word (`(short)((d.mouseData >> 16) & 0xFFFF)`). Next,
+Windows PowerShell 5.1 — which the supervisor uses to spawn the
+bridge — has no `[Environment]::TickCount64` (silent `$null`), so
+the wheel idle debounce never flushed, the 15 s heartbeat never
+fired, and the window re-find throttle stayed permanently on (now a
+Stopwatch-based `Get-NowMs`). Finally, `(Get-NowMs - $x)` parses as
+a **command call**, not subtraction, so every use is now
+`((Get-NowMs) - $x)` at all three gate sites. If the wheel does
+nothing, check `target/mouse-bridge.log` for the bridge's
+`scroll #N ... gy2` line: absent means host-side, present means
+guest-side.
 
 **Diagnosing a suspected input failure.** Three layers, cheapest
 first: (1) guest — `adb shell getevent -l` (needs `adb root` on

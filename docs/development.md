@@ -51,6 +51,16 @@ then `cargo run -- boot-android [--guest ...]` or
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |
 
+> **PowerShell 5.1 clock convention (`scripts/mouse-bridge.ps1`):**
+> the bridge is spawned with Windows PowerShell 5.1
+> (`src/supervisor.rs`), where `[Environment]::TickCount64` does not
+> exist on .NET Framework and silently yields `$null` — never use it
+> in bridge code. All monotonic time (wheel debounce, heartbeat,
+> throttles) goes through the Stopwatch-based `Get-NowMs` helper.
+> Always write arithmetic as `((Get-NowMs) - $x)`: PowerShell parses
+> `(Get-NowMs - $x)` as a command call (the `- $x` tokens become stray
+> arguments) and the subtraction silently never happens.
+
 The `scripts/prepare-*.py` are **host-side prep only**: Python
 (stdlib, using `curl` when available) run manually before a guest
 boot. They are not embedded in `zero-sail.exe`; `zero-sail setup`
