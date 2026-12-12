@@ -210,9 +210,34 @@ pub(crate) fn read_prefix(
     }
 }
 
+/// Read-through wrapper that prints progress every 512 MiB.
+struct ProgressReader<R> {
+    inner: R,
+    done: u64,
+    next: u64,
+}
+
+impl<R: Read> Read for ProgressReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        if self.done >= self.next {
+            println!("  ... {} MiB", self.done / (1024 * 1024));
+            self.next += 512 * 1024 * 1024;
+        }
+        Ok(n)
+    }
+}
+
 /// Write a zstd SquashFS (128 KiB blocks) containing `img` as
 /// `/system.img`. Returns the output size.
 pub(crate) fn write_sfs(out: &Path, img: &Path) -> Result<u64, String> {
+    let f = File::open(img).map_err(|e| format!("cannot open {}: {e}", img.display()))?;
+    let mut source = ProgressReader {
+        inner: BufReader::new(f),
+        done: 0,
+        next: 512 * 1024 * 1024,
+    };
     let mut writer = FilesystemWriter::default();
     writer.set_block_size(128 * 1024);
     let compressor = FilesystemCompressor::new(Compressor::Zstd, None)
@@ -223,15 +248,19 @@ pub(crate) fn write_sfs(out: &Path, img: &Path) -> Result<u64, String> {
     writer.set_only_root_id();
     writer.set_no_padding();
     writer
-        .push_file_from_path(img, "system.img", NodeHeader::new(0o644, 0, 0, 0))
+        .push_file(
+            &mut source,
+            "system.img",
+            NodeHeader::new(0o644, 0, 0, 0),
+        )
         .map_err(|e| format!("cannot add {} to squashfs: {e}", img.display()))?;
     let f = File::create(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
     let mut w = BufWriter::new(f);
-    let (_, size) = writer
+    let (_, written) = writer
         .write(&mut w)
         .map_err(|e| format!("squashfs write failed: {e}"))?;
     w.flush().map_err(|e| format!("flush {}: {e}", out.display()))?;
-    Ok(size)
+    Ok(written)
 }
 
 #[cfg(test)]

@@ -94,6 +94,7 @@ exit and a host RAM guardrail (`--ram-guard-gb`, commit-aware on Windows).
 
 - [Architecture](docs/architecture.md) — CLI, supervisor, QEMU/QMP/serial/adb driving, the `DATA=` disk/formatter, and run outputs.
 - [Guests](docs/guests.md) — built-in guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, and prep scripts.
+- [Image tools](docs/image-tools.md) — `zero-sail image`: inspect/unpack/apply/pack/tree-diff for the Bliss ISO → system.sfs (SquashFS/zstd) → system.img (ext4) stack, pure Rust, with honest limits.
 - [Snapshots](docs/snapshots.md) — `--snapshot-after-boot` / `--loadvm` / `--snapshot-before-shutdown` / `--skip-install`: mechanics, tag rules, and restore trade-offs.
 - [Troubleshooting](docs/troubleshooting.md) — recorded failure signatures as symptom → cause → fix/diagnostic.
 - [Development](docs/development.md) — build/test/run commands, repo layout, environment variables, `images/` policy, and code-style notes.
@@ -175,6 +176,11 @@ cargo run -- watch-boot --timeout 900                   # poll adb until sys.boo
 cargo run -- parse-anim a1                             # SF --latency captures → frame-interval stats
 cargo run -- attribute-pcdump <local-pcdump-capture.txt> --hist libtest.so
                               # (any pcdump dump you saved locally, e.g. under images/)
+# Guest-image pipeline (Tier 1: own the Bliss image, no AOSP build):
+cargo run -- image inspect --iso images/bliss-v15.9.2.iso
+cargo run -- image unpack --iso images/bliss-v15.9.2.iso --out work --keep-images
+cargo run -- image apply --tree work/system --img work/system.img --in-place
+cargo run -- image pack --img work/system.img --out work/Bliss-custom.sfs
 cargo test                    # unit tests (accel selection, QEMU args)
 ```
 

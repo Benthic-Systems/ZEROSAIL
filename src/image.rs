@@ -44,6 +44,7 @@ USAGE:
                           [--allow-partial] [--no-verify] [--size BYTES] [--force]
   zero-sail image pack --img <path> --out <path.sfs|path.iso> [--iso-template <iso>]
                           [--kernel <path>] [--initrd <path>] [--volume-id ID] [--force]
+  zero-sail image cat --img <path> --path <guest path> [--out <file>]
   zero-sail image tree-diff --a <tree dir> --b <tree dir>
 
 inspect : print the ISO layout, the system.sfs compression/version and the
@@ -62,6 +63,7 @@ apply   : rebuild the ext4 image from the tree (add/remove/rename fully
 pack    : rebuild system.sfs (zstd, 128 KiB blocks) from an ext4 image; for
           a .iso output also write a plain ISO9660 with system.sfs plus the
           kernel/initrd from --iso-template (or --kernel/--initrd).
+cat     : stream one file out of an ext4 image (stdout, or --out <file>).
 tree-diff: compare two unpacked trees via their manifests; exit failure on
           any difference.
 
@@ -643,6 +645,37 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------
+// cat
+// ---------------------------------------------------------------------
+
+fn cmd_cat(args: &[String]) -> Result<(), String> {
+    let img = path_arg(args, "--img")?;
+    let path = flag_value(args, "--path")
+        .ok_or_else(|| "missing required --path <guest path>".to_string())?;
+    let mut r = Ext4Reader::open(&img)?;
+    let ino = r
+        .lookup(path)?
+        .ok_or_else(|| format!("{path} not found in {}", img.display()))?;
+    let inode = r.read_inode(ino)?;
+    match flag_value(args, "--out") {
+        Some(out) => {
+            let out = PathBuf::from(out);
+            refuse_existing(&out, has_flag(args, "--force"))?;
+            let mut f = File::create(&out)
+                .map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+            let n = r.stream_data(&inode, &mut f)?;
+            println!("  wrote {} ({n} bytes)", out.display());
+        }
+        None => {
+            let stdout = std::io::stdout();
+            let mut lock = stdout.lock();
+            r.stream_data(&inode, &mut lock)?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
 // tree-diff
 // ---------------------------------------------------------------------
 
@@ -682,6 +715,7 @@ pub(crate) fn run_image(args: &[String]) -> ExitCode {
         "unpack" => cmd_unpack(rest),
         "apply" => cmd_apply(rest),
         "pack" => cmd_pack(rest),
+        "cat" => cmd_cat(rest),
         "tree-diff" => cmd_tree_diff(rest),
         other => Err(format!("unknown image subcommand {other:?} (try `zero-sail image --help`)")),
     };
