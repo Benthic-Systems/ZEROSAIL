@@ -102,7 +102,8 @@ applies). Two host-specific constraints qualify those defaults:
   the bare model explicitly (e.g. to reproduce the historical
   bare-default ARM32 experiments). Validated live in r4 (Rank EX,
   2026-12-11) with no explicit `--cpu`; see
-  [README Bliss 15](../README.md#bliss-15--download-completes-title-load-crashes-arm32).
+  [README Phase 4](../README.md#phase-4-results-so-far) and
+  [results.md](results.md).
 - **Bliss 16's arm64 bundle needs `--accel tcg --cpu max` on this
   host.** Under WHPX the `libndk_translation` path aborts on its
   F16C check, and exposing F16C/VEX features via `-cpu` only changes

@@ -2,8 +2,8 @@
 
 Zero Sail captures internal qcow2 VM snapshots (**RAM + device + disk**
 state on the guest's data disk) and can restore one instead of
-cold-booting. There are seven flags, all parsed in `src/main.rs` and
-implemented in `src/supervisor.rs`:
+cold-booting. The snapshot and resume flags, all parsed in
+`src/main.rs` and implemented in `src/supervisor.rs`:
 
 | Flag | Kind | When it acts |
 |---|---|---|
@@ -28,8 +28,8 @@ Restore requires the **same accel/cpu/smp/memory/machine tuple** as
 the capture run (`QemuConfig` doc comment in `supervisor.rs`; the
 `--loadvm` missing-tag error says the same). The harness checks only
 that the tag exists on the disk — matching the tuple is the operator's
-responsibility, so encode it in the tag name, as in the README
-example `bliss16-tcg-max-smp4-8192`:
+responsibility, so encode it in the tag name, as in the
+[usage](usage.md) example `bliss16-tcg-max-smp4-8192`:
 
 ```bash
 cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 4 --timeout 900 --snapshot-after-boot bliss16-tcg-max-smp4-8192
@@ -40,10 +40,11 @@ cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --
 
 Restoring reverts RAM **and disk** to the snapshot point. Work done
 after that point — installs, downloads — is discarded and must be
-redone (README). In other words, an after-boot snapshot saves boot
-time, not game progress. The before-shutdown hook is the exception in
-intent: it checkpoints at the *end* of a run, so restoring it reverts
-the disk to that checkpoint (e.g. post-download state) instead.
+redone (see [results.md](results.md)). In other words, an after-boot
+snapshot saves boot time, not game progress. The before-shutdown hook is
+the exception in intent: it checkpoints at the *end* of a run, so
+restoring it reverts the disk to that checkpoint (e.g. post-download
+state) instead.
 
 ## Measured numbers (Bliss 16, TCG)
 
@@ -70,10 +71,11 @@ restore-verified (restore waited 27 s; the screendump matched the
 capture-time TIPS LOADING frame), and `--skip-install` was first fully
 exercised there: restoring the 77.4% download checkpoint resumed the
 download to completion. The tag inventory on `bliss16-data.qcow2` and
-the full run narrative are in the
-[README](../README.md#phase-4-results-so-far). (The unit test
-`args_include_loadvm_when_configured` in `supervisor.rs` pins that the
-hook emits no QEMU argument, unlike `--loadvm`.)
+the full run narrative are in
+[results.md](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host). (The unit test
+`args_include_loadvm_when_configured` in `supervisor.rs` pins that
+`--loadvm` emits `-loadvm`, while the two snapshot-capture hooks emit no
+QEMU argument at all.)
 
 **Host-side file-copy checkpoint (2026-12-11, Bliss 15 WHPX).** This
 is the disk-file checkpoint convention, distinct from the `savevm`
@@ -89,12 +91,14 @@ only while the server asset version is current (**restore verdict
 TODO** — not yet exercised).
 
 Since 2026-12-12 the convention is wrapped by `zero-sail checkpoint
-save|list|restore` (`src/launcher.rs`): `save` copies the profile
-data disk with sha256 (source hashed before AND after the copy) +
+save|list|restore|delete` (`src/launcher.rs`): `save` copies the profile
+data disk with sha256 (source hashed before the copy, then compared
+with the copy's hash) +
 `qemu-img check` verification and writes the `.sha256`/`.txt`
-records; `list` tabulates the checkpoints with sha256
-re-verification; `restore` re-verifies sha256, keeps a `.bak` of the
-current disk, copies back, and re-checks. The save→list→restore
+records; `list` tabulates the checkpoints and shows the recorded
+sha256 state (`--verify` re-hashes, `--no-verify` forces it off);
+`restore` re-verifies sha256, keeps a `.bak` of the current disk,
+copies back, and re-checks. The save→list→restore
 file round-trip was exercised 2026-12-12 on a small synthetic qcow2
 (unit test + CLI in a scratch cwd); the in-guest verdict for a real
 Bliss restore is still the TODO above.

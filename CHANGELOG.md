@@ -109,8 +109,8 @@ release packaging (icon, installer) is planned but undecided; see
     heartbeat + hook watchdog, window-relative coordinates); the
     supervisor now spawns `zero-sail bridge` for `--window` runs.
     The probe keeps full-frame RGB pixel diffing plus
-    click/drag/key synthesis. The `.ps1` files stay in the tree
-    until live verification and are marked superseded in the docs.
+    click/drag/key synthesis. The `.ps1` originals were removed once
+    the Rust paths were verified.
     The 13 wheel-math checks are mirrored as Rust unit tests, plus
     tap/hold/drag/scroll threshold cases.
   - Remaining host-side scripts in Rust (2026-12-12): `zero-sail
@@ -278,12 +278,13 @@ release packaging (icon, installer) is planned but undecided; see
     authoritative check needs elevation, so the wizard prints the
     elevated check/enable commands + user-guide pointer), the chosen
     guest profile's kernel/initrd/ISO with the profile-correct
-    `prepare-*.py` command and an offer to run it via python
-    (streamed), the user-supplied FGO splits dir (base + ABI config
-    split; `.xapk` extraction guidance), and the exact `fgo-test`
-    command to run next. Non-interactive via `--guest`/`--apk-dir`/
-    `--memory`/`--yes` for CI; prompts only on a terminal.
-  - `zero-sail checkpoint save|list|restore`: wraps the repo's
+    `zero-sail prep --guest …` command and an offer to run it
+    in-process (Rust; no Python), the user-supplied FGO splits dir
+    (base + ABI config split; `.xapk` extraction guidance), and the
+    exact `fgo-test` command to run next. Non-interactive via
+    `--guest`/`--apk-dir`/`--yes` (or a non-terminal stdin) for CI;
+    `--memory` does not suppress prompts.
+  - `zero-sail checkpoint save|list|restore|delete`: wraps the repo's
     disk-file checkpoint convention (`images/checkpoints/<name>.qcow2`
     + `.sha256` + `.txt` record — the layout the 2026-12-11
     post-download checkpoints established; `savevm` is

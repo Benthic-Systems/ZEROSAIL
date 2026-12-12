@@ -50,7 +50,7 @@ the results summary.
   same XSAVE limitation as above (README).
   `libndk_translation` therefore cannot get a working F16C path there.
 - **Fix:** Use the known-working TCG form for Bliss 16:
-  `--accel tcg --cpu max` (see [README Usage](../README.md#usage) and
+  `--accel tcg --cpu max` (see [usage.md](usage.md) and
   [guests.md](guests.md#accel--cpu-constraints)). Expect slow,
   software-emulated runs; allow many `--rounds`.
 
@@ -80,19 +80,33 @@ the results summary.
   around `(0.603, 0.263)`). Taps lower on the bubble (y≈261–269) miss
   and pass through to the game.
 
-## CRIWARE crash on a null sample rate (silent `intel-hda` default)
+## CRIWARE crash on a null sample rate (no audio device)
 
 - **Symptom:** ~7 s after launch, `Integer.parseInt(null)` leads to an
   ART abort in FGO's CRIWARE init (surfaced in code as a pending
   `NumberFormatException`, then a UnityMain abort signature).
 - **Cause:** With no guest sound device,
   `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null.
-- **Fix:** Android boots attach a silent-backend `intel-hda` +
-  `hda-duplex` by default (`-audiodev none,id=snd0`; set in `main.rs`),
-  so the guest HAL enumerates an output. `--audio-device` overrides
-  the model, and `--audio-device none` removes the device again —
-  which reproduces this crash. `fgo-test` logs `dumpsys audio` sample
-  lines as evidence either way.
+- **Fix:** Android boots attach `intel-hda` + `hda-duplex` by default
+  (`main.rs`), with the host platform's audio backend (`dsound` on
+  Windows), so the guest HAL enumerates an output. `--audio-backend
+  none` gives the old silent backend, `--audio-device` overrides the
+  model, and `--audio-device none` removes the device again — which
+  reproduces this crash. `fgo-test` logs `dumpsys audio` sample lines as
+  evidence either way.
+
+## Audio mutes while dragging the SDL window (Windows)
+
+Dragging the QEMU SDL window silences audio (with the `dsound` backend it
+also stutters); sound resumes when the drag stops. Cause: on Windows a
+window move enters a modal move loop that blocks QEMU's SDL event/audio
+servicing. A bigger host buffer is not an option in this build (audio
+drivers: `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`; `dsound`
+rejects `buffer-length` as unexpected, and `sdl` audio mutes during drag
+too); GTK is available as a display backend, but the harness hardcodes
+`-display sdl`. Workaround: do not drag the window while audio matters —
+gameplay is unaffected because input goes through the separate touch
+bridge.
 
 ## adb not ready during long TCG boots (normal)
 
@@ -107,9 +121,9 @@ the results summary.
   adbd-on-TCP itself is only started by the
   serial setup commands (see [architecture.md](architecture.md#driving-the-guest)).
 - **Fix/diagnostic:** Wait for `boot_completed`, not the screendump;
-  give TCG runs a long `--timeout` (README's snapshot example uses
-  900 s cold / 300 s restore). Do not mistake an early adb-empty
-  window for a boot failure.
+  give TCG runs a long `--timeout` (the [usage](usage.md) snapshot
+  example uses 900 s cold / 300 s restore). Do not mistake an early
+  adb-empty window for a boot failure.
 
 ## 32-bit VA exhaustion signature: `malloc(16777240)`
 
@@ -294,7 +308,9 @@ the results summary.
     staged for the following stage — predicted unchanged on the
     current signature, since the trigger fires before any globals
     consumer is reached.
-- **See also:** README Android-x86 post-disclaimer stall (Transplant 2).
+- **See also:** the Android-x86 post-disclaimer stall in
+  [results.md](results.md#android-x86-9--post-disclaimer-stall)
+  (Transplant 2).
 
 ## Clicks in the SDL window do not reach the guest
 
@@ -343,19 +359,19 @@ window focuses on click — no Ctrl+Alt+G, no title-bar clicking.
 Usage: [user-guide](user-guide.md).
 
 **Fixed issue — wheel scroll delivered a zero delta (three root
-causes, all fixed at bridge HEAD).** The decode read the low word of
-`MSLLHOOKSTRUCT.mouseData` (key state, always 0) instead of the
-signed high word (`(short)((d.mouseData >> 16) & 0xFFFF)`). Next,
-Windows PowerShell 5.1 — the original bridge's host — has no
-`[Environment]::TickCount64` (silent `$null`), so
-the wheel idle debounce never flushed, the 15 s heartbeat never
-fired, and the window re-find throttle stayed permanently on (now a
-Stopwatch-based `Get-NowMs`). Finally, `(Get-NowMs - $x)` parses as
-a **command call**, not subtraction, so every use is now
-`((Get-NowMs) - $x)` at all three gate sites. If the wheel does
-nothing, check `target/mouse-bridge.log` for the bridge's
-`scroll #N ... gy2` line: absent means host-side, present means
-guest-side.
+causes, all fixed in the Rust bridge).** The decode read the low word of
+`MSLLHOOKSTRUCT.mouseData` (key state, always 0) instead of the signed
+high word (`(short)((d.mouseData >> 16) & 0xFFFF)`). Next, Windows
+PowerShell 5.1 — the original bridge's host — has no
+`[Environment]::TickCount64` (silent `$null`), so the wheel idle
+debounce never flushed, the 15 s heartbeat never fired, and the window
+re-find throttle stayed permanently on (the Rust bridge uses
+`std::time::Instant`, which cannot have that class of bug). Finally,
+`(Get-NowMs - $x)` parsed as a **command call**, not subtraction, so the
+PowerShell version wrote every use as `((Get-NowMs) - $x)`. If the
+wheel does nothing, run the bridge by hand and watch its console
+`scroll #N guest(...)` line: absent means host-side, present means
+guest-side (auto-spawned bridges discard their output).
 
 **Diagnosing a suspected input failure.** Three layers, cheapest
 first: (1) guest — `adb shell getevent -l` (needs `adb root` on
@@ -390,8 +406,11 @@ right coordinates at all.
 - **Durable fix:** Rename the ISO volume identifier to an Android-valid
   name such as `BLISSOS_15` in both the primary volume descriptor (PVD,
   sector 16, ASCII) and the Joliet supplementary volume descriptor
-  (SVD, sector 18, UTF-16BE, 32 bytes at offset +40). A Rust tool
-  `tools/iso-label` is being built for this on another branch.
+  (SVD, sector 18, UTF-16BE, 32 bytes at offset +40). The in-tree Rust
+  tool `tools/iso-label` does this with the VM shut down:
+  `iso-label <ISO> --set BLISSOS_15` (add `--dry-run` to preview; it
+  writes an `<ISO>.label-backup` first) — see
+  [tools/iso-label/README.md](../tools/iso-label/README.md).
 - **Verify `/sdcard/Android/data` is mounted:**
   - `adb shell ls -d /sdcard/Android/data /storage/emulated/0/Android/data`
     prints both paths (a broken boot fails with "No such file or
@@ -404,9 +423,8 @@ right coordinates at all.
 
 ## Diagnostic tooling pointers
 
-Tooling notes live in README's [Diagnostics tooling](../README.md#diagnostics-tooling)
-and [diagnostics.md](diagnostics.md); this list keeps the gating
-summary and the details not restated there:
+Tooling notes live in [diagnostics.md](diagnostics.md); this list keeps
+the gating summary and the details not restated there:
 
 - **Guest strace prep:** `zero-sail prep strace-guest` fetches the
   in-guest strace/eu-stack tools into `images/strace-guest/`;

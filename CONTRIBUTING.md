@@ -4,7 +4,7 @@ Zero Sail is a local research prototype (see [README](README.md)): a Rust
 supervisor/launcher that runs Android guests in QEMU and records how far
 the Fate/Grand Order (FGO) APK gets. Canonical build/run and layout facts
 live in [docs/development.md](docs/development.md) and
-[README Usage](README.md#usage) — this page summarises the contributor
+[docs/usage.md](docs/usage.md) — this page summarises the contributor
 rules and links there rather than restating them.
 
 ## Build, test, run
@@ -21,11 +21,12 @@ cargo run -- smoke --window   # same, with an SDL window
 cargo run -- help             # full CLI usage text
 ```
 
-Guest runs follow the prep-then-run pattern: run the guest's
-`scripts/prepare-*.py` once, then `cargo run -- boot-android [--guest ...]`
+Guest runs follow the prep-then-run pattern: run
+`zero-sail prep --guest <profile>` once, then
+`cargo run -- boot-android [--guest ...]`
 or `cargo run -- fgo-test [--guest ... --apk-dir DIR]`. The full command
-list (Bliss variants, snapshot examples, `--rounds`) is in
-[README Usage](README.md#usage); first-run steps are in
+cookbook (Bliss variants, snapshot examples, `--rounds`) is in
+[docs/usage.md](docs/usage.md); first-run steps are in
 [docs/user-guide.md](docs/user-guide.md); failure signatures are in
 [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -56,7 +57,9 @@ just conveniences.
 | `src/launcher.rs` | `setup` wizard (prereqs, guest prep, FGO splits) and `checkpoint save/list/restore` commands. |
 | `src/vnc_client.rs` | VNC/RFB screendump client (headless-GL captures when QMP `screendump` has no surface). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest*. Not part of the main binary. |
-| `scripts/prepare-*.py` | Host-side prep only (manual, before a boot): download/verify/extract guest images and in-guest tools into `images/`. Not invoked by the supervisor; `zero-sail setup` offers to run them via Python. |
+| `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest*. Not part of the main binary. |
+| `src/prep.rs` | Host-side guest prep (`zero-sail prep`): downloads/verifies/extracts guest images and in-guest tools into `images/` (Rust; no Python). |
+| `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Legacy guest-side shell helpers, superseded by `tools/guest-tools` (`zero-sail-guest-tools census-cap\|dso-attr`). |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |
 
@@ -95,10 +98,32 @@ Bliss 15 arm64/WHPX. Do not claim more without screendump/logcat evidence.
 
 **Update README.md on commits/major changes.** Any change that alters
 commands, guest profiles, results, blockers, or project status must land
-with the corresponding README update in the same change — the README is
-the canonical record of results (Phase 4 table, rank scale, usage), and
-the docs link to it instead of duplicating it. If a behaviour change
-also affects a docs page, update that page in the same change too.
+with the corresponding README update in the same change — the README
+carries the canonical summary (status, Phase 4 table, rank scale), while
+[docs/usage.md](docs/usage.md) and [docs/results.md](docs/results.md)
+hold the details. If a behaviour change also affects a docs page, update
+that page in the same change too.
+
+## Documentation style
+
+Applies to every `*.md` file in the repo:
+
+- **Headings:** sentence case (first word plus proper nouns/acronyms);
+  one H1 per file. The CHANGELOG keeps Keep a Changelog's
+  Added/Changed/Removed section names.
+- **Bullets:** `-` only (no `*` or `+`).
+- **Code fences:** always tag the language — `bash` for POSIX/shell
+  commands, `powershell` for Windows-only commands, `text` for output and
+  trees, `json`, `mermaid`.
+- **Tables:** pipe tables with a compact `|---|` separator row.
+- **Links:** relative paths for files in this repo (for example
+  `docs/guests.md` or `../README.md`); external pages as
+  `[text](https://…)` or `<https://…>`.
+- **Line length:** wrap prose at ~80 columns; tables, code blocks and long
+  links are exempt.
+- **Terminology:** Rank (never Tier), "guest" for an Android image, and
+  "supervisor"/"harness" for the Rust process. Define a term on first use
+  or link the glossary in the README.
 
 ## Pull-request expectations
 
