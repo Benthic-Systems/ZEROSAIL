@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use crate::{hms, unix_secs};
+use crate::{ensure_file_path, hms, unix_secs, GUEST_OUT_DIR};
 
 const DEFAULT_PCDUMP: &str = "/data/local/tmp/stc/pcdump";
 const FGO_PACKAGE: &str = "com.aniplex.fategrandorder";
@@ -21,7 +21,8 @@ usage: zero-sail-guest-tools dso-attr [pid] [samples] [delay_ms]
 
 Samples RIPs of the FGO process with pcdump (default /data/local/tmp/stc/pcdump,
 400 samples, 25 ms apart), writes the capture to
-target/sf-loop/dso-<pid>-<HHMMSS>.txt, and attributes it to DSOs. --input
+/data/local/tmp/sf-loop/dso-<pid>-<HHMMSS>.txt (--out to change; the cwd
+under adb shell is read-only /), and attributes it to DSOs. --input
 attributes an existing capture instead of sampling. Runs inside the guest
 (needs adb root).";
 
@@ -145,16 +146,30 @@ fn count_capture(text: &str) -> (usize, usize) {
     )
 }
 
-/// Run pcdump with stdout+stderr redirected to `out` (`> file 2>&1`).
-fn capture_pcdump(pcdump: &Path, pid: i32, samples: u32, delay: u64, out: &Path) -> std::io::Result<()> {
+/// Default capture path under the writable in-guest output dir.
+fn default_out_path(pid: i32, secs: u64) -> PathBuf {
+    PathBuf::from(format!(
+        "{GUEST_OUT_DIR}/dso-{pid}-{}.txt",
+        hms(secs)
+    ))
+}
+
+/// Run pcdump with stdout+stderr redirected to `out` (`> file 2>&1`)
+/// and return its exit status for the caller to surface.
+fn capture_pcdump(
+    pcdump: &Path,
+    pid: i32,
+    samples: u32,
+    delay: u64,
+    out: &Path,
+) -> std::io::Result<std::process::ExitStatus> {
     let f = fs::File::create(out)?;
     let err = f.try_clone()?;
     Command::new(pcdump)
         .args([pid.to_string(), samples.to_string(), delay.to_string()])
         .stdout(Stdio::from(f))
         .stderr(Stdio::from(err))
-        .status()?;
-    Ok(())
+        .status()
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -169,9 +184,9 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let out = match &a.input {
+    let (out, pcdump_ok) = match &a.input {
         // Attribute an existing capture (no sampling).
-        Some(p) => p.clone(),
+        Some(p) => (p.clone(), true),
         None => {
             let pid = match a.pid.or_else(fgo_pid) {
                 Some(p) => p,
@@ -184,40 +199,54 @@ pub fn run(args: &[String]) -> ExitCode {
                 eprintln!("dso-attr: {} missing on device", a.pcdump.display());
                 return ExitCode::FAILURE;
             }
-            let out = a.out.clone().unwrap_or_else(|| {
-                PathBuf::from(format!(
-                    "target/sf-loop/dso-{pid}-{}.txt",
-                    hms(unix_secs())
-                ))
-            });
-            if let Some(dir) = out.parent() {
-                if !dir.as_os_str().is_empty() {
-                    if let Err(e) = fs::create_dir_all(dir) {
-                        eprintln!("dso-attr: cannot create {}: {e}", dir.display());
-                        return ExitCode::FAILURE;
-                    }
+            let out = a.out.clone().unwrap_or_else(|| default_out_path(pid, unix_secs()));
+            let out = match ensure_file_path(&out) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("dso-attr: cannot create {}: {e}", out.display());
+                    return ExitCode::FAILURE;
                 }
-            }
+            };
             println!(
                 "dso-attr: pid={pid} samples={} delay={}ms -> {}",
                 a.samples,
                 a.delay_ms,
                 out.display()
             );
-            if let Err(e) = capture_pcdump(&a.pcdump, pid, a.samples, a.delay_ms, &out) {
-                eprintln!("dso-attr: pcdump failed: {e}");
-                return ExitCode::FAILURE;
+            let status = match capture_pcdump(&a.pcdump, pid, a.samples, a.delay_ms, &out) {
+                Ok(st) => st,
+                Err(e) => {
+                    eprintln!("dso-attr: pcdump failed: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if !status.success() {
+                eprintln!(
+                    "dso-attr: pcdump exited {status} (capture kept at {})",
+                    out.display()
+                );
             }
-            out
+            (out, status.success())
         }
     };
-    let text = fs::read_to_string(&out).unwrap_or_default();
+    let text = match fs::read_to_string(&out) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("dso-attr: cannot read {}: {e}", out.display());
+            return ExitCode::FAILURE;
+        }
+    };
     let (samples, maps) = count_capture(&text);
     println!("dso-attr: captured {samples} samples, {maps} map lines");
     if a.attribute {
-        return crate::pcattr::run(&["attribute-pcdump".to_string(), out.display().to_string()]);
+        let code = crate::pcattr::run(&["attribute-pcdump".to_string(), out.display().to_string()]);
+        return if pcdump_ok { code } else { ExitCode::FAILURE };
     }
-    ExitCode::SUCCESS
+    if pcdump_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +261,14 @@ mod tests {
         assert!(!is_map_line("7F00-8000 r-xp 0 0 0")); // uppercase hex
         assert!(!is_map_line("1000 rw-p"));
         assert!(!is_map_line(""));
+    }
+
+    #[test]
+    fn default_out_path_is_under_guest_out_dir() {
+        assert_eq!(
+            default_out_path(1234, 3661),
+            PathBuf::from("/data/local/tmp/sf-loop/dso-1234-010101.txt")
+        );
     }
 
     #[test]

@@ -219,11 +219,15 @@ for `dso-attr`, which ptrace-samples the game):
 ```bash
 adb shell /data/local/tmp/zero-sail-guest-tools census-cap e5 15
 adb shell /data/local/tmp/zero-sail-guest-tools dso-attr
-adb pull /data/local/tmp/target/sf-loop   # rings + dso captures
+adb pull /data/local/tmp/sf-loop target/   # -> target/sf-loop/
 ```
 
-Rings land in `target/sf-loop/` relative to the guest cwd (`--out-dir`
-to change); parse them with `zero-sail parse-anim <prefix>`. The
+Both tools write under `/data/local/tmp/sf-loop/` by default
+(`--out-dir` / `--out` to change) and print the absolute path they use:
+`adb shell` starts in read-only `/`, so a cwd-relative default could not
+be created. Pulling into an existing `target/` directory lands the files
+in `target/sf-loop/`, where `zero-sail parse-anim <prefix>` reads the
+rings. `dso-attr --input FILE` attributes an already-pulled capture. The
 `scripts/*.sh` originals stay in the tree until these binaries are
 verified on-device.
 
