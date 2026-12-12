@@ -1,0 +1,95 @@
+name: Release
+
+# Automates the publish half of the manual checklist in docs/packaging.md §4:
+# build the Windows binary, zip it, checksum it, attach both to a GitHub
+# release. ci.yml stays the build/test workflow; this one only runs for tags.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to release (e.g. v0.1.0-pre.2)'
+        required: true
+        type: string
+      overwrite_existing:
+        description: 'If the release already exists, overwrite its assets (gh release upload --clobber)'
+        required: false
+        default: false
+        type: boolean
+
+# Least privilege: creating a release and uploading assets needs contents: write.
+permissions:
+  contents: write
+
+# Never let two runs publish the same tag at once; never cancel one mid-upload.
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: build, package and publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # On tag push this is the tag ref; on workflow_dispatch it is the input.
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package and checksum
+        id: package
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+([-+].*)?)$') {
+            throw "Tag '$env:TAG' is not a v-prefixed version tag (expected e.g. v0.1.0 or v0.1.0-pre.2)."
+          }
+          $version = $Matches[1]
+          $zip = "zero-sail-$version-windows-x86_64.zip"
+          if (-not (Test-Path -LiteralPath 'target/release/zero-sail.exe')) {
+            throw 'target/release/zero-sail.exe was not produced by cargo build --release.'
+          }
+          Compress-Archive -Path 'target/release/zero-sail.exe' -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          "$hash  $zip" | Out-File -FilePath 'SHA256SUMS.txt' -Encoding ascii
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "prerelease=$($env:TAG.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Packaged $zip (SHA-256 $hash), prerelease=$($env:TAG.Contains('-'))"
+
+      # gh CLI instead of softprops/action-gh-release: gh is preinstalled on
+      # hosted runners, needs no third-party action, and makes the
+      # create-vs-overwrite decision explicit in the script below.
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          PRERELEASE: ${{ steps.package.outputs.prerelease }}
+          OVERWRITE: ${{ github.event.inputs.overwrite_existing || 'false' }}
+        run: |
+          gh release view $env:TAG --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            if ($env:OVERWRITE -ne 'true') {
+              throw "Release $env:TAG already exists. Nothing was overwritten; re-run via workflow_dispatch with overwrite_existing=true to replace its assets."
+            }
+            Write-Host "Release $env:TAG already exists; overwriting assets because overwrite_existing=true (gh release upload --clobber)."
+            gh release upload $env:TAG $env:ZIP 'SHA256SUMS.txt' --clobber
+          } else {
+            $ghArgs = @(
+              'release', 'create', $env:TAG, $env:ZIP, 'SHA256SUMS.txt',
+              '--verify-tag', '--title', $env:TAG, '--generate-notes'
+            )
+            if ($env:PRERELEASE -eq 'true') { $ghArgs += '--prerelease' }
+            gh @ghArgs
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release command failed.' }
+          Write-Host "Published $env:TAG with $env:ZIP and SHA256SUMS.txt"
