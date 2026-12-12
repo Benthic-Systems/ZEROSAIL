@@ -248,6 +248,14 @@ release packaging (icon, installer) is planned but undecided; see
     QEMU's own stdio is discarded in TUI mode (`QemuConfig::quiet_stdio`)
     so it cannot corrupt the screen. Keys, screens and the config format:
     [docs/launcher.md](docs/launcher.md).
+    Review hardening: quitting now waits for an in-flight VM start/stop or
+    checkpoint job (never leaving QEMU or a half-copied data disk behind);
+    Start is refused while a checkpoint job runs; the TUI pumps the serial
+    link every tick (log actually written, console kept flowing); QEMU
+    stdio is captured to `target/qemu-play.log` and its tail shown on VM
+    failures; VirGL is restricted to the Bliss profiles; hand-edited
+    settings are clamped; the panic hook only restores the terminal on the
+    main thread.
   - Dependencies: `ratatui 0.29.0` + `crossterm 0.28.1` (pinned,
     known-compatible pair).
   - Launcher unit tests: key-driven state-machine tests (navigation,

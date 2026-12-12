@@ -263,6 +263,12 @@ pub struct QemuConfig {
     /// `serial_log` / the serial socket). Supervisor-side only; never
     /// emits a QEMU arg.
     pub quiet_stdio: bool,
+    /// With `quiet_stdio`, capture QEMU's own stdout/stderr here
+    /// (appended) instead of discarding them, so startup failures
+    /// (bad `-device`, missing GL, ...) stay diagnosable from the TUI.
+    /// `None` keeps the discard behaviour. Supervisor-side only; never
+    /// emits a QEMU arg.
+    pub stdio_log: Option<PathBuf>,
 }
 
 impl Default for QemuConfig {
@@ -303,6 +309,7 @@ impl Default for QemuConfig {
             hold_open: false,
             bridge: None,
             quiet_stdio: false,
+            stdio_log: None,
         }
     }
 }
@@ -670,13 +677,39 @@ fn configure_qemu_stdio(cmd: &mut Command) {
 fn configure_qemu_stdio(_cmd: &mut Command) {}
 
 /// Stdio for a TUI-owned QEMU spawn: nothing inherited, nothing
-/// forwarded (`quiet_stdio`; see `spawn_qemu`). The serial log/socket
-/// and QMP are QEMU args/sockets, so guest output is unaffected.
-fn configure_qemu_stdio_quiet(cmd: &mut Command) {
+/// forwarded (`quiet_stdio`; see `spawn_qemu`). With a `log` path QEMU's
+/// own stdout/stderr are appended there (startup diagnostics stay
+/// visible to the TUI), otherwise they are discarded. The serial
+/// log/socket and QMP are QEMU args/sockets, so guest output is
+/// unaffected.
+fn configure_qemu_stdio_quiet(cmd: &mut Command, log: Option<&Path>) {
     use std::process::Stdio;
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.stdin(Stdio::null());
+    let file = log.and_then(|path| {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
+    match file {
+        Some(file) => {
+            let err = file.try_clone();
+            cmd.stdout(Stdio::from(file));
+            cmd.stderr(match err {
+                Ok(err) => Stdio::from(err),
+                Err(_) => Stdio::null(),
+            });
+        }
+        None => {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
     apply_no_window(cmd);
 }
 
@@ -953,7 +986,7 @@ pub fn spawn_qemu(binary: &Path, cfg: &QemuConfig) -> std::io::Result<Child> {
         // TUI mode: the launcher owns the terminal, so QEMU's own
         // diagnostics are discarded rather than forwarded into the
         // alternate screen. No window on Windows either way.
-        configure_qemu_stdio_quiet(&mut cmd);
+        configure_qemu_stdio_quiet(&mut cmd, cfg.stdio_log.as_deref());
     } else {
         configure_qemu_stdio(&mut cmd);
     }
@@ -1573,6 +1606,8 @@ fn format_data_disk(
     accel: &str,
     qmp_port: u16,
     disk: &Path,
+    quiet_stdio: bool,
+    stdio_log: Option<&Path>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let kernel = PathBuf::from("images/vmlinuz-virt");
     let initrd = PathBuf::from("images/initramfs-busybox.cpio.gz");
@@ -1603,6 +1638,8 @@ fn format_data_disk(
         serial_log: Some(serial_log.clone()),
         no_reboot: true,
         disk: Some(disk.to_path_buf()),
+        quiet_stdio,
+        stdio_log: stdio_log.map(Path::to_path_buf),
         ..QemuConfig::default()
     };
     // Up to three boots: boot 1 writes the MBR and powers off with
@@ -2043,7 +2080,14 @@ impl AndroidSession {
                         "data disk {} has no ext4 superblock; formatting it for DATA= persistence (Alpine formatter guest)",
                         disk.display()
                     ));
-                    match format_data_disk(&info.path, &cfg.accel, cfg.qmp_port, &disk) {
+                    match format_data_disk(
+                        &info.path,
+                        &cfg.accel,
+                        cfg.qmp_port,
+                        &disk,
+                        cfg.quiet_stdio,
+                        cfg.stdio_log.as_deref(),
+                    ) {
                         Ok(msg) => steps.push(msg),
                         Err(e) => {
                             return Err(format!(
@@ -2124,6 +2168,16 @@ impl AndroidSession {
                 self.diag_announced = true;
             }
         }
+    }
+
+    /// One non-blocking serial pump: drain the socket (mirroring to the
+    /// serial log) and run the prompt/diagnostic housekeeping exactly as
+    /// `wait_boot_completed` does each poll. For callers that own a
+    /// session without blocking in a wait loop (the launcher TUI), so the
+    /// guest console keeps flowing and the Logs screen stays live. A
+    /// no-op when no serial socket is configured.
+    pub fn pump(&mut self) {
+        self.pump_serial();
     }
 
     /// Poll adb for sys.boot_completed until `timeout` or QEMU exits.

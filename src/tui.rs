@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -53,6 +53,10 @@ const SERIAL_LOG_PATH: &str = "images/android-boot.log";
 
 /// adb host-forward port of the Android launch shape.
 const ADB_PORT: u16 = 5555;
+
+/// QEMU's own stdout/stderr capture while the TUI owns the terminal
+/// (`QemuConfig::stdio_log`); its tail is surfaced in VM failure messages.
+const QEMU_STDIO_LOG: &str = "target/qemu-play.log";
 
 const ACTION_NAMES: [&str; 7] = [
     "Start VM",
@@ -198,8 +202,18 @@ pub(crate) struct LauncherSettings {
 }
 
 impl LauncherSettings {
+    /// Settings for one profile, normalized for hand-edited JSON:
+    /// memory/SMP are clamped to the values the QEMU command line can
+    /// accept, and VirGL is dropped for `android-x86` (verified only on
+    /// the Bliss profiles; its append fragment does not apply there).
     pub(crate) fn for_profile(&self, name: &str) -> ProfileSettings {
-        self.profiles.get(name).cloned().unwrap_or_default()
+        let mut s = self.profiles.get(name).cloned().unwrap_or_default();
+        s.memory_mb = s.memory_mb.clamp(1024, 65536);
+        s.smp = s.smp.clamp(1, 32);
+        if name == "android-x86" && s.renderer == Renderer::Virgl {
+            s.renderer = Renderer::Software;
+        }
+        s
     }
 
     fn entry_mut(&mut self, name: &str) -> &mut ProfileSettings {
@@ -382,11 +396,17 @@ impl VmState {
     }
 }
 
-/// The deferred-FGO rule: launch only once the VM is running and its
-/// settle deadline has passed. Pure so the rule is unit-testable
-/// without a live session.
-fn due_fgo_launch(running: bool, due: Option<Instant>, now: Instant) -> Option<Effect> {
-    if running && due.map(|d| now >= d).unwrap_or(false) {
+/// The deferred-FGO rule: launch only once the VM is running, no other
+/// job is in flight, and the settle deadline has passed. A busy app keeps
+/// the deadline pending (retried on a later tick) instead of dropping it.
+/// Pure so the rule is unit-testable without a live session.
+fn due_fgo_launch(
+    running: bool,
+    busy: bool,
+    due: Option<Instant>,
+    now: Instant,
+) -> Option<Effect> {
+    if running && !busy && due.map(|d| now >= d).unwrap_or(false) {
         Some(Effect::LaunchFgo)
     } else {
         None
@@ -497,11 +517,13 @@ impl App {
     }
 
     fn current_profile(&self) -> &ProfileView {
-        &self.profiles[self.profile_idx.min(self.profiles.len() - 1)]
-    }
-
-    fn profile_names(&self) -> Vec<String> {
-        self.profiles.iter().map(|p| p.name.clone()).collect()
+        if let Some(p) = self.profiles.get(self.profile_idx) {
+            return p;
+        }
+        if let Some(p) = self.profiles.first() {
+            return p;
+        }
+        empty_profile()
     }
 
     fn select_profile(&mut self, name: &str) {
@@ -537,35 +559,75 @@ impl App {
             .unwrap_or_else(|| self.current_profile().name.clone())
     }
 
-    /// Best-effort cleanup when the TUI exits: a running guest is shut
-    /// down through the same graceful ladder before the process
-    /// returns, and a stop already in flight is allowed to finish. A
-    /// start still in flight cannot be cancelled - the worker's
-    /// session is killed by `AndroidSession`'s `Drop` when the spawn
-    /// eventually returns (the terminal is already restored by then).
+    /// True when quitting needs cleanup (a VM is live or a background job
+    /// is writing a disk); the runtime keeps the terminal in raw mode and
+    /// shows a "cleaning up" frame until `shutdown_on_exit` returns.
+    pub(crate) fn needs_exit_cleanup(&self) -> bool {
+        !matches!(self.vm, VmState::Stopped) || self.busy.is_some()
+    }
+
+    /// Blocking cleanup when the TUI exits. A running guest is shut down
+    /// through the same graceful ladder; a start in flight is waited for
+    /// (its verdict is then shut down or discarded); a stop in flight is
+    /// waited for to completion; and an in-flight checkpoint/adb job is
+    /// waited for so an in-place disk restore is never torn by process
+    /// exit. Deliberately unbounded: the process must not exit while a
+    /// worker still owns QEMU or a half-copied data disk.
     pub(crate) fn shutdown_on_exit(&mut self) {
         match std::mem::replace(&mut self.vm, VmState::Stopped) {
             VmState::Running { mut session, .. } => {
                 let _ = session.shutdown();
             }
-            VmState::Stopping { .. } => {
-                // The shutdown thread owns the session; give the ladder's
-                // worst case a chance to finish before the process exits.
-                let deadline = Instant::now() + Duration::from_secs(25);
-                while Instant::now() < deadline {
-                    if let Some(rx) = &self.vm_rx {
-                        match rx.try_recv() {
-                            Ok(_) | Err(TryRecvError::Disconnected) => break,
-                            Err(TryRecvError::Empty) => {}
+            VmState::Starting { .. } => {
+                // The spawn worker is detached: wait for its verdict, then
+                // shut a successful session down (a failed one has no
+                // child left). Never exit while it could still produce one.
+                loop {
+                    match self.recv_vm_event() {
+                        Some(VmEvent::Started { mut session, .. }) => {
+                            let _ = session.shutdown();
+                            break;
                         }
-                    } else {
-                        break;
+                        Some(VmEvent::StartFailed(_))
+                        | Some(VmEvent::Stopped { .. })
+                        | None => break,
                     }
-                    std::thread::sleep(Duration::from_millis(100));
                 }
             }
-            VmState::Starting { .. } | VmState::Stopped => {}
+            VmState::Stopping { .. } => {
+                // The stop thread owns the session; wait for its verdict
+                // (the ladder's worst case is ~46 s, so no short deadline).
+                while let Some(ev) = self.recv_vm_event() {
+                    if matches!(ev, VmEvent::Stopped { .. }) {
+                        break;
+                    }
+                }
+            }
+            VmState::Stopped => {}
         }
+        // An in-flight job may be copying the data disk in place.
+        while self.busy.is_some() {
+            let got = match &self.job_rx {
+                Some(rx) => rx.recv_timeout(Duration::from_millis(250)),
+                None => break,
+            };
+            match got {
+                Ok(ev) => {
+                    let _ = self.apply_job_event(ev);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => self.busy = None,
+            }
+        }
+    }
+
+    /// Blocking receive from the VM channel (keeps the receiver in place
+    /// for later polls).
+    fn recv_vm_event(&mut self) -> Option<VmEvent> {
+        let rx = self.vm_rx.take()?;
+        let ev = rx.recv().ok();
+        self.vm_rx = Some(rx);
+        ev
     }
 
     // -- key handling --------------------------------------------------
@@ -619,10 +681,7 @@ impl App {
                 self.should_quit = true;
                 vec![Effect::Quit]
             }
-            KeyCode::Char('s') => vec![Effect::StartVm {
-                profile: self.current_profile().name.clone(),
-                launch_fgo: false,
-            }],
+            KeyCode::Char('s') => self.request_start(false),
             KeyCode::Char('x') => vec![Effect::StopVm],
             KeyCode::Char('f') => vec![Effect::LaunchFgo],
             KeyCode::Char('g') => {
@@ -647,6 +706,9 @@ impl App {
         match self.focus {
             Focus::Profiles => {
                 let n = self.profiles.len() as i32;
+                if n == 0 {
+                    return;
+                }
                 self.profile_idx = ((self.profile_idx as i32 + delta).rem_euclid(n)) as usize;
             }
             Focus::Actions => {
@@ -663,10 +725,7 @@ impl App {
                 Vec::new()
             }
             Focus::Actions => match self.action_idx {
-                0 => vec![Effect::StartVm {
-                    profile: self.current_profile().name.clone(),
-                    launch_fgo: false,
-                }],
+                0 => self.request_start(false),
                 1 => vec![Effect::StopVm],
                 2 => vec![Effect::LaunchFgo],
                 3 => {
@@ -696,6 +755,20 @@ impl App {
         self.settings_field = 0;
         self.edit = None;
         self.screen = Screen::Settings;
+    }
+
+    /// Start request from the UI: refuse while a checkpoint/adb job runs
+    /// (a restore rewrites the data disk in place, so QEMU must not open
+    /// it mid-copy). The runtime checks the same condition again.
+    fn request_start(&mut self, launch_fgo: bool) -> Vec<Effect> {
+        if let Some(busy) = &self.busy {
+            self.message = format!("busy ({busy}) - wait for the job before starting the VM");
+            return Vec::new();
+        }
+        vec![Effect::StartVm {
+            profile: self.current_profile().name.clone(),
+            launch_fgo,
+        }]
     }
 
     fn handle_settings_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -736,6 +809,7 @@ impl App {
 
     fn adjust_setting(&mut self, delta: i32) {
         let cpu_default = self.current_profile().cpu_default.clone();
+        let virgl_restricted = self.current_profile().name == "android-x86";
         let profile = self.settings_profile.clone();
         let s = self.settings.entry_mut(&profile);
         match self.settings_field {
@@ -762,7 +836,14 @@ impl App {
                     Some(next)
                 };
             }
-            3 => s.renderer = s.renderer.toggled(),
+            3 => {
+                if virgl_restricted {
+                    self.message =
+                        "VirGL is only verified on the Bliss profiles".to_string();
+                } else {
+                    s.renderer = s.renderer.toggled();
+                }
+            }
             4 => s.video = s.video.toggled(),
             5 => self.start_edit(),
             6 => {
@@ -942,16 +1023,21 @@ impl App {
             }
             KeyCode::Char(c) => prompt.value.push(c),
             KeyCode::Enter => {
+                let name = self
+                    .prompt
+                    .as_ref()
+                    .map(|p| p.value.trim().to_string())
+                    .unwrap_or_default();
+                if !valid_checkpoint_name(&name) {
+                    // Keep the prompt open so the name can be corrected.
+                    self.message = format!(
+                        "invalid checkpoint name {name:?} (letters, digits, '.', '_', '-')"
+                    );
+                    return Vec::new();
+                }
                 let prompt = self.prompt.take().unwrap();
                 match prompt.purpose {
                     PromptPurpose::CheckpointName => {
-                        let name = prompt.value.trim().to_string();
-                        if !valid_checkpoint_name(&name) {
-                            self.message = format!(
-                                "invalid checkpoint name {name:?} (letters, digits, '.', '_', '-')"
-                            );
-                            return Vec::new();
-                        }
                         return vec![Effect::SaveCheckpoint {
                             profile: self.current_profile().name.clone(),
                             name,
@@ -1033,9 +1119,12 @@ impl App {
         }
 
         // Poll the live child so a guest that exits on its own returns
-        // the UI to "stopped" without a Stop press.
+        // the UI to "stopped" without a Stop press, and pump the serial
+        // socket every tick (drains it into the log, keeps the guest
+        // console flowing, and runs the prompt/diag housekeeping).
         let mut exited = None;
         if let VmState::Running { session, .. } = &mut self.vm {
+            session.pump();
             if let Some(status) = session.try_wait() {
                 exited = Some(status);
             }
@@ -1043,11 +1132,12 @@ impl App {
         if let Some(status) = exited {
             let profile = self.vm.profile().unwrap_or("?").to_string();
             self.vm = VmState::Stopped;
-            self.message = format!("VM {profile} exited ({status})");
+            self.message = format!("VM {profile} exited ({status}){}", qemu_stdio_tail());
         }
 
         if let Some(effect) = due_fgo_launch(
             matches!(self.vm, VmState::Running { .. }),
+            self.busy.is_some(),
             self.fgo_due,
             now,
         ) {
@@ -1076,14 +1166,14 @@ impl App {
             VmEvent::StartFailed(e) => {
                 self.vm = VmState::Stopped;
                 self.fgo_pending = false;
-                self.message = format!("VM start failed: {e}");
+                self.message = format!("VM start failed: {e}{}", qemu_stdio_tail());
             }
             VmEvent::Stopped { profile, status } => {
                 self.vm = VmState::Stopped;
                 self.fgo_pending = false;
                 self.fgo_due = None;
                 self.message = match status {
-                    Some(st) => format!("VM {profile} stopped ({st})"),
+                    Some(st) => format!("VM {profile} stopped ({st}){}", qemu_stdio_tail()),
                     None => format!("VM {profile} stopped (killed after grace)"),
                 };
             }
@@ -1103,7 +1193,9 @@ impl App {
                     Err(e) => format!("{label} failed: {e}"),
                 };
                 if refresh_checkpoints {
-                    Some(Effect::RefreshCheckpoints { verify: false })
+                    Some(Effect::RefreshCheckpoints {
+                        verify: self.verify_checkpoints,
+                    })
                 } else {
                     None
                 }
@@ -1419,6 +1511,20 @@ fn highlight(focused: bool) -> Style {
     }
 }
 
+/// Placeholder profile when none were resolved (the runtime always resolves
+/// the three built-ins; drawing and key handling must not panic anyway).
+fn empty_profile() -> &'static ProfileView {
+    static EMPTY: std::sync::OnceLock<ProfileView> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| ProfileView {
+        name: "-".to_string(),
+        files: Vec::new(),
+        boot_ready: false,
+        fgo_ready: false,
+        fgo_detail: String::new(),
+        cpu_default: "qemu64".to_string(),
+    })
+}
+
 /// Clear a centered popup area and render a bordered message.
 fn draw_popup(frame: &mut Frame, title: &str, body: &str, hint: &str) {
     let area = frame.area();
@@ -1500,27 +1606,28 @@ pub fn run_play(args: &[String]) -> ExitCode {
             guest.clone(),
         ])
         .name;
-        if app.profile_names().iter().any(|n| n == known) {
-            app.select_profile(known);
-        } else {
-            note = Some(format!("unknown guest {guest:?}; keeping android-x86"));
+        app.select_profile(known);
+        if known != guest {
+            let msg = format!("unknown guest {guest:?}; using {known}");
+            note = Some(match note.take() {
+                Some(n) => format!("{n}; {msg}"),
+                None => msg,
+            });
         }
     }
     if let Some(n) = note {
         app.message = n;
     }
 
-    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
-        eprintln!("play: needs an interactive terminal (stdout is not a TTY)");
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout())
+        || !std::io::IsTerminal::is_terminal(&std::io::stdin())
+    {
+        eprintln!("play: needs an interactive terminal (stdin and stdout must be a TTY)");
         return ExitCode::FAILURE;
     }
     match run_terminal(&mut app) {
-        Ok(()) => {
-            app.shutdown_on_exit();
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            app.shutdown_on_exit();
             eprintln!("play: terminal error: {e}");
             ExitCode::FAILURE
         }
@@ -1554,6 +1661,16 @@ fn profile_views() -> Vec<ProfileView> {
             }
         })
         .collect()
+}
+
+fn qemu_stdio_tail() -> String {
+    let text = std::fs::read_to_string(QEMU_STDIO_LOG).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let tail = &lines[lines.len().saturating_sub(6)..];
+    format!(" | qemu: {}", tail.join(" / "))
 }
 
 fn fgo_readiness() -> (bool, String) {
@@ -1590,9 +1707,15 @@ fn run_terminal(app: &mut App) -> std::io::Result<()> {
         let _ = disable_raw_mode();
         return Err(e);
     }
+    // Terminal restore on panic is only safe from the main thread: a
+    // worker panic must not yank the UI out of raw/alternate screen
+    // while it keeps drawing.
+    let main_thread = std::thread::current().id();
     let panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        restore_terminal();
+        if std::thread::current().id() == main_thread {
+            restore_terminal();
+        }
         panic_hook(info);
     }));
     let backend = CrosstermBackend::new(stdout);
@@ -1604,6 +1727,16 @@ fn run_terminal(app: &mut App) -> std::io::Result<()> {
         }
     };
     let result = event_loop(&mut terminal, app);
+    // Clean up while still in raw mode / the alternate screen: a VM start
+    // or a disk-copying checkpoint job must finish before we exit, and
+    // raw mode keeps a second Ctrl-C from killing the process mid-cleanup.
+    if app.needs_exit_cleanup() {
+        app.message =
+            "cleaning up (waiting for the VM/checkpoint) - do not close this window..."
+                .to_string();
+        let _ = terminal.draw(|frame| app.draw(frame));
+    }
+    app.shutdown_on_exit();
     restore_terminal();
     let _ = terminal.show_cursor();
     result
@@ -1683,6 +1816,12 @@ fn start_vm(app: &mut App, profile: &str, launch_fgo: bool) {
         app.message = format!("VM is already {} ({})", app.vm.label(), profile);
         return;
     }
+    // A checkpoint job may be copying the data disk in place (restore):
+    // QEMU must not open it mid-copy.
+    if let Some(busy) = &app.busy {
+        app.message = format!("busy ({busy}) - wait for the job before starting the VM");
+        return;
+    }
     let prof = guest_profile(&[
         "play".to_string(),
         "--guest".to_string(),
@@ -1695,7 +1834,7 @@ fn start_vm(app: &mut App, profile: &str, launch_fgo: bool) {
     ] {
         if !path.exists() {
             app.message = format!(
-                "{profile}: {label} missing at {} — run `zero-sail setup` first",
+                "{profile}: {label} missing at {} - run `zero-sail setup` first",
                 path.display()
             );
             return;
@@ -1704,9 +1843,11 @@ fn start_vm(app: &mut App, profile: &str, launch_fgo: bool) {
     let settings = app.settings.for_profile(profile);
     let mut cfg = profile_base_config(&prof, settings.memory_mb);
     apply_settings(&mut cfg, &settings);
-    // The TUI owns the terminal: QEMU's own stdio is discarded (the
-    // guest serial log/socket are unaffected).
+    // The TUI owns the terminal: QEMU's own stdio goes to a log file
+    // (its tail is shown on failures) instead of the screen.
     cfg.quiet_stdio = true;
+    cfg.stdio_log = Some(PathBuf::from(QEMU_STDIO_LOG));
+    let _ = std::fs::remove_file(QEMU_STDIO_LOG);
 
     let (tx, rx) = mpsc::channel();
     app.vm_rx = Some(rx);
@@ -1789,18 +1930,17 @@ fn spawn_fgo_launch(app: &mut App, profile: &str) {
     std::thread::spawn(move || {
         // Same hostfwd address the supervisor's adb calls use: connect
         // first, then launch the package's launcher activity.
+        let serial = format!("127.0.0.1:{ADB_PORT}");
         let mut connect = std::process::Command::new(&adb);
-        connect.args(["connect", "127.0.0.1:5555"]);
+        connect.args(["connect", &serial]);
         let connected = supervisor::run_with_timeout(&mut connect, Duration::from_secs(15))
             .map(|(status, _)| status.success())
             .unwrap_or(false);
         let result = if !connected {
-            Err("adb connect 127.0.0.1:5555 failed (guest not booted?)".to_string())
+            Err(format!("adb connect {serial} failed (guest not booted?)"))
         } else {
             let mut cmd = std::process::Command::new(adb);
-            cmd.args([
-                "-s",
-                "127.0.0.1:5555",
+            cmd.arg("-s").arg(&serial).args([
                 "shell",
                 "monkey",
                 "-p",
@@ -2084,20 +2224,18 @@ mod tests {
     #[test]
     fn settings_renderer_video_audio_cycle() {
         let mut app = test_app();
+        press(&mut app, KeyCode::Down); // bliss (VirGL is Bliss-only)
         press(&mut app, KeyCode::Char('g'));
         // field 3 renderer
         for _ in 0..3 {
             press(&mut app, KeyCode::Down);
         }
         press(&mut app, KeyCode::Right);
-        assert_eq!(
-            app.settings.for_profile("android-x86").renderer,
-            Renderer::Virgl
-        );
+        assert_eq!(app.settings.for_profile("bliss").renderer, Renderer::Virgl);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Right);
         assert_eq!(
-            app.settings.for_profile("android-x86").video,
+            app.settings.for_profile("bliss").video,
             VideoMode::Headless
         );
         for _ in 0..2 {
@@ -2105,12 +2243,37 @@ mod tests {
         }
         press(&mut app, KeyCode::Right);
         assert_eq!(
-            app.settings.for_profile("android-x86").audio_backend.as_deref(),
+            app.settings.for_profile("bliss").audio_backend.as_deref(),
             Some("dsound")
         );
         let text = render(&app, 100, 30);
         assert!(text.contains("virgl"), "{text}");
         assert!(text.contains("headless"), "{text}");
+    }
+
+    #[test]
+    fn virgl_is_restricted_to_bliss_profiles() {
+        let mut app = test_app();
+        press(&mut app, KeyCode::Char('g')); // android-x86 (index 0)
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down);
+        }
+        assert!(press(&mut app, KeyCode::Right).is_empty());
+        assert_eq!(
+            app.settings.for_profile("android-x86").renderer,
+            Renderer::Software
+        );
+        assert!(app.message.contains("Bliss"), "{}", app.message);
+        // Hand-edited JSON claiming virgl on android-x86 is normalized.
+        app.settings.entry_mut("android-x86").renderer = Renderer::Virgl;
+        assert_eq!(
+            app.settings.for_profile("android-x86").renderer,
+            Renderer::Software
+        );
+        assert_eq!(
+            app.settings.for_profile("bliss").renderer,
+            Renderer::Software
+        );
     }
 
     #[test]
@@ -2222,14 +2385,13 @@ mod tests {
         press(&mut app, KeyCode::Char('d'));
         press(&mut app, KeyCode::Char('n'));
         assert!(app.confirm.is_none());
-        // Save prompt validates the name.
+        // Save prompt validates the name but stays open for correction.
         press(&mut app, KeyCode::Char('s'));
         assert!(app.prompt.is_some());
-        press(&mut app, KeyCode::Enter); // empty name -> invalid, stays
-        assert!(app.prompt.is_none());
+        press(&mut app, KeyCode::Enter); // empty name -> invalid
+        assert!(app.prompt.is_some());
         assert!(app.message.contains("invalid checkpoint name"));
-        // Valid name emits SaveCheckpoint.
-        press(&mut app, KeyCode::Char('s'));
+        // Corrected name emits SaveCheckpoint.
         for c in "post-download".chars() {
             press(&mut app, KeyCode::Char(c));
         }
@@ -2304,20 +2466,127 @@ mod tests {
         let now = Instant::now();
         let due = Some(now - Duration::from_secs(1));
         // Not running yet: no launch, the deadline stays pending.
-        assert_eq!(due_fgo_launch(false, due, now), None);
+        assert_eq!(due_fgo_launch(false, false, due, now), None);
         // Running and due: launch exactly once.
-        assert_eq!(due_fgo_launch(true, due, now), Some(Effect::LaunchFgo));
+        assert_eq!(
+            due_fgo_launch(true, false, due, now),
+            Some(Effect::LaunchFgo)
+        );
+        // A busy job keeps the deadline pending instead of dropping it.
+        assert_eq!(due_fgo_launch(true, true, due, now), None);
         // Running but not settled yet, or nothing queued: no launch.
         assert_eq!(
-            due_fgo_launch(true, Some(now + Duration::from_secs(5)), now),
+            due_fgo_launch(true, false, Some(now + Duration::from_secs(5)), now),
             None
         );
-        assert_eq!(due_fgo_launch(true, None, now), None);
+        assert_eq!(due_fgo_launch(true, false, None, now), None);
         // The app-level tick keeps the pending deadline while stopped.
         let mut app = test_app();
         app.fgo_due = due;
         assert!(app.poll_async(now).is_empty());
         assert!(app.fgo_due.is_some());
+    }
+
+    #[test]
+    fn start_is_blocked_while_checkpoint_job_runs() {
+        let mut app = test_app();
+        app.busy = Some("restore checkpoint r4".to_string());
+        assert!(press(&mut app, KeyCode::Char('s')).is_empty());
+        assert!(matches!(app.vm, VmState::Stopped));
+        assert!(app.message.contains("busy"), "{}", app.message);
+    }
+
+    #[test]
+    fn exit_during_start_waits_for_worker_verdict() {
+        let mut app = test_app();
+        let (tx, rx) = mpsc::channel();
+        app.vm_rx = Some(rx);
+        app.vm = VmState::Starting {
+            profile: "bliss".to_string(),
+            started: Instant::now(),
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = tx.send(VmEvent::StartFailed("boom".to_string()));
+        });
+        // Blocks until the worker's verdict arrives, then leaves stopped.
+        app.shutdown_on_exit();
+        assert!(matches!(app.vm, VmState::Stopped));
+    }
+
+    #[test]
+    fn exit_during_checkpoint_job_waits_for_completion() {
+        let mut app = test_app();
+        let (tx, rx) = mpsc::channel();
+        app.job_rx = Some(rx);
+        app.busy = Some("restore checkpoint r4".to_string());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = tx.send(JobEvent::Done {
+                label: "restore checkpoint r4".to_string(),
+                result: Ok("done".to_string()),
+                refresh_checkpoints: false,
+            });
+        });
+        app.shutdown_on_exit();
+        assert!(app.busy.is_none());
+        assert!(app.message.contains("done"), "{}", app.message);
+    }
+
+    #[test]
+    fn job_completion_refresh_keeps_verify_toggle() {
+        let mut app = test_app();
+        app.verify_checkpoints = true;
+        let (tx, rx) = mpsc::channel();
+        app.job_rx = Some(rx);
+        app.busy = Some("save checkpoint x".to_string());
+        tx.send(JobEvent::Done {
+            label: "save checkpoint x".to_string(),
+            result: Ok("saved".to_string()),
+            refresh_checkpoints: true,
+        })
+        .unwrap();
+        assert_eq!(
+            app.poll_async(Instant::now()),
+            vec![Effect::RefreshCheckpoints { verify: true }]
+        );
+    }
+
+    #[test]
+    fn hand_edited_settings_are_clamped() {
+        let mut settings = LauncherSettings::default();
+        {
+            let entry = settings.entry_mut("bliss");
+            entry.memory_mb = 0;
+            entry.smp = 0;
+        }
+        let s = settings.for_profile("bliss");
+        assert_eq!(s.memory_mb, 1024);
+        assert_eq!(s.smp, 1);
+        {
+            let entry = settings.entry_mut("bliss");
+            entry.memory_mb = u32::MAX;
+            entry.smp = 999;
+        }
+        let s = settings.for_profile("bliss");
+        assert_eq!(s.memory_mb, 65536);
+        assert_eq!(s.smp, 32);
+    }
+
+    #[test]
+    fn empty_profiles_do_not_panic() {
+        let mut app = App::new(
+            Vec::new(),
+            LauncherSettings::default(),
+            PathBuf::from("target/test-empty.json"),
+            Vec::new(),
+            Vec::new(),
+            PathBuf::from("target/test-empty.log"),
+        );
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('g'));
+        let _ = render(&app, 100, 30);
+        app.shutdown_on_exit();
     }
 
     #[test]

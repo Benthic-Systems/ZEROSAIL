@@ -64,7 +64,7 @@ Per-profile overrides layered on the profile launch shape:
 | Memory (MB) | guest RAM (`-m`), 1024..65536 in 1024 steps |
 | SMP | vCPU count (`-smp`), 1..32 |
 | CPU | `-cpu` model; empty = profile default |
-| Renderer | `software` (default VGA) or `virgl` (`virtio-vga-gl` + the verified minigbm/arcvm append fragment) |
+| Renderer | `software` (default VGA) or `virgl` (`virtio-vga-gl` + the verified minigbm/arcvm append fragment; Bliss profiles only - android-x86 stays software) |
 | Video | `window` (SDL) or `headless` |
 | Append override | replaces the whole `-append` kernel cmdline when non-empty |
 | Audio backend | `default (dsound)`, `dsound`, or `none` |
@@ -85,7 +85,15 @@ stopped - the data disk is locked while QEMU runs.
 ### Logs
 
 Tails the serial log (`images/android-boot.log`, the launch shape's
-serial file). Follow mode refreshes every tick; scrolling pauses it.
+serial file). While the VM runs, the TUI drains the serial socket every
+tick (the same pump the blocking boot path uses), so the log is actually
+written, the guest console keeps flowing, and the diagnostic batch still
+runs on Android-x86. Follow mode refreshes every tick; scrolling pauses
+it.
+
+QEMU's own stdout/stderr is captured separately in `target/qemu-play.log`
+(while the TUI owns the terminal) and its tail is shown in the status line
+on VM failures.
 
 ## Keybindings
 
@@ -98,7 +106,7 @@ serial file). Follow mode refreshes every tick; scrolling pauses it.
 | Text edit | characters, `Backspace`, `Enter` commit, `Esc` cancel |
 | Checkpoints | `Up`/`Down` select, `s` save, `r` restore, `d` delete, `v` verify, `R` refresh, `Esc` back |
 | Logs | `Up`/`Down`, `PgUp`/`PgDn`, `g` top, `G` tail, `f` follow, `Esc` back |
-| Prompt / confirm | `Enter` accept, `Esc` cancel (confirm: `y` / `n`) |
+| Prompt / confirm | prompt: `Enter` accept, `Esc` cancel; confirm: `y` / `n` (`Enter` does not confirm) |
 
 ## Config file
 
@@ -126,21 +134,32 @@ malformed JSON is reported and the launcher falls back to defaults
 
 Every field is optional (`serde(default)`): a missing profile entry or
 field keeps the launch-shape default. Unknown profile keys are preserved.
+Hand-edited values are normalized on read: `memory_mb` to 1024..65536,
+`smp` to 1..32, and `renderer: virgl` on `android-x86` falls back to
+`software`.
 
 ## Terminal handling
 
 Raw mode + the alternate screen are entered on start and restored on
-normal exit, on `Ctrl-C`, and from a panic hook (so a crash never leaves
-the console in raw mode). Resizes are picked up on the next draw - the UI
-re-lays out from the current terminal size every frame and degrades to a
-"terminal too small" message below 24x8.
+normal exit, on `Ctrl-C`, and from a panic hook (main-thread panics only -
+a worker panic must not yank the screen while the UI keeps drawing; so a
+crash never leaves the console in raw mode). Resizes are picked up on the
+next draw - the UI re-lays out from the current terminal size every frame
+and degrades to a "terminal too small" message below 24x8.
+
+Quitting is not instant while something is in flight: the TUI stays in raw
+mode with a "cleaning up" frame until a running VM is shut down, a start or
+stop already in progress reaches its verdict, and an in-flight checkpoint
+job finishes. That wait is deliberate - exiting mid-copy could tear the
+data disk - so `Ctrl-C` during a long disk copy looks frozen but is safe.
 
 ## Known gaps (MVP)
 
 - No boot-completion wait before the FGO launch, no adb-based boot status
   on Home (the header shows the QEMU process state, not Android's).
-- The VM is managed as one background session; Start cannot be cancelled
-  mid-`spawn` (data-disk formatting can take a while on first use).
+- Start is refused while a checkpoint job runs, and quitting waits for an
+  in-flight start instead of cancelling it (data-disk formatting can take
+  a while on first use, so a quit during it may take as long to return).
 - Settings are per profile but the adb/serial/QMP ports are fixed
   (5555/7777/4444), so two `play` VMs should not run at once.
 - No mouse support, no in-TUI QEMU console, no window focus management.
