@@ -14,7 +14,8 @@ cargo run -- smoke --window   # same, with an SDL window
 cargo run -- help             # full CLI usage text
 ```
 
-README records the release build as `zero-sail.exe` (~5 MB) — see
+README records the release build as `zero-sail.exe` (~1.2 MB, measured
+2026-12-12) - see
 [Packaging](../README.md#packaging), which covers what is implemented
 (first-run UX: `zero-sail setup` + `zero-sail checkpoint`, in
 `src/launcher.rs`) and what is *not* built yet (icon, installer,

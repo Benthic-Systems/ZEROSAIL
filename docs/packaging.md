@@ -21,7 +21,7 @@ progresses, **B** title renders, **D** login reached.
 
 **(Recommended) Ship a portable zip first; defer installer and winget
 until a signed, GUI/productized release is actually wanted.** The zip
-is just the recorded ~5 MB release exe (`cargo build --release`; size
+is just the recorded ~1.2 MB release exe (`cargo build --release`; size
 as recorded in the [README](../README.md#packaging) and
 [development.md](development.md#build-test-run)) plus docs, licenses
 and prep scripts. It needs no admin rights, upgrades by extracting
@@ -33,7 +33,7 @@ steps that no delivery mechanism can automate anyway (below).
 ## Verified starting points (from this repo)
 
 - **One exe, external prerequisites.** `cargo build --release`
-  produces `zero-sail.exe` (recorded as ~5 MB, in the
+  produces `zero-sail.exe` (recorded as ~1.2 MB, in the
   [README](../README.md#packaging)). QEMU and adb are never
   bundled: `locate_qemu()` tries `ZERO_SAIL_QEMU` (legacy
   `FGO_EMU_QEMU`), PATH, then `C:\Program Files\qemu\...` on Windows;
@@ -94,7 +94,7 @@ any option — elevation + possible reboot).
 | Admin rights | None to extract/run | Machine-wide installs usually elevate; per-user installs can avoid it but complicate layout | Install via winget; elevation depends on the underlying package type |
 | Upgrade vs `images/` | Extract new zip over old folder; `images/` untouched if the user keeps it — **the safe default** | Installer must be designed to never delete/overwrite `images/`; a default-uninstall-wipes-folder behaviour would destroy data disks/snapshots/splits | Upgrades replace the package payload; same `images/`-preservation design problem as (b), plus manifest churn per version |
 | Uninstall cleanliness | Delete the folder; prereqs (QEMU/adb/feature) remain as separately installed items | Cleanest registry/shortcut story, but "clean" must explicitly *exclude* `images/` or it deletes user data | winget uninstall removes the payload; again must not delete user `images/` |
-| Size | ~5 MB exe + text docs/scripts (small); zip overhead only | Similar payload plus installer stub overhead | Same payload as (a)/(b) once hosted |
+| Size | ~1.2 MB exe + text docs/scripts (small); zip overhead only | Similar payload plus installer stub overhead | Same payload as (a)/(b) once hosted |
 | Signing / SmartScreen | Unsigned exe: Windows may warn about an unknown publisher (SmartScreen / Mark-of-the-Web can propagate from a downloaded zip); user's existing "More info → Run anyway" path applies. No signing cost. | Installer exe is likewise unsigned unless signed — same warnings, one more unsigned binary in the chain | winget does not remove SmartScreen reality for the exe itself; signing question unchanged |
 | HypervisorPlatform | Manual elevated step, documented ([user-guide](user-guide.md#hypervisorplatform-windows-whpx)) | An installer could *detect and prompt*, but enabling still needs elevation and may need a reboot — not silent | Same: winget installs the exe, it cannot silently enable a Windows feature for the user |
 | User-supplied content | FGO splits + guest images still user-supplied regardless | Same | Same — winget delivers only Zero Sail; QEMU/adb/images/FGO remain separate installs (winget commands for QEMU/adb already exist in the [user-guide](user-guide.md#1-install-prerequisites)) |
