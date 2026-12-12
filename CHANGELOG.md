@@ -110,6 +110,21 @@ installer) is planned but undecided; see
     until live verification and are marked superseded in the docs.
     The 13 wheel-math checks are mirrored as Rust unit tests, plus
     tap/hold/drag/scroll threshold cases.
+  - Remaining host-side scripts in Rust (2026-12-12): `zero-sail
+    fps-overlay` (`src/fps_overlay.rs`) folds in the non-GUI core of
+    `scripts/fps-overlay.py` - short-lived QMP session per screendump
+    (PNG, PPM fallback), SHA-256 frame digests, sliding-window
+    changed/distinct/sample rates, dump timings, saturation warning and
+    transient-failure backoff. The Tk overlay window, `--integrate`
+    click-through panel and `--title-only` title-bar mode are dropped
+    (dev-only presentation; the estimate is the useful part).
+    `zero-sail prep linux-smoke|strace-guest` (`src/prep.rs`) ports
+    `prepare-linux-smoke.py` (APKINDEX/APK fetch + cache, multi-member
+    gzip/tar extraction, kernel/config/sd_mod.ko, formatter extras,
+    deterministic cpio.gz initramfs) and `prepare-strace-guest.py`
+    (strace/eu-stack collection with in-package symlink resolution).
+    Adds `flate2` + `sha2`; downloads shell out to `curl`. The `.py`
+    files stay in the tree until live verification.
   - `scripts/parse-anim.py`: SurfaceFlinger `--latency` ring →
     attack-animation frame intervals + FPS; the metric behind the
     combat-animation finding (attack-animation period-avg 8.83 FPS on

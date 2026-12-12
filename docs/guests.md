@@ -66,7 +66,8 @@ How ARM APKs run on each x86 guest differs per profile:
 - Bliss 16.9.7: `python scripts/prepare-bliss.py --version 16` — same
   flow for the 16.9.7 ISO.
 - All guests: a blank data disk additionally needs the formatter
-  guest from `python scripts/prepare-linux-smoke.py`, invoked
+  guest from `cargo run -- prep linux-smoke` (Rust;
+  `scripts/prepare-linux-smoke.py` is superseded), invoked
   automatically by the supervisor on first boot (architecture.md).
 
 ## Accel / CPU constraints

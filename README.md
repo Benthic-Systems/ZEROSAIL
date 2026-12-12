@@ -125,15 +125,16 @@ cargo run -- check-qemu       # find QEMU + version
 cargo run -- plan             # dry-run: print the QEMU command line
 cargo run -- smoke            # spawn QEMU (no guest), QMP check, clean quit
 cargo run -- smoke --window   # same, with an SDL window (Phase 3)
-python scripts/prepare-linux-smoke.py   # fetch tiny Linux guest into images/
+cargo run -- prep linux-smoke          # fetch tiny Linux guest into images/
+                                      # (Rust; scripts/prepare-linux-smoke.py superseded)
 cargo run -- boot-linux       # boot it headless; PASS = serial-log marker seen
 python scripts/prepare-android.py       # fetch Android-x86 9.0-r2 ISO + kernel/initrd
 cargo run -- boot-android     # boot Android headless; PASS = adb sys.boot_completed=1 ([--window] [--no-grab])
 cargo run -- fgo-test         # Phase 4: install splits from images/fgo/armeabi_v7a,
                               # launch FGO, screendumps + logcat to images/fgo-test/
                               # (--rounds N shortens late observation; default 8)
-python scripts/prepare-strace-guest.py  # fetch in-guest strace tools (+ build
-                              # tools/pcdump per that script's docstring)
+cargo run -- prep strace-guest         # fetch in-guest strace tools (+ build
+                              # tools/pcdump per docs/development.md)
 # Bliss guests (profiles built in; prep downloads+verifies+extracts):
 python scripts/prepare-bliss.py            # Bliss 15.9.2 (Houdini bridge)
 python scripts/prepare-bliss.py --version 16  # Bliss 16.9.7 (ndk_translation)
@@ -303,8 +304,15 @@ restore measured 26 s vs ~3 min cold. See
 <details>
 <summary>Tooling notes (click to expand)</summary>
 
-- `scripts/prepare-strace-guest.py` — Alpine strace/eu-stack + libs into
-  `images/strace-guest/` (gitignored).
+- `zero-sail prep strace-guest` (Rust; `scripts/prepare-strace-guest.py`
+  superseded) — Alpine strace/eu-stack + libs into `images/strace-guest/`
+  (gitignored). `zero-sail prep linux-smoke` likewise supersedes
+  `scripts/prepare-linux-smoke.py`.
+- `zero-sail fps-overlay` (Rust; `scripts/fps-overlay.py` superseded) —
+  sampled frame-change FPS estimate over QMP: PNG screendumps (PPM
+  fallback), SHA-256 frame digests, sliding-window rates and dump timings
+  on the console. The Python Tk overlay/integrated panel/title-only modes
+  are not ported (console only).
 - `tools/pcdump` — SEIZE-based PC/stack sampler (static musl), needed
   because SIGQUIT dumps crash under Houdini and per-TID `eu-stack` attach
   is EPERM in the guest shell domain.

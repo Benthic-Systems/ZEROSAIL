@@ -43,11 +43,15 @@ then `cargo run -- boot-android [--guest ...]` or
 | `src/launcher.rs` | Phase 5 first-run UX: the `setup` prereq/guest-prep/splits wizard and `checkpoint save/list/restore` (disk-file checkpoints with sha256 records; see [packaging.md](packaging.md)). |
 | `src/bridge.rs` | Rust mouse→touch bridge (`zero-sail bridge`): `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), client→guest mapping via `wm size` (override-aware), adb tap/swipe injection (tap, drag, hold ≥400 ms, wheel fling), click-to-focus, heartbeat/hook watchdog, patient startup. Auto-spawned for `--window` runs. Pure gesture/wheel/mapping math is unit-tested; the Win32 hook/pump is `cfg(windows)`. |
 | `src/input_probe.rs` | Rust window-input probe (`zero-sail input-probe`): finds/focuses the QEMU window, synthesizes `click`/`drag`/`key` via `SendInput` at fractional or `px:` client coordinates, captures client-area BMPs and reports full-frame pixel diffs. Pure coordinate/diff/VK helpers are unit-tested; Win32 capture/injection is `cfg(windows)`. |
+| `src/fps_overlay.rs` | Rust sampled-FPS overlay (`zero-sail fps-overlay`): short-lived QMP session per screendump (PNG, PPM fallback), SHA-256 frame digests, sliding-window changed/distinct/sample rates + dump timings + saturation warning, transient-failure backoff. Console only (the Python Tk panel/integrate/title-only modes are dropped); the estimate math is unit-tested. |
+| `src/prep.rs` | Rust host-side guest prep (`zero-sail prep linux-smoke` / `prep strace-guest`): APKINDEX lookup, APK download/cache, multi-member gzip + tar extraction, kernel/config/sd_mod.ko and formatter extras, deterministic cpio.gz initramfs, strace/eu-stack collection with in-package symlink resolution. Downloads shell out to `curl`; parsing/archive/compression logic is pure and unit-tested. |
+| `src/hashing.rs` | SHA-256 helpers shared by prep (file fingerprints) and fps-overlay (frame digests). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
-| `scripts/prepare-linux-smoke.py` | Fetches the tiny Alpine/BusyBox guest into `images/`; the same initramfs doubles as the one-shot data-disk formatter. Also houses the APK fetch helpers reused by the strace prep. |
+| `scripts/prepare-linux-smoke.py` | **Superseded** by `zero-sail prep linux-smoke` (`src/prep.rs`), kept until live verification. Fetches the tiny Alpine/BusyBox guest into `images/`; the same initramfs doubles as the one-shot data-disk formatter. Also houses the APK fetch helpers reused by the strace prep. |
 | `scripts/prepare-android.py` | Android-x86 9.0-r2 ISO + kernel/initrd, plus the Houdini 9 sfs. |
 | `scripts/prepare-bliss.py` | Bliss 15.9.2 (default) / 16.9.7 (`--version 16`) ISO + kernel/initrd. |
-| `scripts/prepare-strace-guest.py` | In-guest strace/eu-stack tools + libs into `images/strace-guest/`. |
+| `scripts/prepare-strace-guest.py` | **Superseded** by `zero-sail prep strace-guest` (`src/prep.rs`), kept until live verification. In-guest strace/eu-stack tools + libs into `images/strace-guest/`. |
+| `scripts/fps-overlay.py` | **Superseded** by `zero-sail fps-overlay` (`src/fps_overlay.rs`), kept until live verification. Sampled frame-change FPS overlay (QMP screendump hashing) with Tk window, click-through integrated panel and title-only modes; the Rust port keeps the sampler + sliding-window estimate and drops the GUI modes. |
 | `scripts/input-probe.ps1` | **Superseded** by `zero-sail input-probe` (`src/input_probe.rs`), kept until live verification. Host-side window-input probe (PowerShell 5.1): finds the QEMU SDL window by title prefix, positions via `SetCursorPos` (exact on multi-monitor hosts), synthesizes clicks/drags/keys, verifies with before/after pixel diffs (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
 | `scripts/mouse-bridge.ps1` | **Superseded** by `zero-sail bridge` (`src/bridge.rs`), kept until live verification. Seamless mouse→touch bridge (PowerShell 5.1): a `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), maps client→guest px via `wm size` (override-aware), and injects `adb input tap`/`swipe` — quick tap, drag-swipe, timed hold (≥400 ms), wheel-fling scroll — plus click-to-focus (Alt + `SetForegroundWindow`). Auto-spawned alongside QEMU for `--window` runs (`--bridge`/`--no-bridge` override); patient startup (adb retry + window re-find) follows VM restarts. The working input path for FGO's touch-only UI (see [troubleshooting.md](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)). |
 | `scripts/parse-anim.py` | Parses SurfaceFlinger `--latency` ring captures into attack-animation frame intervals + FPS (drops zeros/>1000 ms, stitches runs across files, chronological); the metric behind the combat-animation figures: r5 attack-animation period-avg 8.83 FPS (113.2 ms) and tail-median 13.10; r6 same-session baseline period-avg 7.34 FPS (136.2 ms) and median 11.46. |
@@ -71,7 +75,9 @@ The `scripts/prepare-*.py` are **host-side prep only**: Python
 boot. They are not embedded in `zero-sail.exe`; `zero-sail setup`
 offers to run the profile's prep script (2026-12-12), and the planned
 packaging flow would automate prep further (README,
-[Packaging](../README.md#packaging)).
+[Packaging](../README.md#packaging)). The linux-smoke and
+strace-guest prep are now Rust (`zero-sail prep ...`); the Android /
+Bliss profile prep scripts remain Python.
 
 ## `images/` policy
 

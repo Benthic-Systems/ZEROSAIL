@@ -247,7 +247,8 @@ failure is treated as "already formatted" — never wipe on a guess.
 Formatting is a one-shot Alpine guest (`format_data_disk`): the same
 tiny Linux kernel/initramfs as `boot-linux`
 (`images/vmlinuz-virt`, `images/initramfs-busybox.cpio.gz`, prepared
-by `scripts/prepare-linux-smoke.py`), booted with the data disk
+by `zero-sail prep linux-smoke`; the Python script is superseded),
+booted with the data disk
 attached and `zero-sail-format-data` on its cmdline. Its `/init`
 hand-writes a single-partition MBR, then — on a later boot, once the
 running kernel can see `/dev/sda1` — runs `mke2fs` ext4 and prints the

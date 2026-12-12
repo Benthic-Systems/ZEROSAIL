@@ -102,7 +102,8 @@ Run the prep script for the profile you want, once. Each downloads
 and extracts into `images/` (gitignored, never committed):
 
 ```bash
-python scripts/prepare-linux-smoke.py   # tiny Linux guest; also the one-shot DATA= disk formatter
+cargo run -- prep linux-smoke          # tiny Linux guest; also the one-shot DATA= disk formatter
+                                       # (Rust; scripts/prepare-linux-smoke.py superseded)
 python scripts/prepare-android.py       # Android-x86 9.0-r2 (default profile)
 python scripts/prepare-bliss.py         # Bliss 15.9.2 (Houdini bridge)
 python scripts/prepare-bliss.py --version 16   # Bliss 16.9.7 (ndk_translation)
