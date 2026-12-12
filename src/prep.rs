@@ -521,7 +521,7 @@ pub(crate) fn prepare_bliss(spec: &IsoSpec, force: bool) -> Result<(), String> {
     if let Some(want) = spec.sha256 {
         check_sha256(&digest, want)?;
     }
-    let paths = ensure_kernel_initrd(spec, &iso)?;
+    ensure_kernel_initrd(spec, &iso)?;
     println!(
         "\nReady. Boot it with:  zero-sail boot-android --guest {}",
         spec.guest
@@ -530,7 +530,6 @@ pub(crate) fn prepare_bliss(spec: &IsoSpec, force: bool) -> Result<(), String> {
         "or for Phase 4:       zero-sail fgo-test --guest {}",
         spec.guest
     );
-    let _ = paths;
     Ok(())
 }
 
