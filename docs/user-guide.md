@@ -18,7 +18,7 @@ under TCG reached both Rank B and Rank D on 2026-12-11 (see
 
 Every step below is also checked interactively by the first-run
 wizard **`zero-sail setup`** (QEMU/adb/HypervisorPlatform prereqs,
-the guest profile's files with an offer to run the prep script, your
+the guest profile's files with an offer to run the prep command, your
 FGO splits, then the exact `fgo-test` command to run; `--guest` /
 `--apk-dir` / `--yes` make it non-interactive for CI (a non-terminal
 stdin does too; `--memory` does not).

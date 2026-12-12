@@ -56,9 +56,9 @@ How ARM APKs run on each x86 guest differs per profile:
 
 ## Prep (host-side, into `images/`)
 
-The Android-x86/Bliss prep is Rust (`src/prep.rs`, `zero-sail prep`),
-so no Python is needed for those guests. `zero-sail setup` runs the
-same path in-process when guest files are missing.
+All prep is Rust (`src/prep.rs`, `zero-sail prep`), so no Python is
+needed. `zero-sail setup` runs the same path in-process when guest
+files are missing.
 
 - Android-x86 9.0-r2: `zero-sail prep --guest android-x86` —
   downloads the official ISO (SourceForge), extracts `kernel` +

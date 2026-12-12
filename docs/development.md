@@ -11,7 +11,7 @@ cargo run -- check-qemu       # locate QEMU + version
 cargo run -- plan             # dry-run: print the QEMU command line
 cargo run -- smoke            # spawn QEMU (no guest), QMP check, clean quit
 cargo run -- smoke --window   # same, with an SDL window
-cargo run -- parse-anim a1    # host-side analysis tools, ported from scripts/*.py:
+cargo run -- parse-anim a1    # host-side analysis tools:
                              # measure-fps / watch-boot / parse-anim / attribute-pcdump
                              # (src/host_tools/; see the table below)
 cargo run -- help             # full CLI usage text

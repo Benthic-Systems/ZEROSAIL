@@ -24,7 +24,7 @@ until a signed, GUI/productized release is actually wanted.** The zip
 is just the recorded ~1.2 MB release exe (`cargo build --release`; size
 as recorded in the [README](../README.md#packaging) and
 [development.md](development.md#build-test-run)) plus docs, licenses
-and prep scripts. It needs no admin rights, upgrades by extracting
+and prep commands. It needs no admin rights, upgrades by extracting
 over the old folder while `images/` (data disks, internal snapshots,
 user splits) stays untouched, and uninstalls by deleting the folder.
 Its honest costs are unsigned-exe warnings and manual prerequisite
@@ -159,7 +159,8 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
 - **`images/README.txt` placeholder** ships with the zip (built from
   an allowlist, not from the repo's gitignored `images/` — see the
   checklist) and explains: this folder is yours; guest images are
-  prepared here by the `scripts/` prep commands; extract your own FGO
+  prepared here by `zero-sail prep` (or in-process by `zero-sail setup`);
+  extract your own FGO
   splits into `images/fgo/armeabi_v7a/` or `images/fgo/arm64_v8a/`
   ([user-guide §4](user-guide.md#4-put-your-fgo-splits-in-place));
   nothing here is bundled or downloaded by Zero Sail; back up or keep
@@ -189,7 +190,7 @@ probed read-only via the CPUID hypervisor bit, because
 `Get-WindowsOptionalFeature` fails unelevated — the wizard then prints
 the elevated check/enable commands and the user-guide pointer),
 profile-aware guest-file checks with an offer to run `zero-sail prep`
-in-process (Rust; no Python for Android-x86/Bliss), the FGO splits
+in-process (Rust; no Python), the FGO splits
 check with `.xapk` extraction
 guidance, and the exact next `fgo-test` command. Every step is
 non-interactive via `--guest`/`--apk-dir`/`--yes` (or a non-terminal
@@ -341,10 +342,9 @@ document.
   print the exact command and exit for v1**; automation later if the
   console wizard earns it.
   *Status: shipped beyond v1 and now in Rust — `zero-sail prep`
-  (src/prep.rs) ports prepare-android/prepare-bliss; `setup` offers to
-  run it in-process and `--yes` auto-accepts. Python is no longer
-  needed for Android-x86/Bliss prep; the formatter guest helper is
-  still a Python script.*
+  (src/prep.rs) handles Android-x86/Bliss guest prep, the formatter
+  guest (`prep linux-smoke`) and `prep strace-guest`; `setup` offers to
+  run it in-process and `--yes` auto-accepts. No Python is needed.*
 - **winget submission** — **(recommended) defer** until tagged
   releases exist and a maintainer owns per-version manifest upkeep (§1c).
 
@@ -355,6 +355,6 @@ document.
   duplicate inaccurately.
 - [Development](development.md) — build/test commands, environment
   variables, `images/` policy.
-- [Guests](guests.md) — profiles, prep scripts, per-profile paths.
+- [Guests](guests.md) — profiles, prep commands, per-profile paths.
 - [Snapshots](snapshots.md) — what lives inside the data disks.
 - [CHANGELOG](../CHANGELOG.md) — Unreleased log; release process TBD.

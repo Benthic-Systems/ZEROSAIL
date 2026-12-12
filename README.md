@@ -93,7 +93,7 @@ exit and a host RAM guardrail (`--ram-guard-gb`, commit-aware on Windows).
 ## Documentation
 
 - [Architecture](docs/architecture.md) — CLI, supervisor, QEMU/QMP/serial/adb driving, the `DATA=` disk/formatter, and run outputs.
-- [Guests](docs/guests.md) — built-in guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, and prep scripts.
+- [Guests](docs/guests.md) — built-in guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, and prep commands.
 - [Snapshots](docs/snapshots.md) — `--snapshot-after-boot` / `--loadvm` / `--snapshot-before-shutdown` / `--skip-install`: mechanics, tag rules, and restore trade-offs.
 - [Troubleshooting](docs/troubleshooting.md) — recorded failure signatures as symptom → cause → fix/diagnostic.
 - [Development](docs/development.md) — build/test/run commands, repo layout, environment variables, `images/` policy, and code-style notes.
@@ -169,7 +169,7 @@ cargo run -- checkpoint restore --profile bliss --name post-download
 # Interactive launcher (TUI): profile picker, start/stop the VM,
 # launch FGO, per-profile settings, checkpoints, serial-log tail.
 cargo run -- play
-# Host-side analysis tools ported from scripts/*.py (one binary now):
+# Host-side analysis tools (one binary now):
 cargo run -- measure-fps --seconds 30 --interval 0.25   # QMP screendump burst → sampled FPS
 cargo run -- watch-boot --timeout 900                   # poll adb until sys.boot_completed=1
 cargo run -- parse-anim a1                             # SF --latency captures → frame-interval stats
@@ -351,7 +351,7 @@ installer, signing) is planned/undecided — see
 [docs/packaging.md](docs/packaging.md).
 
 Implemented: `zero-sail setup` checks QEMU/adb/`HypervisorPlatform`, checks the
-profile's kernel/initrd/ISO (offering to run the prep script), verifies your
+profile's kernel/initrd/ISO (offering to run the prep command), verifies your
 FGO splits, and prints the exact next `fgo-test` command;
 `zero-sail checkpoint save|list|restore` wraps the disk-file checkpoint
 convention (`images/checkpoints/<name>.qcow2` + sha256 + metadata; `savevm`

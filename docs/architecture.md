@@ -261,7 +261,7 @@ failure is treated as "already formatted" — never wipe on a guess.
 Formatting is a one-shot Alpine guest (`format_data_disk`): the same
 tiny Linux kernel/initramfs as `boot-linux`
 (`images/vmlinuz-virt`, `images/initramfs-busybox.cpio.gz`, prepared
-by `zero-sail prep linux-smoke`; the Python script is superseded),
+by `zero-sail prep linux-smoke`),
 booted with the data disk
 attached and `zero-sail-format-data` on its cmdline. Its `/init`
 hand-writes a single-partition MBR, then — on a later boot, once the
