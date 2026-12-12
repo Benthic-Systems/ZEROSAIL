@@ -13,6 +13,7 @@
 
 mod bridge;
 mod fps_overlay;
+mod gui;
 mod hashing;
 mod host_tools;
 mod input_probe;
@@ -154,6 +155,12 @@ USAGE:
                              save/list/restore/delete disk checkpoints,
                              and tail the serial log. --config defaults
                              to images/launcher-settings.json.
+  zero-sail gui [--guest NAME] [--config PATH]
+                             Graphical launcher (egui window): the same
+                             profiles/settings/start-stop path as `play`
+                             (accel, audio backend, vCPUs, RAM,
+                             window/headless, VirGL) plus a live serial
+                             log tail. Shares the `play` settings file.
   zero-sail prep [--guest NAME] [--version 15|16] [--force]
                              Download/verify/extract guest images into
                              images/ (Rust prep; no Python needed).
@@ -1068,6 +1075,7 @@ fn main() -> ExitCode {
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
         "play" => tui::run_play(&args),
+        "gui" => gui::run_gui(&args),
         "measure-fps" => host_tools::measure_fps::run(&args),
         "watch-boot" => host_tools::watch_boot::run(&args),
         "parse-anim" => host_tools::parse_anim::run(&args),
@@ -1435,6 +1443,14 @@ mod tests {
         assert!(USAGE.contains("zero-sail checkpoint delete"));
         assert!(USAGE.contains("zero-sail checkpoint --help"));
         assert!(USAGE.contains("zero-sail setup --help"));
+    }
+
+    #[test]
+    fn usage_lists_gui_launcher() {
+        // The additive GUI subcommand must stay discoverable in `help`
+        // alongside `play` (the TUI it shares its settings with).
+        assert!(USAGE.contains("zero-sail gui"));
+        assert!(USAGE.contains("zero-sail play"));
     }
 
     #[test]
