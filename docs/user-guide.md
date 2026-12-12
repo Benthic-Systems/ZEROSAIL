@@ -225,7 +225,8 @@ the QEMU window — QEMU never grabs, the cursor never warps — passes
 motion through (aim freely), converts client pixels to guest pixels
 via `wm size` (override-aware), and injects real TouchEvents FGO's
 Unity UI accepts (it ignores mouse-source `BTN_MOUSE`): a quick
-press+release is `adb input tap`, a drag becomes `input swipe`, a
+press+release is `adb input touchscreen tap`, a drag becomes
+`input touchscreen swipe`, a
 motionless hold ≥ 400 ms becomes a timed same-point swipe (long
 press), and wheel notches are replayed as vertical touch-fling
 swipes (scroll). The bridge

@@ -6,7 +6,7 @@
 //! pointer grab and never warps the cursor to the window center. The bridge
 //! reads the true cursor position from the hook, maps client pixels to guest
 //! pixels via `adb shell wm size` (override-aware), and injects
-//! `adb shell input tap`/`swipe`: quick tap, drag-swipe, timed hold
+//! `adb shell input touchscreen tap`/`swipe`: quick tap, drag-swipe, timed hold
 //! (>= 400 ms), wheel-fling scroll, plus click-to-focus (Alt +
 //! `SetForegroundWindow`). Motion events pass through, so the user aims
 //! freely.
@@ -87,9 +87,9 @@ pub fn wrap_duration_ms(release: u32, press: u32) -> i64 {
 /// A completed press/release gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
-    /// Quick press+release in place → `adb shell input tap`.
+    /// Quick press+release in place → `adb shell input touchscreen tap`.
     Tap,
-    /// Press, move >= 8 px, release → `adb shell input swipe start end dur`.
+    /// Press, move >= 8 px, release → `adb shell input touchscreen swipe start end dur`.
     Drag { dur_ms: i64 },
     /// Press, >= 400 ms in place, release → timed same-point swipe.
     Hold { dur_ms: i64 },
@@ -159,7 +159,7 @@ pub fn map_client_to_guest(
 }
 
 /// Parse `adb shell wm size` output. An active override wins over the
-/// physical panel: the guest renders - and `input tap` interprets
+/// physical panel: the guest renders - and `input` interprets
 /// coordinates - in the override's space.
 pub fn parse_wm_size(out: &str) -> Option<(i32, i32)> {
     for label in ["Override size:", "Physical size:"] {
@@ -188,9 +188,27 @@ fn parse_size_token(s: &str) -> Option<(i32, i32)> {
     }
 }
 
-/// Command line for the persistent tap shell (`input tap gx gy`).
+/// Command line for the persistent tap shell. The `touchscreen` source is
+/// load-bearing: live A/B on Bliss/FGO (target/battle-104hz-and-bridge.md)
+/// showed `input tap` ignored by the game while `input touchscreen tap` at
+/// the same coordinates was delivered.
 pub fn tap_command(gx: i32, gy: i32) -> String {
-    format!("input tap {gx} {gy}")
+    format!("input touchscreen tap {gx} {gy}")
+}
+
+/// Command line for drag/hold/scroll swipes (same touchscreen source as
+/// the tap).
+pub fn swipe_command(x1: i32, y1: i32, x2: i32, y2: i32, dur_ms: i64) -> String {
+    format!("input touchscreen swipe {x1} {y1} {x2} {y2} {dur_ms}")
+}
+
+/// Arguments for a detached `adb -s <serial> ...` invocation of a shell
+/// command line: `shell` followed by the line's words. Keeps the fallback
+/// path byte-identical to the persistent shell's command.
+fn adb_shell_args(line: &str) -> Vec<String> {
+    std::iter::once("shell".to_string())
+        .chain(line.split_whitespace().map(str::to_string))
+        .collect()
 }
 
 // ---------------------------------------------------------------- options
@@ -640,27 +658,12 @@ mod win {
                 None => false,
             };
             if !queued {
-                self.detached(&[
-                    "shell".to_string(),
-                    "input".to_string(),
-                    "tap".to_string(),
-                    gx.to_string(),
-                    gy.to_string(),
-                ]);
+                self.detached(&adb_shell_args(&tap_command(gx, gy)));
             }
         }
 
         fn swipe(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, dur_ms: i64) {
-            self.detached(&[
-                "shell".to_string(),
-                "input".to_string(),
-                "swipe".to_string(),
-                x1.to_string(),
-                y1.to_string(),
-                x2.to_string(),
-                y2.to_string(),
-                dur_ms.to_string(),
-            ]);
+            self.detached(&adb_shell_args(&swipe_command(x1, y1, x2, y2, dur_ms)));
         }
 
         fn detached(&mut self, args: &[String]) {
@@ -1254,7 +1257,41 @@ mod tests {
     #[test]
     fn wheel_check_09_send_tap_defined() {
         // `function Send-Tap` + the persistent shell line it writes.
-        assert_eq!(tap_command(3, 4), "input tap 3 4");
+        assert_eq!(tap_command(3, 4), "input touchscreen tap 3 4");
+    }
+
+    #[test]
+    fn injected_commands_use_the_touchscreen_source() {
+        // Live A/B (target/battle-104hz-and-bridge.md): FGO on Bliss ignores
+        // `input tap` but delivers `input touchscreen tap` at the same
+        // coordinates, so every injected gesture names the touchscreen
+        // source. The original mouse-bridge.ps1 used the plain `input tap` /
+        // `input swipe` form.
+        assert_eq!(tap_command(720, 600), "input touchscreen tap 720 600");
+        assert_eq!(
+            swipe_command(720, 600, 720, 300, 250),
+            "input touchscreen swipe 720 600 720 300 250"
+        );
+        // The detached fallback carries exactly the same words after
+        // `shell` (what `adb -s <serial> shell ...` executes).
+        assert_eq!(
+            adb_shell_args(&tap_command(720, 600)),
+            ["shell", "input", "touchscreen", "tap", "720", "600"]
+        );
+        assert_eq!(
+            adb_shell_args(&swipe_command(1, 2, 3, 4, 500)),
+            [
+                "shell",
+                "input",
+                "touchscreen",
+                "swipe",
+                "1",
+                "2",
+                "3",
+                "4",
+                "500"
+            ]
+        );
     }
 
     #[test]

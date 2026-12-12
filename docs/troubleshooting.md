@@ -332,7 +332,10 @@ bridge: a `WH_MOUSE_LL` hook **swallows** button events inside the
 QEMU client rect — QEMU never sees the click, never grabs, the
 cursor never warps — passes motion through (aim freely), maps
 client pixels to guest pixels via `wm size`, and injects
-`adb input tap`, a real TouchEvent the game accepts. It re-creates
+`adb input touchscreen tap`/`swipe` (the touchscreen source is
+load-bearing: live A/B showed FGO ignoring plain `input tap` while
+delivering the touchscreen form at the same coordinates), real
+TouchEvents the game accepts. It re-creates
 click-to-focus with a synthetic Alt keypress (unlocks the Windows
 foreground lock) + `SetForegroundWindow`, fired only for in-window
 clicks and skipped when already focused, so it never steals focus.
