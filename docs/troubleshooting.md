@@ -321,7 +321,9 @@ only grabs the pointer (it is not forwarded as a tap); Ctrl+Alt+G
 releases the grab. This is standard QEMU behavior, not a bug.
 
 **Resolution — seamless mouse for touch-only games
-(`scripts/mouse-bridge.ps1`).** FGO's Unity UI reads `Input.touches`
+(`zero-sail bridge`).** The Rust bridge (`src/bridge.rs`) is the shipped
+path; the original `scripts/mouse-bridge.ps1` is superseded and kept only
+until live verification. FGO's Unity UI reads `Input.touches`
 and ignores mouse-source `BTN_MOUSE` (live-proven 2026-12-12: a
 delivered `BTN_MOUSE` click on a dialog button did nothing while an
 `adb input tap` at the same coordinates worked), so no correct
@@ -357,7 +359,8 @@ guest-side.
 first: (1) guest — `adb shell getevent -l` (needs `adb root` on
 Bliss) while clicking: motion without buttons points at the
 QEMU/SDL bug above; nothing at all points further down. (2) host —
-`scripts/input-probe.ps1 -ListWindows`, then `-Actions 'click
+`zero-sail input-probe --list-windows` (Rust port; the PS
+`scripts/input-probe.ps1` is superseded), then `--actions 'click
 0.5,0.5'`: it focuses the window, synthesizes the click, and
 reports pixel deltas. (3) if the probe reports success but the
 guest sees nothing, a Windows low-level mouse hook (`WH_MOUSE_LL`)
@@ -380,10 +383,11 @@ summary and the details not restated there:
 - **smaps captures:** `fgo-test` records `fgo-smaps-<label>.txt` /
   `fgo-maps-<label>.txt` at 45 s, each drive tap, and late rounds
   (needs adb root or a permissive guest).
-- **Window input probe:** `scripts/input-probe.ps1` (PowerShell 5.1)
-  finds and focuses the QEMU window, synthesizes `click`/`drag`/`key`
-  at fractional client coordinates (`px:` for client pixels), and
-  reports before/after pixel diffs. It positions the cursor with
+- **Window input probe:** `zero-sail input-probe` (Rust; the
+  PowerShell `scripts/input-probe.ps1` is superseded) finds and focuses
+  the QEMU window, synthesizes `click`/`drag`/`key` at fractional client
+  coordinates (`px:` for client pixels), and reports before/after
+  full-frame pixel diffs (BMP snapshots). It positions the cursor with
   `SetCursorPos` (raw screen coordinates) because the old SendInput
   ABSOLUTE normalization mapped to the primary monitor on
   multi-monitor hosts, landing clicks at the wrong screen position

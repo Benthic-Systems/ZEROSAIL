@@ -127,23 +127,31 @@ cargo run -- check-qemu       # find QEMU + version
 cargo run -- plan             # dry-run: print the QEMU command line
 cargo run -- smoke            # spawn QEMU (no guest), QMP check, clean quit
 cargo run -- smoke --window   # same, with an SDL window (Phase 3)
-python scripts/prepare-linux-smoke.py   # fetch tiny Linux guest into images/ (formatter guest)
+cargo run -- prep linux-smoke          # fetch tiny Linux guest into images/ (formatter guest)
+                                      # (Rust; scripts/prepare-linux-smoke.py superseded)
 cargo run -- boot-linux       # boot it headless; PASS = serial-log marker seen
 cargo run -- prep --guest android-x86   # fetch Android-x86 9.0-r2 ISO + kernel/initrd (Rust; no Python)
 cargo run -- boot-android     # boot Android headless; PASS = adb sys.boot_completed=1 ([--window] [--no-grab])
 cargo run -- fgo-test         # Phase 4: install splits from images/fgo/armeabi_v7a,
                               # launch FGO, screendumps + logcat to images/fgo-test/
                               # (--rounds N shortens late observation; default 8)
-python scripts/prepare-strace-guest.py  # fetch in-guest strace tools (+ build
-                              # tools/pcdump per that script's docstring)
+cargo run -- prep strace-guest         # fetch in-guest strace tools (+ build
+                              # tools/pcdump per docs/development.md)
+                              # (Rust; scripts/prepare-strace-guest.py superseded)
 # Bliss guests (profiles built in; prep downloads+verifies+extracts in Rust):
 cargo run -- prep --guest bliss            # Bliss 15.9.2 (Houdini bridge)
 cargo run -- prep --guest bliss16          # Bliss 16.9.7 (ndk_translation)
+                              # (scripts/prepare-bliss.py kept as reference)
 cargo run -- boot-android --guest bliss
 cargo run -- fgo-test --guest bliss --rounds 6 --window  # --window: interactive SDL window — first click in it grabs the pointer, Ctrl+Alt+G releases
 # Experimental touch path (windowed only): --usb-tablet attaches qemu-xhci +
 # usb-tablet so guest clicks arrive as TouchEvents (FGO's battle UI ignores
 # mouse-source input); default off — caveats in Status/Phase 3 above.
+# Rust input tooling (Windows; supersedes scripts/mouse-bridge.ps1 and
+# scripts/input-probe.ps1): the mouse->touch bridge (auto-spawned by
+# --window runs) and the host-side window input probe:
+cargo run -- bridge --title-pattern qemu --adb-serial 127.0.0.1:5555
+cargo run -- input-probe --title-pattern qemu --actions 'click 0.5,0.5'
 # Bliss 16 under the default WHPX aborts (ndk_translation F16C check, see
 # Phase 4 results); the known-working form is TCG, which is slow, so allow
 # many rounds:
@@ -310,8 +318,15 @@ restore measured 26 s vs ~3 min cold. See
 <details>
 <summary>Tooling notes (click to expand)</summary>
 
-- `scripts/prepare-strace-guest.py` — Alpine strace/eu-stack + libs into
-  `images/strace-guest/` (gitignored).
+- `zero-sail prep strace-guest` (Rust; `scripts/prepare-strace-guest.py`
+  superseded) — Alpine strace/eu-stack + libs into `images/strace-guest/`
+  (gitignored). `zero-sail prep linux-smoke` likewise supersedes
+  `scripts/prepare-linux-smoke.py`.
+- `zero-sail fps-overlay` (Rust; `scripts/fps-overlay.py` superseded) —
+  sampled frame-change FPS estimate over QMP: PNG screendumps (PPM
+  fallback), SHA-256 frame digests, sliding-window rates and dump timings
+  on the console. The Python Tk overlay/integrated panel/title-only modes
+  are not ported (console only).
 - `tools/pcdump` — SEIZE-based PC/stack sampler (static musl), needed
   because SIGQUIT dumps crash under Houdini and per-TID `eu-stack` attach
   is EPERM in the guest shell domain.
@@ -320,9 +335,12 @@ restore measured 26 s vs ~3 min cold. See
   `--rounds N` shortens the late-observation phase.
 - Serial-root diagnostics exist only on Android-x86 9 (Bliss has no
   console shell); the core install/launch/drive flow works on all guests.
-- `scripts/input-probe.ps1` — host-side window-input probe: finds the QEMU
-  SDL window, synthesizes clicks/drags/keys, reports pixel diffs; see the
-  troubleshooting entry "Clicks in the SDL window do not reach the guest".
+- `zero-sail input-probe` (Rust; `scripts/input-probe.ps1` is superseded) —
+  host-side window-input probe: finds the QEMU SDL window, synthesizes
+  clicks/drags/keys, reports full-frame pixel diffs; see the troubleshooting
+  entry "Clicks in the SDL window do not reach the guest". The seamless
+  mouse→touch bridge is `zero-sail bridge` (Rust; auto-spawned for
+  `--window` runs), superseding `scripts/mouse-bridge.ps1`.
 
 </details>
 

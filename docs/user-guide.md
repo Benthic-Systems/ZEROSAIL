@@ -105,11 +105,13 @@ and extracts into `images/` (gitignored, never committed):
 cargo run -- prep --guest android-x86   # Android-x86 9.0-r2 (default profile)
 cargo run -- prep --guest bliss         # Bliss 15.9.2 (Houdini bridge)
 cargo run -- prep --guest bliss16       # Bliss 16.9.7 (ndk_translation)
-python scripts/prepare-linux-smoke.py   # tiny Linux guest; also the one-shot DATA= disk formatter
+cargo run -- prep linux-smoke          # tiny Linux guest; also the one-shot DATA= disk formatter
+                                       # (Rust; scripts/prepare-linux-smoke.py superseded)
 ```
 
-Android-x86/Bliss prep is Rust (`zero-sail prep`) and needs no Python;
-the formatter guest still uses the Python helper.
+All prep is Rust (`zero-sail prep`) and needs no Python; the
+`scripts/prepare-*.py` helpers remain in the tree as reference until
+the Rust paths are verified live.
 Profiles, per-guest kernel/initrd/ISO/data-disk paths and accel/CPU
 constraints are tabulated in [guests.md](guests.md); prep
 details are in [guests.md prep](guests.md#prep-host-side-into-images).
@@ -203,18 +205,19 @@ crashed in the drive phase. The flag exists to test the classic
 `-display sdl` + tablet combination; the click-to-grab shape above
 remains the shipped path.
 
-**Seamless mouse input — `scripts/mouse-bridge.ps1` (the working
+**Seamless mouse input — `zero-sail bridge` (the working
 touch path).** The `--usb-tablet` shape above is experimental and
 unreliable on QEMU 11.1.0 Windows; the input path that actually
-works for FGO is a host-side mouse bridge. Windowed `zero-sail`
+works for FGO is a host-side mouse bridge, now implemented in Rust
+(`src/bridge.rs`; the original `scripts/mouse-bridge.ps1` is
+superseded and kept until live verification). Windowed `zero-sail`
 runs (`--window`) auto-spawn it alongside QEMU — it waits for the
 window and guest, so gestures work as soon as the game is up
 (`--no-bridge` suppresses, `--bridge` forces even headless). To
 attach one manually to an already-running VM:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\mouse-bridge.ps1 `
-    -TitlePattern qemu -AdbSerial 127.0.0.1:5555
+cargo run -- bridge --title-pattern qemu --adb-serial 127.0.0.1:5555
 ```
 
 A `WH_MOUSE_LL` hook swallows mouse button and wheel events inside
@@ -234,20 +237,22 @@ Ctrl+Alt+G, no title-bar clicking. User-verified 2026-12-12. See
 [troubleshooting](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)
 for the button-drop evidence behind why this exists.
 
-`scripts/input-probe.ps1` automates the same path for testing: it
-finds the QEMU window by title prefix (case-insensitive `StartsWith`),
-restores and focuses it, moves the cursor with `SetCursorPos` (raw
+`zero-sail input-probe` automates the same path for testing (Rust
+port of `scripts/input-probe.ps1`, which is superseded): it
+finds the QEMU window by title prefix (case-insensitive), restores
+and focuses it, moves the cursor with `SetCursorPos` (raw
 screen coordinates — exact on every monitor; the old SendInput
 ABSOLUTE normalization mapped to the primary monitor on
 multi-monitor hosts and was removed 2026-12-12), synthesizes
 `click`/`drag`/`key` actions at fractional client coordinates
 (`px:` prefix for client pixels), and captures before/after
-client-area screenshots with pixel-diff percentages. Pair it with
-`adb shell getevent -l` in the guest to watch the events land:
+client-area screenshots (BMP) with full-frame pixel-diff
+percentages. Pair it with `adb shell getevent -l` in the guest to
+watch the events land:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\input-probe.ps1 `
-    -TitlePattern qemu -Actions 'click 0.5,0.5; drag 0.3,0.3 0.7,0.7 500'
+cargo run -- input-probe --title-pattern qemu `
+    --actions 'click 0.5,0.5; drag 0.3,0.3 0.7,0.7 500'
 ```
 
 ## 6. What you will see

@@ -99,6 +99,35 @@ release packaging (icon, installer) is planned but undecided; see
     click-to-focus (in-window clicks only, skipped when already
     focused) — no Ctrl+Alt+G, no title-bar clicking. Verdict +
     usage: [user-guide](docs/user-guide.md), troubleshooting.
+  - Rust input stack (2026-12-12): `scripts/mouse-bridge.ps1` and
+    `scripts/input-probe.ps1` ported to Rust as `zero-sail bridge`
+    (`src/bridge.rs`) and `zero-sail input-probe`
+    (`src/input_probe.rs`) per the "everything in Rust" directive.
+    The bridge keeps the fixed semantics (WH_MOUSE_LL swallow,
+    override-aware `wm size` mapping, tap / drag / hold ≥ 400 ms /
+    wheel-fling scroll, click-to-focus, patient adb startup,
+    heartbeat + hook watchdog, window-relative coordinates); the
+    supervisor now spawns `zero-sail bridge` for `--window` runs.
+    The probe keeps full-frame RGB pixel diffing plus
+    click/drag/key synthesis. The `.ps1` files stay in the tree
+    until live verification and are marked superseded in the docs.
+    The 13 wheel-math checks are mirrored as Rust unit tests, plus
+    tap/hold/drag/scroll threshold cases.
+  - Remaining host-side scripts in Rust (2026-12-12): `zero-sail
+    fps-overlay` (`src/fps_overlay.rs`) folds in the non-GUI core of
+    `scripts/fps-overlay.py` - short-lived QMP session per screendump
+    (PNG, PPM fallback), SHA-256 frame digests, sliding-window
+    changed/distinct/sample rates, dump timings, saturation warning and
+    transient-failure backoff. The Tk overlay window, `--integrate`
+    click-through panel and `--title-only` title-bar mode are dropped
+    (dev-only presentation; the estimate is the useful part).
+    `zero-sail prep linux-smoke|strace-guest` (`src/prep.rs`) ports
+    `prepare-linux-smoke.py` (APKINDEX/APK fetch + cache, multi-member
+    gzip/tar extraction, kernel/config/sd_mod.ko, formatter extras,
+    deterministic cpio.gz initramfs) and `prepare-strace-guest.py`
+    (strace/eu-stack collection with in-package symlink resolution).
+    Adds `flate2` + `sha2`; downloads shell out to `curl`. The `.py`
+    files stay in the tree until live verification.
   - `scripts/parse-anim.py`: SurfaceFlinger `--latency` ring →
     attack-animation frame intervals + FPS; the metric behind the
     combat-animation finding (attack-animation period-avg 8.83 FPS on

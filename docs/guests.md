@@ -73,9 +73,9 @@ same path in-process when guest files are missing.
   remain in the tree as reference until the Rust path is verified
   live; they are no longer invoked by `zero-sail setup`.
 - All guests: a blank data disk additionally needs the formatter
-  guest from `python scripts/prepare-linux-smoke.py` (still a Python
-  helper), invoked automatically by the supervisor on first boot
-  (architecture.md).
+  guest from `cargo run -- prep linux-smoke` (Rust;
+  `scripts/prepare-linux-smoke.py` is superseded), invoked
+  automatically by the supervisor on first boot (architecture.md).
 
 ## Accel / CPU constraints
 

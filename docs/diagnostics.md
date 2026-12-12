@@ -147,27 +147,30 @@ is not a target on this stack; see the FAQ for the slow-TCG context.
 
 ## Building the in-guest diagnostics
 
-Two pieces, both documented in `scripts/prepare-strace-guest.py`'s
-docstring: the script fetches the Alpine tools, and `pcdump` is
-built from `tools/pcdump` as a static musl binary because (per that
-docstring) `eu-stack`'s per-tid `PTRACE_ATTACH` is denied in the
-guest shell domain, so `pcdump` is the working sampler — SEIZE-based,
-no signals, because SIGQUIT dumps crash under Houdini. Background:
+Two pieces: `zero-sail prep strace-guest` (Rust port of
+`scripts/prepare-strace-guest.py`, which is superseded) fetches the
+Alpine tools, and `pcdump` is built from `tools/pcdump` as a static
+musl binary because `eu-stack`'s per-tid `PTRACE_ATTACH` is denied in
+the guest shell domain, so `pcdump` is the working sampler —
+SEIZE-based, no signals, because SIGQUIT dumps crash under Houdini.
+Background:
 [troubleshooting.md diagnostic tooling pointers](troubleshooting.md#diagnostic-tooling-pointers).
 
 ### Fetch the Alpine tools
 
 ```bash
-python scripts/prepare-strace-guest.py
+cargo run -- prep strace-guest
 ```
 
 Downloads Alpine x86_64 packages (musl binaries + shared libs) into
 `images/strace-guest/` (gitignored): `strace` (+ musl loader/libc,
 elfutils libdw/libelf/libasm, zlib, xz, libbz2, libzstd, musl-fts)
 for network/syscall tracing of the game, and `eu-stack` (+
-libstdc++/libgcc_s) for userspace stack samples. The script reuses
-the APK helpers from `scripts/prepare-linux-smoke.py` and caches APKs
-in `images/cache/`.
+libstdc++/libgcc_s) for userspace stack samples. The Rust port
+(`src/prep.rs`) shares the APK helpers with `zero-sail prep
+linux-smoke` and caches APKs in `images/cache/`. The Python
+`scripts/prepare-strace-guest.py` is superseded and kept only until
+live verification.
 
 ### Build `pcdump`
 
@@ -355,47 +358,35 @@ How to read it:
   only a few states, and the opening disclaimer is static — so a
   near-zero estimate there says nothing about rendering speed.
 
-### Live overlay (`scripts/fps-overlay.py`)
+### Live overlay (`zero-sail fps-overlay`)
 
-For watching while a guest runs, `fps-overlay.py` uses the same
-screendump-hash method continuously and shows it in a small
-always-on-top window (top-right corner by default; `--corner` and
-`--alpha` adjust placement/opacity, `--no-window` prints console
-lines instead):
-
-```bash
-python scripts/fps-overlay.py --interval 0.5
-```
-
-The big number is the sampled frame-change rate over a sliding
-window (`--window-seconds`, default 10 s); the detail lines add the
-distinct-hash rate/ratio, effective sampling rate vs cap, mean/max
-screendump durations, PNG/PPM counts, failures, and QMP guest
-status (so a guest paused by an external `savevm` is visible). Drag
-the window over the QEMU SDL window (`--window`) and watch it there.
-It is a host-side window, not text drawn inside the guest
-framebuffer, and like `measure-fps.py` it never quits QEMU — closing
-it or Ctrl-C only disconnects. Frequent dumps contend with
-supervisor QMP operations, so prefer `--interval 0.5` during long
-supervisor runs and run bursts between supervisor operations when
-you need undisturbed timings.
-
-With `--integrate`, the overlay instead aligns a transparent,
-click-through graph panel exactly to the QEMU window (tracking it
-as it moves/resizes) and also writes the live FPS~ into the QEMU
-window title (restored on close; Esc closes the panel):
+For watching while a guest runs, `zero-sail fps-overlay` (Rust port of
+`scripts/fps-overlay.py`, which is superseded) uses the same
+screendump-hash method continuously and prints the estimate to the
+console:
 
 ```bash
-python scripts/fps-overlay.py --integrate --interval 0.5
+cargo run -- fps-overlay --interval 0.5
 ```
 
-The panel shows the big sampled-FPS number, status/samples,
-distinct/sampling/dump analytics, and a frame-change history
-graph with the sampling-cap line. It is a host window matched to
-QEMU’s rect — clicks and title-bar drags pass through to QEMU —
-not pixels drawn into the guest framebuffer. Add `--hide-console`
-(Windows) to hide the process console window, or launch with
-`pythonw` instead of `python`.
+Each line shows the sampled frame-change rate over a sliding window
+(`--window-seconds`, default 10 s), the distinct-hash rate/ratio,
+effective sampling rate vs cap, mean/max screendump durations,
+PNG/PPM counts, failures, and QMP guest status (so a guest paused by
+an external `savevm` is visible). Each dump uses a short-lived QMP
+connection, released between dumps, so a concurrent supervisor
+screendump is not starved; transient failures back off instead of
+ending the overlay. `--out` picks the directory for the two
+alternating frame files (default `images/fps-overlay/`), `--duration
+N` stops after N seconds (otherwise Ctrl-C). It never quits QEMU —
+stopping only disconnects. Frequent dumps contend with supervisor QMP
+operations, so prefer `--interval 0.5` during long supervisor runs
+and run bursts between supervisor operations when you need
+undisturbed timings.
+
+The Python overlay's Tk window, `--integrate` click-through graph
+panel and `--title-only` QEMU-title mode are not ported: they are
+dev-only presentation, and the sampled estimate is the useful part.
 
 ### Title-screen FPS method: SF `--latency` + thread census (2026-12-11)
 
