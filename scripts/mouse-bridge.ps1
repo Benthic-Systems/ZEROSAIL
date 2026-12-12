@@ -611,7 +611,7 @@ try {
         # burst coalesces into ONE fling instead of overlapping swipes that
         # jitter the list.
         if ($scrollDirty -and [Math]::Abs($scrollAccum) -ge 120 -and
-            ((Get-NowMs - $scrollLastTick) -ge 100)) {
+            (((Get-NowMs) - $scrollLastTick) -ge 100)) {
             $notches = $scrollAccum / 120.0
             $scrollAccum = 0
             $scrollDirty = $false
@@ -643,7 +643,7 @@ try {
         # up (or between restarts), and an unthrottled EnumWindows scan every
         # 5 ms tick starves the hook callbacks on this thread.
         if (($hwnd -eq [IntPtr]::Zero) -or (-not [WinBridge]::IsWindowVisible($hwnd))) {
-            if ((Get-NowMs - $lastFindTick) -ge 1000) {
+            if (((Get-NowMs) - $lastFindTick) -ge 1000) {
                 $lastFindTick = Get-NowMs
                 $hwnd = Find-QemuWindow
                 Set-QemuWindow $hwnd
@@ -655,7 +655,7 @@ try {
         # 15 s; if the session saw input activity but the hook saw no mouse
         # event since the last beat, re-install the hook (there is no API to
         # query a hook's liveness).
-        if ((Get-NowMs - $lastHb) -ge 15000) {
+        if (((Get-NowMs) - $lastHb) -ge 15000) {
             $events = [WinBridge]::EventsSeen
             # Mouse activity only: GetLastInputInfo also counts KEYBOARD
             # input, which caused false re-installs while typing.
