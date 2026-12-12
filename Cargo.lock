@@ -4904,7 +4904,7 @@ dependencies = [
 
 [[package]]
 name = "zero-sail"
-version = "0.1.0"
+version = "0.1.0-pre.2"
 dependencies = [
  "backhand",
  "crossterm",
