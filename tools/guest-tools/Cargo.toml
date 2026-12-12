@@ -1,0 +1,12 @@
+[package]
+name = "zero-sail-guest-tools"
+version = "0.1.0"
+edition = "2021"
+description = "In-guest Android helpers (census-cap, dso-attr) ported from the last shell scripts"
+
+[[bin]]
+name = "zero-sail-guest-tools"
+path = "src/main.rs"
+
+# Static musl build for the guest: no dependencies, so cross-linking
+# from Windows only needs rust-lld (see .cargo/config.toml).

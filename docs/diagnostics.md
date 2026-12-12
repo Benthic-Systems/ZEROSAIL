@@ -196,6 +196,37 @@ for host-side symbolization, and samples RIP/SP/BP plus raw stack
 via ptrace SEIZE/INTERRUPT/GETREGS. The harness invokes it as
 `pcdump <pid> 16 150` over the serial shell.
 
+### Build `guest-tools`
+
+The last two shell helpers are ported to `tools/guest-tools` and run
+*inside* the guest: `census-cap` (pre/post screencaps, head-ordered
+`top -H` census, SurfaceFlinger `--latency` rings, meminfo/vmstat/HWC
+footer) and `dso-attr` (drives `/data/local/tmp/stc/pcdump`, then
+attributes the dump with the same `pcattr` code as
+`zero-sail attribute-pcdump`). From `tools/guest-tools`:
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl
+adb push target/x86_64-unknown-linux-musl/release/zero-sail-guest-tools /data/local/tmp/
+```
+
+The binary is static musl (no bionic libraries, no Rust toolchain in
+the guest); `rust-lld` is the linker (`.cargo/config.toml`), so the
+cross-build works from Windows. With the guest booted (and `adb root`
+for `dso-attr`, which ptrace-samples the game):
+
+```bash
+adb shell /data/local/tmp/zero-sail-guest-tools census-cap e5 15
+adb shell /data/local/tmp/zero-sail-guest-tools dso-attr
+adb pull /data/local/tmp/target/sf-loop   # rings + dso captures
+```
+
+Rings land in `target/sf-loop/` relative to the guest cwd (`--out-dir`
+to change); parse them with `zero-sail parse-anim <prefix>`. The
+`scripts/*.sh` originals stay in the tree until these binaries are
+verified on-device.
+
 ## Run outputs and frame-file naming
 
 Screendump frames in the screendump dir (default `images/fgo-test/`):
@@ -404,8 +435,8 @@ Measure on an **animated** screen (title art, not LOADING/disclaimer), untouched
 - **TailRows param-collision note (2026-12-11 evening):** a `$tailRows` parameter collision in the temp `measure_fps` script was fixed live (temp script only, distinct from the r4 `..` bug above); any pre-fix tail slices from that script should be recomputed, not quoted.
 - **Ring recapture caveat (2026-12-12, combat rings `b-*`/`e5*`):** the 127-frame SF ring overlaps between files at the ~5 s cadence (actual ~5.05 s): 32% of timestamps repeat and ~42% of >50 ms "spikes" are recaptures of the same frame (`b-*` set: 1002 raw → 581 unique). Dedupe by timestamp before quoting spike totals; per-file medians are unaffected. `anim-cap-*` files are byte-identical to `b-*` (same SHA-256) — not an independent capture and not a menu baseline.
 - **Dwell "median" is a tail statistic:** the quoted dwell median is the median of the 40 slowest frames, not the full distribution; the recomputed `b-*` dwell mean is 36.9 ms. Name which statistic a number is before comparing configs.
-- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works under `adb root` + Permissive SELinux; `scripts/dso-attr.sh` drives it and `zero-sail attribute-pcdump` maps SAMPLE RIP values (x86_64 `R64` index 16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
-- **One-command combat bracket:** `scripts/census-cap.sh <prefix> <n>` = pre/post screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
+- **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works under `adb root` + Permissive SELinux; `zero-sail-guest-tools dso-attr` drives it and attributes the dump with the shared `pcattr` core (`zero-sail attribute-pcdump` on the host) mapping SAMPLE RIP values (x86_64 `R64` index 16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF — the pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
+- **One-command combat bracket:** `zero-sail-guest-tools census-cap <prefix> <n>` (formerly `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
 - **Attack-window interpretation update (2026-12-12):** the r5/r6 "raster/CPU-bound" reading is refined by attribution — under VirGL the attack-effect cost is dominated by Houdini translation (translator runtime + JIT arena ≈93% of UnityMain samples), not rasterization; the fill-rate lever (in-game 低解像度) measures flat (ring `e5e`). See the field log in [optimization.md](optimization.md).
 
 ### What to expect
