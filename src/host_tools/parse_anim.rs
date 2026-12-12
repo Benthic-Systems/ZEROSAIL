@@ -51,6 +51,33 @@ fn tail_med(xs: &[f64], n: usize) -> f64 {
     }
 }
 
+/// Overall median of all values (unlike `tail_med`, which only looks at
+/// the slowest `n` - the two were being conflated in the dwell line).
+fn median(xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        return 0.0;
+    }
+    let mut t = xs.to_vec();
+    t.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let k = t.len() / 2;
+    if t.len() % 2 == 1 {
+        t[k]
+    } else {
+        (t[k - 1] + t[k]) / 2.0
+    }
+}
+
+/// Nearest-rank percentile (0..=1) over all values.
+fn percentile(xs: &[f64], p: f64) -> f64 {
+    if xs.is_empty() {
+        return 0.0;
+    }
+    let mut t = xs.to_vec();
+    t.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((t.len() - 1) as f64 * p.clamp(0.0, 1.0)).round() as usize;
+    t[idx]
+}
+
 /// Timestamp label from a file name, independent of the separator
 /// (`a1-090817.txt` → `090817`).
 fn file_label(path: &Path) -> String {
@@ -222,14 +249,18 @@ fn report(n_files: usize, per_file: &PerFile, stats: &Stats) -> String {
         }
     }
     if !dwell.is_empty() {
-        let m = tail_med(&dwell, 40);
+        let med = median(&dwell);
+        let tail = tail_med(&dwell, 40);
+        let p90 = percentile(&dwell, 0.90);
         let mean = dwell.iter().sum::<f64>() / dwell.len() as f64;
         let _ = writeln!(
             out,
-            "\ndwell (outside windows): n={} median={m:.3}ms ({:.2} FPS) mean={mean:.3}ms ({:.2} FPS)",
+            "\ndwell (outside windows): n={} median={med:.3}ms ({:.2} FPS) mean={mean:.3}ms ({:.2} FPS) p90={p90:.3}ms ({:.2} FPS) tail-med40={tail:.3}ms ({:.2} FPS)",
             dwell.len(),
-            fps(m),
-            fps(mean)
+            fps(med),
+            fps(mean),
+            fps(p90),
+            fps(tail)
         );
     }
 
@@ -355,7 +386,8 @@ mod tests {
         // One 60 ms interval alone is not a window; dwell keeps it.
         let (per_file, stats) = parse_all(&[("090000", CAP_A)]);
         let text = report(1, &per_file, &stats);
-        assert!(text.contains("animation windows (>50 ms intervals, >= 3-interval runs, within-file): 0"));
+        assert!(text
+            .contains("animation windows (>50 ms intervals, >= 3-interval runs, within-file): 0"));
         assert!(text.contains("dwell (outside windows): n=4"));
     }
 
@@ -369,17 +401,29 @@ mod tests {
         let (per_file, stats) = parse_all(&[("090000", cap)]);
         let text = report(1, &per_file, &stats);
         // intervals 60, 80, 100 → one 3-interval window, period avg 80.
-        assert!(text.contains("animation windows (>50 ms intervals, >= 3-interval runs, within-file): 1"), "{text}");
+        assert!(
+            text.contains(
+                "animation windows (>50 ms intervals, >= 3-interval runs, within-file): 1"
+            ),
+            "{text}"
+        );
         assert!(text.contains("window 1: n=3 files=090000..090000 period-avg=80.00ms (12.50 FPS) tail-median=100.00ms (10.00 FPS) min=60.0 max=100.0"), "{text}");
         // tail_med of 4 values (even count) averages the middle two.
         assert_eq!(tail_med(&[10.0, 30.0, 20.0, 40.0], 40), 25.0);
         // `n` caps the tail window.
         assert_eq!(tail_med(&[1.0, 100.0, 200.0], 2), 150.0);
+        // The overall median is NOT the tail median.
+        assert_eq!(median(&[10.0, 30.0, 20.0, 40.0]), 25.0);
+        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(percentile(&[10.0, 20.0, 30.0, 40.0], 0.90), 40.0);
     }
 
     #[test]
     fn labels_and_ordering() {
-        assert_eq!(file_label(Path::new("target/sf-loop/a1-090817.txt")), "090817");
+        assert_eq!(
+            file_label(Path::new("target/sf-loop/a1-090817.txt")),
+            "090817"
+        );
         assert_eq!(file_label(Path::new("no-dash.txt")), "dash");
         let mut names = [
             Path::new("x/b-120000.txt"),
