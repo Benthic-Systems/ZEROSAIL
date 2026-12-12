@@ -352,6 +352,8 @@ if (-not $guest) {
     Write-Error "could not query guest screen size via adb ($AdbSerial) within 300s; is the VM up?"
 }
 if ($guestWaitS -gt 0) { Write-Host "mouse-bridge: guest size acquired after ${guestWaitS}s" }
+# adb is connected now: open the persistent tap shell.
+Start-AdbShell
 
 function Test-Grabbed {
     if ($script:hwnd -eq [IntPtr]::Zero) { return $false }
@@ -394,6 +396,45 @@ function Focus-Qemu {
     }
 }
 
+# Persistent `adb shell` for taps: one long-lived shell fed `input tap` lines
+# avoids the per-tap CreateProcess cost (~50-150 ms) that StartDetached pays.
+# Reconnected lazily if it dies; falls back to a detached process.
+$script:AdbShell = $null
+$script:AdbShellIn = $null
+function Start-AdbShell {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Adb
+        $psi.Arguments = "-s $AdbSerial shell"
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $script:AdbShell = $p
+        $script:AdbShellIn = $p.StandardInput
+        $script:AdbShellIn.AutoFlush = $true
+        Write-Host ("mouse-bridge: persistent adb shell pid={0}" -f $p.Id)
+    } catch {
+        Write-Host ("warn: persistent adb shell failed: " + $_.Exception.Message)
+        $script:AdbShell = $null
+        $script:AdbShellIn = $null
+    }
+}
+function Send-Tap([int]$gx, [int]$gy) {
+    if ($script:AdbShell) {
+        if ($script:AdbShell.HasExited) { Start-AdbShell }
+        if ($script:AdbShell -and -not $script:AdbShell.HasExited) {
+            try {
+                $script:AdbShellIn.WriteLine("input tap $gx $gy")
+                return
+            } catch {
+                $script:AdbShell = $null; $script:AdbShellIn = $null
+            }
+        }
+    }
+    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "tap", "$gx", "$gy"))
+}
+
 # Find the window and publish its hwnd to the hook BEFORE installing, so the
 # very first swallowed click is evaluated against the right window.
 Write-Host ("mouse-bridge: pid={0} started {1}" -f $PID, (Get-Date -Format "yyyy-MM-dd HH:mm:ss"))
@@ -407,7 +448,9 @@ if ($hwnd -eq [IntPtr]::Zero) {
 } else {
     $sbT = New-Object System.Text.StringBuilder 512
     [void][WinBridge]::GetWindowTextW($hwnd, $sbT, 512)
-    Write-Host ("mouse-bridge: target window hwnd={0} title='{1}'" -f $hwnd.ToInt64(), $sbT.ToString())
+    $dpi = 0
+    try { $dpi = [WinBridge]::GetDpiForWindow($hwnd) } catch {}
+    Write-Host ("mouse-bridge: target window hwnd={0} dpi={1} title='{2}'" -f $hwnd.ToInt64(), $dpi, $sbT.ToString())
 }
 
 $hook = [WinBridge]::Install()
@@ -432,6 +475,7 @@ $scrollNo = 0
 $press = $null            # @{ X; Y; T } screen px + tick of the pending press
 $scrollAccum = 0          # wheel delta units accumulated since last flush
 $scrollDirty = $false
+$scrollLastTick = 0       # TickCount64 of the latest notch (idle debounce)
 $scrollPos = @(0, 0)      # screen px of the latest wheel event
 $msg = New-Object WinBridge+MSG
 $lastHb = [Environment]::TickCount64
@@ -475,6 +519,7 @@ try {
                 $scrollAccum += $c[2]
                 $scrollPos = @($c[0], $c[1])
                 $scrollDirty = $true
+                $scrollLastTick = [Environment]::TickCount64
                 continue
             }
             # kind 1: left release -> complete the pending press's gesture
@@ -529,7 +574,7 @@ try {
                 if ($DryRun) {
                     Write-Host ("[dry] tap #{0} guest({1},{2}) from screen({3},{4})" -f $tapNo, $a.Gx, $a.Gy, $c[0], $c[1])
                 } else {
-                    [WinBridge]::StartDetached($Adb, @("-s", $AdbSerial, "shell", "input", "tap", "$($a.Gx)", "$($a.Gy)"))
+                    Send-Tap $a.Gx $a.Gy
                     Write-Host ("tap #{0} guest({1},{2}) screen({3},{4})" -f $tapNo, $a.Gx, $a.Gy, $c[0], $c[1])
                 }
             }
@@ -537,13 +582,17 @@ try {
 
         # flush wheel accumulation: one touch fling per ~notch batch. Wheel
         # down (notches < 0) must move content up = finger up = gy decreases.
-        if ($scrollDirty -and [Math]::Abs($scrollAccum) -ge 120) {
+        # Idle debounce: wait ~100 ms after the last notch so a fast wheel
+        # burst coalesces into ONE fling instead of overlapping swipes that
+        # jitter the list.
+        if ($scrollDirty -and [Math]::Abs($scrollAccum) -ge 120 -and
+            (([Environment]::TickCount64 - $scrollLastTick) -ge 100)) {
             $notches = $scrollAccum / 120.0
             $scrollAccum = 0
             $scrollDirty = $false
             $a = Convert-ScreenToGuest $scrollPos[0] $scrollPos[1]
             if ($a) {
-                $gy2 = [Math]::Max(0, [Math]::Min($guest.H - 1, $a.Gy + [int][Math]::Round($notches * 120)))
+                $gy2 = [Math]::Max(0, [Math]::Min($guest.H - 1, $a.Gy + [int][Math]::Round($notches * 240)))
                 # Slower than the old 100 ms/notch fling: FGO ignored a
                 # 120 px / 100 ms swipe as scroll (too fast/short for its
                 # list physics). 250 ms/notch keeps velocity constant
@@ -587,6 +636,7 @@ try {
                 if ($newHook -eq [IntPtr]::Zero) {
                     Write-Host "mouse-bridge: WARN hook reinstall FAILED (SetWindowsHookExW)"
                 } else {
+                    $hook = $newHook
                     Write-Host "mouse-bridge: hook re-installed (input activity but no hook events)"
                 }
             }
