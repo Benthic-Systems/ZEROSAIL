@@ -69,6 +69,11 @@ pub const ADB_DETACH_TIMEOUT: Duration = Duration::from_secs(10);
 /// kills + reaps the oldest, so a scroll burst can never grow the set
 /// (or the host process table) without bound.
 pub const ADB_DETACH_MAX_CHILDREN: usize = 64;
+/// I-10: bound of the ordered executor's queue into the persistent
+/// shell writer thread. Taps and swipes both enqueue here (`try_send`,
+/// never blocking the pump); a full queue falls back to a detached adb
+/// child (P2-13-bounded), which is the only path that can reorder.
+pub const ADB_SHELL_QUEUE_CAPACITY: usize = 8;
 
 // ------------------------------------------------- pure math (unit-tested)
 
@@ -247,6 +252,33 @@ pub fn detach_purge_decision(
     }
 }
 
+/// Where one gesture line goes in the ordered adb executor (I-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dispatch {
+    /// Queued on the persistent shell's bounded FIFO channel: the guest
+    /// shell executes lines in pump order, so a tap -> drag -> tap ->
+    /// scroll sequence can no longer scramble.
+    Shell,
+    /// The queue was absent, full, or disconnected: fire-and-forget
+    /// detached adb child (P2-13 reaper/`Drop`-bounded). Best-effort
+    /// only - this path may overtake queued lines.
+    DetachedFallback,
+}
+
+/// Pure dispatch decision for the ordered executor (I-10), mirroring
+/// `startup_decision` style: `true` when the `try_send` into the shell
+/// queue succeeded. Ordering itself is the mpsc FIFO property of the
+/// `cfg(windows)` sink (no fake-process harness exists), so this covers
+/// the decision level only; both `tap()` and `swipe()` share the one
+/// dispatch path that consumes it.
+pub fn dispatch_queued(queued: bool) -> Dispatch {
+    if queued {
+        Dispatch::Shell
+    } else {
+        Dispatch::DetachedFallback
+    }
+}
+
 /// Pack a guest size into one `u64` for the `AtomicU64` handoff from the
 /// off-pump refresher thread to the pump (I-03).
 pub fn pack_guest_size(w: i32, h: i32) -> u64 {
@@ -332,7 +364,7 @@ fn parse_size_token(s: &str) -> Option<(i32, i32)> {
     }
 }
 
-/// Command line for the persistent tap shell. The `touchscreen` source is
+/// Command line for a tap on the persistent shell. The `touchscreen` source is
 /// load-bearing: live A/B on Bliss/FGO (target/battle-104hz-and-bridge.md)
 /// showed `input tap` ignored by the game while `input touchscreen tap` at
 /// the same coordinates was delivered.
@@ -800,13 +832,13 @@ mod win {
         let _ = child.wait();
     }
 
-    /// RAII owner of the persistent tap shell inside the writer thread:
+    /// RAII owner of the persistent shell inside the writer thread:
     /// replacing or dropping it kills + waits the old shell, so the shell
     /// process is reaped on write failure, on respawn, on channel close,
     /// and even if the writer thread unwinds.
-    struct TapShell(Option<Child>);
+    struct ShellGuard(Option<Child>);
 
-    impl TapShell {
+    impl ShellGuard {
         fn child_mut(&mut self) -> Option<&mut Child> {
             self.0.as_mut()
         }
@@ -818,7 +850,7 @@ mod win {
         }
     }
 
-    impl Drop for TapShell {
+    impl Drop for ShellGuard {
         fn drop(&mut self) {
             if let Some(mut child) = self.0.take() {
                 kill_and_wait(&mut child);
@@ -826,52 +858,77 @@ mod win {
         }
     }
 
-    /// adb command sink: a persistent `adb shell` for taps (one long-lived
-    /// shell avoids the per-tap CreateProcess cost) plus fire-and-forget
-    /// child processes for swipes (the pump must never stall on adb).
+    /// adb command sink: ONE ordered executor for every gesture (I-10).
+    /// Taps, drag/hold swipes and scroll flings all become shell lines on
+    /// the same bounded FIFO channel (`ADB_SHELL_QUEUE_CAPACITY`) feeding
+    /// the persistent-shell writer thread, so the guest shell serialises
+    /// them in pump order - a tap -> drag (or scroll -> tap) sequence can
+    /// no longer race a thread write against a fresh `CreateProcess`. A
+    /// swipe now occupies the guest shell for its duration (up to the
+    /// 3 s hold clamp), so a following tap waits in the channel instead
+    /// of overtaking it: that wait *is* the ordering guarantee. The pump
+    /// never blocks (`try_send`); only a full/absent/dead queue falls
+    /// back to a detached child, the one path that may reorder (burst
+    /// relief, P2-13-bounded below).
     ///
     /// P2-13: detached children are timestamped and reaped by
     /// `reap_expired` (finished → drop, running past
     /// `ADB_DETACH_TIMEOUT` → kill+wait+drop, wait `Err` → kill+wait+drop),
     /// the set is capped at `ADB_DETACH_MAX_CHILDREN` (oldest killed), and
-    /// `Drop` kills + waits every remaining child and joins the tap-shell
+    /// `Drop` kills + waits every remaining child and joins the shell
     /// writer thread — so no helper process or thread outlives `Adb` on
-    /// any exit path, early return or unwind included. The persistent tap
+    /// any exit path, early return or unwind included. The persistent
     /// shell itself has no timeout (it is meant to stay open).
     struct Adb {
         path: PathBuf,
         serial: String,
-        tap_tx: Option<SyncSender<String>>,
-        tap_thread: Option<std::thread::JoinHandle<()>>,
+        cmd_tx: Option<SyncSender<String>>,
+        cmd_thread: Option<std::thread::JoinHandle<()>>,
         children: Vec<(Child, Instant)>,
     }
 
     impl Adb {
         fn new(path: PathBuf, serial: String) -> Self {
-            let (tap_tx, tap_thread) = start_tap_shell(&path, &serial);
+            let (cmd_tx, cmd_thread) = start_shell(&path, &serial);
             println!("mouse-bridge: persistent adb shell started");
             Self {
                 path,
                 serial,
-                tap_tx: Some(tap_tx),
-                tap_thread: Some(tap_thread),
+                cmd_tx: Some(cmd_tx),
+                cmd_thread: Some(cmd_thread),
                 children: Vec::new(),
             }
         }
 
-        fn tap(&mut self, gx: i32, gy: i32) {
-            let line = tap_command(gx, gy);
-            let queued = match &self.tap_tx {
-                Some(tx) => tx.try_send(line).is_ok(),
-                None => false,
+        /// The single dispatch path for tap and swipe lines alike
+        /// (I-10): queue the line on the persistent shell, or - only
+        /// when the queue is absent/full/disconnected - fall back to a
+        /// detached child carrying byte-identical words. The line is
+        /// recovered from `TrySendError` so the fallback reuses exactly
+        /// what would have been written to the shell.
+        fn dispatch_line(&mut self, line: String) {
+            let (queued, leftover) = match &self.cmd_tx {
+                Some(tx) => match tx.try_send(line) {
+                    Ok(()) => (true, None),
+                    Err(
+                        mpsc::TrySendError::Full(line) | mpsc::TrySendError::Disconnected(line),
+                    ) => (false, Some(line)),
+                },
+                None => (false, Some(line)),
             };
-            if !queued {
-                self.detached(&adb_shell_args(&tap_command(gx, gy)));
+            if dispatch_queued(queued) == Dispatch::DetachedFallback {
+                if let Some(line) = leftover {
+                    self.detached(&adb_shell_args(&line));
+                }
             }
         }
 
+        fn tap(&mut self, gx: i32, gy: i32) {
+            self.dispatch_line(tap_command(gx, gy));
+        }
+
         fn swipe(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, dur_ms: i64) {
-            self.detached(&adb_shell_args(&swipe_command(x1, y1, x2, y2, dur_ms)));
+            self.dispatch_line(swipe_command(x1, y1, x2, y2, dur_ms));
         }
 
         /// P2-13 reaper: drop finished children, kill+wait children that
@@ -926,11 +983,11 @@ mod win {
     impl Drop for Adb {
         fn drop(&mut self) {
             // Persistent shell first: closing the channel ends the writer
-            // thread, whose TapShell guard kills + waits the shell; join
+            // thread, whose ShellGuard kills + waits the shell; join
             // so neither the thread nor the shell outlives `Adb`. Then
             // kill + wait every remaining detached child.
-            self.tap_tx.take();
-            if let Some(thread) = self.tap_thread.take() {
+            self.cmd_tx.take();
+            if let Some(thread) = self.cmd_thread.take() {
                 let _ = thread.join();
             }
             for (mut child, _started) in self.children.drain(..) {
@@ -949,21 +1006,22 @@ mod win {
         cmd.spawn().ok()
     }
 
-    /// Writer thread owning the persistent shell's stdin. Bounded channel:
+    /// Writer thread owning the persistent shell's stdin - the ordered
+    /// executor (I-10) for taps and swipes alike. Bounded channel:
     /// `try_send` never blocks the pump; a dead or stalled shell is
     /// respawned lazily on the next line, and a full queue falls back to a
     /// detached adb process. Returns the sender plus the thread handle so
     /// `Adb`'s Drop can close the channel and join (P2-13); the thread's
-    /// `TapShell` guard reaps the shell on every exit, unwind included.
-    fn start_tap_shell(
+    /// `ShellGuard` reaps the shell on every exit, unwind included.
+    fn start_shell(
         adb: &std::path::Path,
         serial: &str,
     ) -> (SyncSender<String>, std::thread::JoinHandle<()>) {
         let adb = adb.to_path_buf();
         let serial = serial.to_string();
-        let (tx, rx) = mpsc::sync_channel::<String>(8);
+        let (tx, rx) = mpsc::sync_channel::<String>(ADB_SHELL_QUEUE_CAPACITY);
         let thread = std::thread::spawn(move || {
-            let mut shell = TapShell(None);
+            let mut shell = ShellGuard(None);
             for line in rx {
                 loop {
                     let stale = match shell.child_mut() {
@@ -994,7 +1052,7 @@ mod win {
                     shell.replace(None);
                 }
             }
-            // Channel closed: TapShell's Drop kills + waits the shell.
+            // Channel closed: ShellGuard's Drop kills + waits the shell.
         });
         (tx, thread)
     }
@@ -1709,6 +1767,24 @@ mod tests {
             swipe_command(720, 600, 720, 300, 250),
             "input touchscreen swipe 720 600 720 300 250"
         );
+        // I-10: tap and swipe lines share the `input touchscreen ` prefix
+        // and shape, so routing both through the one ordered shell queue
+        // (and the detached fallback, which reuses the same line) cannot
+        // silently diverge in source or form.
+        let tap_line = tap_command(720, 600);
+        let swipe_line = swipe_command(720, 600, 720, 300, 250);
+        for line in [&tap_line, &swipe_line] {
+            assert!(line.starts_with("input touchscreen "), "{line}");
+            let words: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(words[..2], ["input", "touchscreen"], "{line}");
+            assert_eq!(
+                adb_shell_args(line)[..3],
+                ["shell", "input", "touchscreen"],
+                "{line}"
+            );
+        }
+        assert!(tap_line.starts_with("input touchscreen tap "));
+        assert!(swipe_line.starts_with("input touchscreen swipe "));
         // The detached fallback carries exactly the same words after
         // `shell` (what `adb -s <serial> shell ...` executes).
         assert_eq!(
@@ -1742,7 +1818,7 @@ mod tests {
     fn wheel_check_11_shell_started_after_guest_size() {
         // The PS check asserts `Start-AdbShell` appears after the guest-size
         // loop. In Rust guest size is a typed precondition: mapping is
-        // impossible without it (`run_bridge` also starts the tap shell only
+        // impossible without it (`run_bridge` also starts the shell only
         // after the size wait).
         assert_eq!(map_client_to_guest(10, 10, 100, 100, 0, 0), None);
         assert_eq!(map_client_to_guest(10, 10, 0, 0, 1080, 1920), None);
@@ -2066,6 +2142,34 @@ mod tests {
                 "elapsed={elapsed:?}"
             );
         }
+    }
+
+    #[test]
+    fn dispatch_queued_selects_shell_else_detached_fallback() {
+        // I-10 decision level (ordering itself is the mpsc FIFO property
+        // of the `cfg(windows)` sink; there is no fake-process harness):
+        // a successful `try_send` keeps the line on the ordered shell,
+        // anything else takes the P2-13-bounded detached fallback.
+        assert_eq!(dispatch_queued(true), Dispatch::Shell);
+        assert_eq!(dispatch_queued(false), Dispatch::DetachedFallback);
+        // The queue the decision guards is the spec'd bound of 8.
+        assert_eq!(ADB_SHELL_QUEUE_CAPACITY, 8);
+        // A rapid tap -> drag -> tap -> scroll burst with room in the
+        // queue dispatches every line to the shell, in order.
+        let burst: Vec<Dispatch> = [true, true, true, true]
+            .iter()
+            .map(|q| dispatch_queued(*q))
+            .collect();
+        assert_eq!(burst, [Dispatch::Shell; 4]);
+        // A single full-queue moment falls back for that line only.
+        let mixed: Vec<Dispatch> = [true, false, true]
+            .iter()
+            .map(|q| dispatch_queued(*q))
+            .collect();
+        assert_eq!(
+            mixed,
+            [Dispatch::Shell, Dispatch::DetachedFallback, Dispatch::Shell]
+        );
     }
 
     #[test]
