@@ -39,6 +39,40 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # /init is a separate static-musl crate: build.rs embeds it only when
+      # present and otherwise silently falls back to the shell script.
+      # Build it first, from a clean target dir in this cache-free workflow,
+      # so its existence afterwards proves this job built it (no stale
+      # artifact can be embedded); then pin it via ZERO_SAIL_PREP_INIT,
+      # which makes build.rs hard-fail if it is missing/non-ELF instead of
+      # embedding the shell fallback in a release binary.
+      - name: Clean prep-init target (no stale artifact)
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'tools/prep-init/target') {
+            Remove-Item -Recurse -Force -LiteralPath 'tools/prep-init/target'
+          }
+      - name: Build initramfs /init (static musl)
+        working-directory: tools/prep-init
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
+      - name: Verify prep-init artifact and pin it for the release build
+        shell: pwsh
+        run: |
+          $artifact = 'tools/prep-init/target/x86_64-unknown-linux-musl/release/prep-init'
+          if (-not (Test-Path -LiteralPath $artifact)) {
+            throw "prep-init artifact $artifact was not produced; refusing to build a release that would embed the shell /init fallback."
+          }
+          $resolved = (Resolve-Path -LiteralPath $artifact).Path
+          $header = [IO.File]::ReadAllBytes($resolved)[0..3]
+          if ($header[0] -ne 0x7f -or $header[1] -ne 0x45 -or $header[2] -ne 0x4c -or $header[3] -ne 0x46) {
+            throw "prep-init artifact $artifact is not an ELF binary."
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant()
+          Write-Host "prep-init artifact OK (SHA-256 $hash); pinning via ZERO_SAIL_PREP_INIT for cargo build --release."
+          "ZERO_SAIL_PREP_INIT=$resolved" >> $env:GITHUB_ENV
+
       - name: Build release binary
         run: cargo build --release
 
