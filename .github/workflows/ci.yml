@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting
+        run: cargo fmt --check
       - uses: Swatinem/rust-cache@v2
       # /init of the tiny initramfs is a separate static-musl crate. Build
       # it before the tests so build.rs embeds the Rust port into the main
