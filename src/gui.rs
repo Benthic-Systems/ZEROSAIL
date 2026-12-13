@@ -272,7 +272,7 @@ enum VmState {
     },
     Running {
         profile: String,
-        session: AndroidSession,
+        session: Box<AndroidSession>,
         started: Instant,
     },
     Stopping {
@@ -311,7 +311,7 @@ impl VmState {
 enum VmEvent {
     Started {
         profile: String,
-        session: AndroidSession,
+        session: Box<AndroidSession>,
     },
     StartFailed(String),
     Stopped {
@@ -472,7 +472,10 @@ impl GuiApp {
         );
         std::thread::spawn(move || match AndroidSession::spawn(&cfg) {
             Ok(session) => {
-                let _ = tx.send(VmEvent::Started { profile, session });
+                let _ = tx.send(VmEvent::Started {
+                    profile,
+                    session: Box::new(session),
+                });
             }
             Err(e) => {
                 let _ = tx.send(VmEvent::StartFailed(e.to_string()));
@@ -986,21 +989,35 @@ fn setting_row(ui: &mut egui::Ui, label: &str, tooltip: &str, add: impl FnOnce(&
     ui.add_space(2.0);
 }
 
+/// Parameters for [`sentinel_option_widget`]. Named fields keep the
+/// call sites readable: the salts, the sentinel default, the preset
+/// list, and the label/hint pair are otherwise a run of positional
+/// string literals that are easy to transpose.
+struct SentinelOptionWidgetParams<'a> {
+    combo_salt: &'a str,
+    text_salt: &'a str,
+    stored: &'a mut Option<String>,
+    sentinel_default: &'a str,
+    presets: &'a [&'a str],
+    sentinel_label: &'a str,
+    hint: &'a str,
+}
+
 /// Combo + custom-text editor for a sentinel-backed `Option<String>`
 /// setting (CPU / machine / VGA device / audio device): the `""`
 /// sentinel stands for `sentinel_default` (stored as `None`),
 /// `presets` are the combo choices, and any custom stored value
 /// round-trips via the text field. Returns whether it changed.
-fn sentinel_option_widget(
-    ui: &mut egui::Ui,
-    combo_salt: &str,
-    text_salt: &str,
-    stored: &mut Option<String>,
-    sentinel_default: &str,
-    presets: &[&str],
-    sentinel_label: &str,
-    hint: &str,
-) -> bool {
+fn sentinel_option_widget(ui: &mut egui::Ui, params: SentinelOptionWidgetParams<'_>) -> bool {
+    let SentinelOptionWidgetParams {
+        combo_salt,
+        text_salt,
+        stored,
+        sentinel_default,
+        presets,
+        sentinel_label,
+        hint,
+    } = params;
     let mut changed = false;
     let mut value = sentinel_combo_value(stored.as_deref(), sentinel_default);
     let picked_from = value.clone();
@@ -1387,13 +1404,15 @@ impl GuiApp {
                 |ui| {
                     changed |= sentinel_option_widget(
                         ui,
-                        "machine",
-                        "machine-custom",
-                        &mut s.machine,
-                        PROFILE_DEFAULT_MACHINE,
-                        &[PROFILE_DEFAULT_MACHINE, "pc"],
-                        "profile default (q35)",
-                        PROFILE_DEFAULT_MACHINE,
+                        SentinelOptionWidgetParams {
+                            combo_salt: "machine",
+                            text_salt: "machine-custom",
+                            stored: &mut s.machine,
+                            sentinel_default: PROFILE_DEFAULT_MACHINE,
+                            presets: &[PROFILE_DEFAULT_MACHINE, "pc"],
+                            sentinel_label: "profile default (q35)",
+                            hint: PROFILE_DEFAULT_MACHINE,
+                        },
                     );
                 },
             );
@@ -1499,13 +1518,15 @@ impl GuiApp {
                     };
                     changed |= sentinel_option_widget(
                         ui,
-                        "vga-device",
-                        "vga-device-custom",
-                        &mut s.vga_device,
-                        "",
-                        &["virtio-vga-gl", "virtio-vga"],
-                        sentinel_label,
-                        "(renderer default)",
+                        SentinelOptionWidgetParams {
+                            combo_salt: "vga-device",
+                            text_salt: "vga-device-custom",
+                            stored: &mut s.vga_device,
+                            sentinel_default: "",
+                            presets: &["virtio-vga-gl", "virtio-vga"],
+                            sentinel_label,
+                            hint: "(renderer default)",
+                        },
                     );
                 },
             );
@@ -1572,13 +1593,15 @@ impl GuiApp {
                 |ui| {
                     changed |= sentinel_option_widget(
                         ui,
-                        "audio-device",
-                        "audio-device-custom",
-                        &mut s.audio_device,
-                        PROFILE_DEFAULT_AUDIO_DEVICE,
-                        &[PROFILE_DEFAULT_AUDIO_DEVICE, "ac97", "none"],
-                        "profile default (intel-hda)",
-                        PROFILE_DEFAULT_AUDIO_DEVICE,
+                        SentinelOptionWidgetParams {
+                            combo_salt: "audio-device",
+                            text_salt: "audio-device-custom",
+                            stored: &mut s.audio_device,
+                            sentinel_default: PROFILE_DEFAULT_AUDIO_DEVICE,
+                            presets: &[PROFILE_DEFAULT_AUDIO_DEVICE, "ac97", "none"],
+                            sentinel_label: "profile default (intel-hda)",
+                            hint: PROFILE_DEFAULT_AUDIO_DEVICE,
+                        },
                     );
                 },
             );

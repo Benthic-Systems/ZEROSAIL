@@ -450,7 +450,7 @@ pub(crate) enum Effect {
 pub(crate) enum VmEvent {
     Started {
         profile: String,
-        session: AndroidSession,
+        session: Box<AndroidSession>,
     },
     StartFailed(String),
     Stopped {
@@ -497,7 +497,7 @@ enum VmState {
     },
     Running {
         profile: String,
-        session: AndroidSession,
+        session: Box<AndroidSession>,
         started: Instant,
     },
     Stopping {
@@ -2041,7 +2041,10 @@ fn start_vm(app: &mut App, profile: &str, launch_fgo: bool) {
     let profile = profile.to_string();
     std::thread::spawn(move || match AndroidSession::spawn(&cfg) {
         Ok(session) => {
-            let _ = tx.send(VmEvent::Started { profile, session });
+            let _ = tx.send(VmEvent::Started {
+                profile,
+                session: Box::new(session),
+            });
         }
         Err(e) => {
             let _ = tx.send(VmEvent::StartFailed(e.to_string()));
