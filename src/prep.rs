@@ -146,9 +146,27 @@ pub const BUSYBOX_URL: &str =
     "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox";
 pub const MARKER: &str = "ZERO-SAIL-GUEST-MARKER-OK";
 
-/// /init of the tiny initramfs: serial-console sentinel for `boot-linux`,
-/// plus the one-shot data-disk formatter branch (see the script's comments).
+/// Shell /init of the tiny initramfs: serial-console sentinel for
+/// `boot-linux`, plus the one-shot data-disk formatter branch. Kept as the
+/// fallback until a boot test proves the Rust port (`tools/prep-init`).
 pub const INIT_SCRIPT: &[u8] = include_bytes!("prep-init.sh");
+
+/// The Rust PID-1 port of the same /init, embedded when `build.rs` found
+/// the cross-built guest binary (`$ZERO_SAIL_PREP_INIT` or
+/// `tools/prep-init/target/x86_64-unknown-linux-musl/release/prep-init`).
+#[cfg(prep_init_rust)]
+pub const INIT_BINARY: Option<&[u8]> = Some(include_bytes!(env!("ZERO_SAIL_PREP_INIT_BIN")));
+#[cfg(not(prep_init_rust))]
+pub const INIT_BINARY: Option<&[u8]> = None;
+
+/// What lands in the initramfs as /init: the Rust port when it was built,
+/// else the shell script.
+pub fn init_image() -> &'static [u8] {
+    match INIT_BINARY {
+        Some(binary) => binary,
+        None => INIT_SCRIPT,
+    }
+}
 
 /// Kernel config options the boot/format initramfs requires (built in).
 pub const REQUIRED_KERNEL_CONFIG: &[&str] = &[
@@ -915,7 +933,7 @@ pub fn build_initramfs(
     for (name, (mode, data)) in extras {
         add(name, *mode, data, 1, 0, 0);
     }
-    add("init", 0o100755, INIT_SCRIPT, 1, 0, 0);
+    add("init", 0o100755, init_image(), 1, 0, 0);
     add("TRAILER!!!", 0, b"", 1, 0, 0);
     let cpio: Vec<u8> = entries.concat();
 
@@ -2151,6 +2169,19 @@ S:99
         ] {
             assert!(s.contains(needle), "missing {needle}");
         }
+    }
+
+    #[test]
+    fn init_image_prefers_the_rust_init_when_embedded() {
+        assert!(!init_image().is_empty());
+        #[cfg(prep_init_rust)]
+        assert_eq!(
+            &init_image()[..4],
+            b"\x7fELF",
+            "the embedded /init must be the static Linux ELF from tools/prep-init"
+        );
+        #[cfg(not(prep_init_rust))]
+        assert_eq!(init_image(), INIT_SCRIPT);
     }
 
     #[test]

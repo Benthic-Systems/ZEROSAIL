@@ -55,6 +55,7 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
 | `tools/guest-tools/` | Separate small Rust crate: the in-guest ports of the last shell helpers — `zero-sail-guest-tools census-cap` / `dso-attr` — cross-built as a static x86_64 musl binary. `dso-attr` includes `src/host_tools/pcattr.rs` by path, so host and guest attribution are one implementation (see [diagnostics.md](diagnostics.md#build-guest-tools)). |
 | `tools/iso-label/` | Separate small Rust crate: read or rewrite the ISO9660 volume identifiers (PVD + Joliet) to an Android-safe name (see [its README](../tools/iso-label/README.md)). |
+| `tools/prep-init/` | Separate small Rust crate: the initramfs `/init` (PID 1) ported from `src/prep-init.sh` - formatter, MBR construction, sentinels and poweroff. Cross-built as a static x86_64 musl binary; `build.rs` embeds it when present and `src/prep.rs` falls back to the shell script until a boot test proves it. |
 | `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Legacy guest-side shell helpers, kept only until the `tools/guest-tools` binaries are verified on-device. New work uses `zero-sail-guest-tools census-cap\|dso-attr`. |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
 | `target/` | Cargo build output (gitignored). |

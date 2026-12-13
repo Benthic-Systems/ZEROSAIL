@@ -1,0 +1,16 @@
+[package]
+name = "zero-sail-prep-init"
+version = "0.1.0"
+edition = "2021"
+description = "PID 1 /init for the zero-sail tiny initramfs (formatter + boot-linux sentinel), ported from src/prep-init.sh"
+
+[lib]
+name = "prep_init"
+path = "src/lib.rs"
+
+[[bin]]
+name = "prep-init"
+path = "src/main.rs"
+
+# No dependencies: the guest binary is a static x86_64 musl executable, so
+# cross-linking from Windows only needs rust-lld (see .cargo/config.toml).

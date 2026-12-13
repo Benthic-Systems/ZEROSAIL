@@ -13,6 +13,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # /init of the tiny initramfs is a separate static-musl crate. Build
+      # it before the tests so build.rs embeds the Rust port into the main
+      # binary (otherwise src/prep.rs uses the shell fallback).
+      - name: Build initramfs /init (static musl)
+        working-directory: tools/prep-init
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
       - name: Run tests
         run: cargo test
       - name: Build release
