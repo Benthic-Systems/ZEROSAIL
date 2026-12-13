@@ -33,7 +33,7 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -51,6 +51,32 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// User agent GitHub's API requires on every request.
 fn user_agent() -> String {
     format!("zero-sail/{CURRENT_VERSION}")
+}
+
+/// Hard caps for update downloads and decompression (P2-02): the
+/// releases JSON and every asset are read through a `take(limit + 1)`
+/// stream counter, so a hostile or broken endpoint can never buffer
+/// unbounded bytes in memory. These are memory-safety limits only —
+/// they are not authenticity (that would need signing; see the module
+/// docs). `MAX_ZIP_ENTRY_BYTES` bounds the inflated `zero-sail.exe`.
+const MAX_RELEASES_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ASSET_UNKNOWN_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Effective download limit for one asset: its claimed size when the
+/// release pins one (refusing implausible claims outright), else a
+/// fixed ceiling for unpinned assets.
+fn asset_download_limit(asset_size: u64) -> Result<u64, String> {
+    if asset_size == 0 {
+        Ok(MAX_ASSET_UNKNOWN_BYTES)
+    } else if asset_size > MAX_ASSET_BYTES {
+        Err(format!(
+            "claimed asset size {asset_size} exceeds the {MAX_ASSET_BYTES}-byte download limit"
+        ))
+    } else {
+        Ok(asset_size)
+    }
 }
 
 /// The running exe's version, parsed (a `Cargo.toml` version is always
@@ -290,9 +316,17 @@ impl ReleaseSource for GitHubReleases {
                 "GitHub releases request failed: HTTP {status} ({url})"
             ));
         }
-        let text = resp
-            .text()
+        let mut buf = Vec::new();
+        resp.take(MAX_RELEASES_BYTES.saturating_add(1))
+            .read_to_end(&mut buf)
             .map_err(|e| format!("cannot read the GitHub releases response: {e}"))?;
+        if buf.len() as u64 > MAX_RELEASES_BYTES {
+            return Err(format!(
+                "GitHub releases response exceeds the {MAX_RELEASES_BYTES}-byte limit"
+            ));
+        }
+        let text = String::from_utf8(buf)
+            .map_err(|e| format!("the GitHub releases response is not UTF-8: {e}"))?;
         serde_json::from_str::<Vec<Release>>(&text)
             .map_err(|e| format!("cannot parse the GitHub releases response: {e}"))
     }
@@ -301,6 +335,11 @@ impl ReleaseSource for GitHubReleases {
         if asset.browser_download_url.is_empty() {
             return Err(format!("asset {} has no download URL", asset.name));
         }
+        // Pre-check the claimed size, then stream through a counter
+        // capped at limit+1 so an over-long body is rejected while
+        // reading, not after buffering all of it (P2-02).
+        let limit = asset_download_limit(asset.size)
+            .map_err(|e| format!("download {}: {e}", asset.name))?;
         let resp = self
             .client
             .get(&asset.browser_download_url)
@@ -310,20 +349,25 @@ impl ReleaseSource for GitHubReleases {
         if !status.is_success() {
             return Err(format!("download {} failed: HTTP {status}", asset.name));
         }
-        resp.bytes()
-            .map(|b| b.to_vec())
-            .map_err(|e| format!("download {} read failed: {e}", asset.name))
-            .and_then(|bytes| {
-                if asset.size != 0 && bytes.len() as u64 != asset.size {
-                    return Err(format!(
-                        "download {} is {} bytes, expected {}",
-                        asset.name,
-                        bytes.len(),
-                        asset.size
-                    ));
-                }
-                Ok(bytes)
-            })
+        let mut bytes = Vec::new();
+        resp.take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("download {} read failed: {e}", asset.name))?;
+        if bytes.len() as u64 > limit {
+            return Err(format!(
+                "download {} exceeds the {limit}-byte limit",
+                asset.name
+            ));
+        }
+        if asset.size != 0 && bytes.len() as u64 != asset.size {
+            return Err(format!(
+                "download {} is {} bytes, expected {}",
+                asset.name,
+                bytes.len(),
+                asset.size
+            ));
+        }
+        Ok(bytes)
     }
 }
 
@@ -411,9 +455,39 @@ pub fn perform_update(
         return Err("the extracted zero-sail.exe is not a Windows PE (no MZ header)".to_string());
     }
 
-    let staged = staging_path(install_exe);
-    std::fs::write(&staged, &exe)
-        .map_err(|e| format!("cannot stage the new exe at {}: {e}", staged.display()))?;
+    // Stage with `create_new` under a pid+nanos name (never follow a
+    // pre-planted file/symlink at a predictable path) and sync before
+    // the swap, so a crash right after the rename cannot leave a
+    // zero-filled exe at the install path (P2-09 hardening).
+    let mut staged = staging_path(install_exe);
+    let mut attempts = 0u32;
+    let write_result = loop {
+        attempts += 1;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+        {
+            Ok(mut f) => {
+                let r = f.write_all(&exe).and_then(|_| f.sync_all());
+                break r
+                    .map_err(|e| format!("cannot stage the new exe at {}: {e}", staged.display()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 3 => {
+                staged = staging_path(install_exe);
+            }
+            Err(e) => {
+                break Err(format!(
+                    "cannot stage the new exe at {}: {e}",
+                    staged.display()
+                ))
+            }
+        }
+    };
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&staged);
+        return Err(e);
+    }
     let plan = SwapPlan::new(install_exe, staged);
     match plan.apply() {
         Ok(()) => Ok(UpdateResult::Updated {
@@ -429,13 +503,19 @@ pub fn perform_update(
 }
 
 /// Side-by-side staging path in the install directory (same volume as
-/// the exe, so the final rename is atomic).
+/// the exe, so the final rename is atomic). The pid+nanos suffix keeps
+/// it from being a guessable fixed name; the caller opens it with
+/// `create_new`.
 fn staging_path(install_exe: &Path) -> PathBuf {
     let name = install_exe
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "zero-sail.exe".to_string());
-    install_exe.with_file_name(format!("{name}.new-{}", std::process::id()))
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    install_exe.with_file_name(format!("{name}.new-{}-{nanos}", std::process::id()))
 }
 
 /// The running exe's path (the install target in real runs).
@@ -518,8 +598,14 @@ const SIG_LOCAL: &[u8] = &[0x50, 0x4b, 0x03, 0x04];
 
 /// Extract one file from a zip archive by basename (`zero-sail.exe`).
 /// Stored and deflated entries are supported; zip64 is rejected with a
-/// clear error (a ~1 MB launcher exe never needs it).
+/// clear error (a ~1 MB launcher exe never needs it). The target
+/// entry's claimed uncompressed size must be plausible and within
+/// `MAX_ZIP_ENTRY_BYTES`; deflate output is capped while decoding.
 pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
+    extract_zip_entry_capped(zip, wanted, MAX_ZIP_ENTRY_BYTES)
+}
+
+fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Result<Vec<u8>, String> {
     // End of central directory: signature PK\x05\x06, scanned from the
     // end (it may be followed by up to 64 KiB of comment).
     if zip.len() < 22 {
@@ -551,6 +637,21 @@ pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
         let name = String::from_utf8_lossy(name);
         let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
         if base == wanted {
+            // Reject implausible claimed sizes outright (P2-02): 0 and
+            // the zip64 sentinel used to skip the length check below,
+            // and any claim above the cap must fail before it can
+            // drive an allocation (`Vec::with_capacity` trusts it).
+            if uncomp_size == 0 || uncomp_size == u32::MAX as usize {
+                return Err(format!(
+                    "zip: {wanted} has an implausible uncompressed size {uncomp_size}"
+                ));
+            }
+            if uncomp_size > entry_cap {
+                return Err(format!(
+                    "zip: {wanted} uncompressed size {uncomp_size} \
+                     exceeds the {entry_cap}-byte limit"
+                ));
+            }
             if comp_size == u32::MAX as usize || local_offset == u32::MAX as usize {
                 return Err("zip: zip64 entries are not supported".to_string());
             }
@@ -567,14 +668,19 @@ pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
                 0 => compressed.to_vec(),
                 8 => {
                     let mut out = Vec::with_capacity(uncomp_size);
+                    // Cap decoded output at claimed+1 while streaming:
+                    // a stream inflating past its header claim is
+                    // caught by the exact-length check below without
+                    // ever buffering the full expansion (P2-02).
                     flate2::read::DeflateDecoder::new(compressed)
+                        .take((uncomp_size as u64).saturating_add(1))
                         .read_to_end(&mut out)
                         .map_err(|e| format!("zip: deflate failed: {e}"))?;
                     out
                 }
                 other => return Err(format!("zip: unsupported compression method {other}")),
             };
-            if uncomp_size != 0 && uncomp_size != u32::MAX as usize && out.len() != uncomp_size {
+            if out.len() != uncomp_size {
                 return Err(format!(
                     "zip: {} is {} bytes, expected {uncomp_size}",
                     wanted,
@@ -624,9 +730,33 @@ impl SwapPlan {
         )
     }
 
+    /// Recover a leftover backup from an interrupted earlier swap
+    /// (P2-09): if the install exe is gone but its `.old` backup is
+    /// still there, rename the backup back before anything else. When
+    /// both exist this is the normal post-update state and nothing
+    /// happens. If the install exe itself is gone, no surviving code
+    /// can run this — the user must rename `.old` manually (see the
+    /// usage text and the missing-install error in `apply`).
+    pub fn recover_backup(&self) -> Result<(), String> {
+        if !self.install_exe.is_file() && self.backup_exe.is_file() {
+            std::fs::rename(&self.backup_exe, &self.install_exe).map_err(|e| {
+                format!(
+                    "the installed exe {} is missing but its backup {} exists \
+                     and could not be restored ({e}); rename {} to {} manually",
+                    self.install_exe.display(),
+                    self.backup_exe.display(),
+                    self.backup_exe.display(),
+                    self.install_exe.display()
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     /// Perform the swap. On failure the original exe is restored when
     /// possible; a stale `.old` from a previous update is replaced.
     pub fn apply(&self) -> Result<(), String> {
+        self.recover_backup()?;
         if !self.staged_exe.is_file() {
             return Err(format!(
                 "staged exe {} is missing",
@@ -635,7 +765,10 @@ impl SwapPlan {
         }
         if !self.install_exe.is_file() {
             return Err(format!(
-                "installed exe {} is missing",
+                "installed exe {} is missing \
+                 (if {} exists, rename it to {} manually)",
+                self.install_exe.display(),
+                self.backup_exe.display(),
                 self.install_exe.display()
             ));
         }
@@ -658,20 +791,26 @@ impl SwapPlan {
         })?;
         match std::fs::rename(&self.staged_exe, &self.install_exe) {
             Ok(()) => Ok(()),
-            Err(rename_err) => match std::fs::copy(&self.staged_exe, &self.install_exe) {
-                Ok(_) => {
-                    let _ = std::fs::remove_file(&self.staged_exe);
-                    Ok(())
-                }
-                Err(copy_err) => {
-                    let _ = std::fs::remove_file(&self.install_exe);
-                    let _ = std::fs::rename(&self.backup_exe, &self.install_exe);
-                    Err(format!(
-                        "cannot place the new exe at {}: rename failed ({rename_err}), \
-                         copy failed ({copy_err}); the original exe was restored",
-                        self.install_exe.display()
-                    ))
-                }
+            // No copy-to-final fallback: a copy could leave a partial
+            // exe at the install path. Restore the backup instead, and
+            // only claim the original was restored when that rename
+            // actually succeeded (P2-09).
+            Err(rename_err) => match std::fs::rename(&self.backup_exe, &self.install_exe) {
+                Ok(()) => Err(format!(
+                    "cannot place the new exe at {}: {rename_err}; \
+                     the original exe was restored from {}",
+                    self.install_exe.display(),
+                    self.backup_exe.display()
+                )),
+                Err(restore_err) => Err(format!(
+                    "cannot place the new exe at {}: {rename_err}; \
+                     restoring the original from {} also failed ({restore_err}); \
+                     rename {} to {} manually",
+                    self.install_exe.display(),
+                    self.backup_exe.display(),
+                    self.backup_exe.display(),
+                    self.install_exe.display()
+                )),
             },
         }
     }
@@ -691,7 +830,9 @@ Downloads the newest release's zero-sail-<ver>-windows-x86_64.zip,
 verifies its SHA-256 against SHA256SUMS.txt, extracts zero-sail.exe and
 swaps it in beside the running exe (the old one is kept as
 zero-sail.exe.old). Relaunch zero-sail afterwards - the update command
-never starts the new exe itself.
+never starts the new exe itself. If an interrupted swap ever leaves
+zero-sail.exe missing, rename zero-sail.exe.old back to
+zero-sail.exe manually.
 
   --check            Print the current and latest versions plus asset
                      names, then exit. Exit code 0 = up to date,
@@ -999,6 +1140,78 @@ mod tests {
         assert_eq!(extract_zip_entry(&zip, "zero-sail.exe").unwrap(), payload);
     }
 
+    /// Deflated zip whose headers claim `claimed_uncomp` inflated bytes
+    /// for `payload` (which may lie in either direction).
+    fn deflated_zip(payload: &[u8], claimed_uncomp: u32) -> Vec<u8> {
+        let mut enc =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut enc, payload).unwrap();
+        let compressed = enc.finish().unwrap();
+        let mut zip = stored_zip("zero-sail.exe", &compressed);
+        let cd_offset =
+            u32::from_le_bytes(zip[zip.len() - 6..zip.len() - 2].try_into().unwrap()) as usize;
+        for at in [8usize, cd_offset + 10] {
+            zip[at..at + 2].copy_from_slice(&8u16.to_le_bytes());
+        }
+        for at in [18usize, cd_offset + 20] {
+            zip[at..at + 4].copy_from_slice(&(compressed.len() as u32).to_le_bytes());
+        }
+        for at in [22usize, cd_offset + 24] {
+            zip[at..at + 4].copy_from_slice(&claimed_uncomp.to_le_bytes());
+        }
+        zip
+    }
+
+    fn patch_central_uncomp(zip: &mut [u8], uncomp: u32) {
+        let cd_offset =
+            u32::from_le_bytes(zip[zip.len() - 6..zip.len() - 2].try_into().unwrap()) as usize;
+        zip[cd_offset + 24..cd_offset + 28].copy_from_slice(&uncomp.to_le_bytes());
+    }
+
+    #[test]
+    fn zip_entry_rejects_implausible_and_over_cap_sizes() {
+        // The zip64 sentinel and zero no longer skip the length check.
+        let mut zip = stored_zip("zero-sail.exe", b"MZ-data");
+        patch_central_uncomp(&mut zip, u32::MAX);
+        let err = extract_zip_entry(&zip, "zero-sail.exe").unwrap_err();
+        assert!(err.contains("implausible"), "{err}");
+        let mut zip = stored_zip("zero-sail.exe", b"MZ-data");
+        patch_central_uncomp(&mut zip, 0);
+        let err = extract_zip_entry(&zip, "zero-sail.exe").unwrap_err();
+        assert!(err.contains("implausible"), "{err}");
+
+        // Honest header over the cap: refused before allocating.
+        let zip = deflated_zip(&vec![b'a'; 1000], 1000);
+        let err = extract_zip_entry_capped(&zip, "zero-sail.exe", 16).unwrap_err();
+        assert!(err.contains("exceeds the 16-byte limit"), "{err}");
+
+        // Lying header (claims 4, inflates to 1000): capped during
+        // decode, then the unconditional exact-length check fires.
+        let zip = deflated_zip(&vec![b'a'; 1000], 4);
+        let err = extract_zip_entry(&zip, "zero-sail.exe").unwrap_err();
+        assert!(err.contains("expected 4"), "{err}");
+
+        // And an honest entry still extracts exactly.
+        let zip = deflated_zip(b"MZ-honest", 9);
+        assert_eq!(
+            extract_zip_entry(&zip, "zero-sail.exe").unwrap(),
+            b"MZ-honest"
+        );
+    }
+
+    #[test]
+    fn asset_download_limit_bounds() {
+        assert_eq!(asset_download_limit(0).unwrap(), MAX_ASSET_UNKNOWN_BYTES);
+        assert_eq!(asset_download_limit(123).unwrap(), 123);
+        assert_eq!(
+            asset_download_limit(MAX_ASSET_BYTES).unwrap(),
+            MAX_ASSET_BYTES
+        );
+        let err = asset_download_limit(MAX_ASSET_BYTES + 1).unwrap_err();
+        assert!(err.contains("exceeds the"), "{err}");
+        assert!(err.contains(&MAX_ASSET_BYTES.to_string()), "{err}");
+    }
+
     #[test]
     fn swap_plan_renames_install_and_places_new_exe() {
         let dir = std::env::temp_dir().join(format!(
@@ -1023,6 +1236,90 @@ mod tests {
         plan.apply().unwrap();
         assert_eq!(std::fs::read(&install).unwrap(), b"newer exe");
         assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"new exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn swap_scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-swap-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn swap_plan_recovers_backup_when_install_missing_then_swaps() {
+        // Interrupted earlier swap: install gone, .old backup present,
+        // new exe staged. apply() must restore the backup first and
+        // then complete the swap (final = new, backup = old again).
+        let dir = swap_scratch("recover");
+        let install = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(dir.join("zero-sail.exe.old"), b"old exe").unwrap();
+        std::fs::write(&staged, b"new exe").unwrap();
+        let plan = SwapPlan::new(&install, &staged);
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"new exe");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old exe");
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_recover_backup_is_noop_when_both_present() {
+        // Normal post-update state: install and .old both exist and
+        // recovery must not touch either.
+        let dir = swap_scratch("recover-noop");
+        let install = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&install, b"current exe").unwrap();
+        std::fs::write(dir.join("zero-sail.exe.old"), b"previous exe").unwrap();
+        std::fs::write(&staged, b"new exe").unwrap();
+        let plan = SwapPlan::new(&install, &staged);
+        plan.recover_backup().unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"current exe");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"previous exe");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_missing_install_error_names_manual_restore() {
+        // Nothing to recover: the error must tell the user how to
+        // restore by hand instead of a bare "missing".
+        let dir = swap_scratch("recover-none");
+        let install = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&staged, b"new exe").unwrap();
+        let plan = SwapPlan::new(&install, &staged);
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("is missing"), "{err}");
+        assert!(err.contains("rename"), "{err}");
+        assert!(err.contains("manually"), "{err}");
+        assert!(err.contains("zero-sail.exe.old"), "{err}");
+        assert!(!install.exists());
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_stale_backup_dir_fails_without_touching_install() {
+        // A stale `.old` that cannot be removed aborts the swap with
+        // both the installed and staged exes untouched.
+        let dir = swap_scratch("stale-dir");
+        let install = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&install, b"old exe").unwrap();
+        std::fs::write(&staged, b"new exe").unwrap();
+        std::fs::create_dir(dir.join("zero-sail.exe.old")).unwrap();
+        let plan = SwapPlan::new(&install, &staged);
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("stale backup"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"old exe");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new exe");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

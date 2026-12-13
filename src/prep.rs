@@ -39,7 +39,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
@@ -303,6 +303,96 @@ fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Hard caps for prep transfers and decompression (P2-02): a hostile or
+/// broken server/mirror must never be able to fill the disk or memory
+/// without bound. The download cap sits above the largest pinned ISO
+/// (2.43 GB); the gzip caps bound APK/APKINDEX decompression while it
+/// streams, before the bytes are trusted.
+const MAX_PREP_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_FETCH_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_GZIP_MEMBER_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_GZIP_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
+fn backup_path(dest: &Path) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut os = dest.as_os_str().to_owned();
+    os.push(format!(".bak-{}-{nanos}", std::process::id()));
+    PathBuf::from(os)
+}
+
+/// Replace `dest` with the staged file `part` without ever deleting a
+/// good `dest` first (P2-11): when `dest` exists it is renamed aside to
+/// a unique backup name, `part` takes its place, and the backup is
+/// removed only after the new file is in place. If placing `part`
+/// fails, the backup is renamed back and the error says so only when
+/// that restore actually succeeded.
+fn replace_via_backup(part: &Path, dest: &Path) -> Result<(), String> {
+    if !dest.exists() {
+        return fs::rename(part, dest)
+            .map_err(|e| format!("cannot move {} -> {}: {e}", part.display(), dest.display()));
+    }
+    let backup = backup_path(dest);
+    fs::rename(dest, &backup).map_err(|e| {
+        format!(
+            "cannot set aside {} -> {}: {e}",
+            dest.display(),
+            backup.display()
+        )
+    })?;
+    match fs::rename(part, dest) {
+        Ok(()) => {
+            let _ = fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(e) => match fs::rename(&backup, dest) {
+            Ok(()) => Err(format!(
+                "cannot move {} -> {}: {e}; the original {} was restored \
+                 (its backup was renamed back)",
+                part.display(),
+                dest.display(),
+                dest.display()
+            )),
+            Err(restore_e) => Err(format!(
+                "cannot move {} -> {}: {e}; restoring the original from {} \
+                 also failed ({restore_e}); rename {} to {} manually",
+                part.display(),
+                dest.display(),
+                backup.display(),
+                backup.display(),
+                dest.display()
+            )),
+        },
+    }
+}
+
+fn ensure_within_cap(len: u64, cap: u64, what: &str) -> Result<(), String> {
+    if len > cap {
+        Err(format!(
+            "{what} exceeds the {cap}-byte limit ({len} bytes read); \
+             refusing to continue"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Read `reader` to the end, hard-failing as soon as more than `cap`
+/// bytes arrive (reads at most `cap + 1`, so the cap breach itself is
+/// detected without ever buffering an unbounded stream).
+fn read_capped<R: Read>(mut reader: R, cap: u64, what: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    reader
+        .by_ref()
+        .take(cap.saturating_add(1))
+        .read_to_end(&mut out)
+        .map_err(|e| format!("{what}: read failed: {e}"))?;
+    ensure_within_cap(out.len() as u64, cap, what)?;
+    Ok(out)
+}
+
 /// Idempotent cache rule shared by the ISO and the Houdini sfs: reuse
 /// `dest` when it already has `expected_size` bytes; `--force` or a size
 /// mismatch re-downloads. The new bytes go to `dest.part`; after the
@@ -359,13 +449,9 @@ where
         let _ = fs::remove_file(&part);
         return Err(e);
     }
-    fs::rename(&part, dest).map_err(|e| {
+    replace_via_backup(&part, dest).map_err(|e| {
         let _ = fs::remove_file(&part);
-        format!(
-            "cannot move {} -> {}: {e} (is the ISO in use by QEMU?)",
-            part.display(),
-            dest.display()
-        )
+        format!("{e} (is the ISO in use by QEMU?)")
     })?;
     Ok(false)
 }
@@ -429,9 +515,10 @@ fn download_with(
         if n == 0 {
             break;
         }
+        done += n as u64;
+        ensure_within_cap(done, MAX_PREP_DOWNLOAD_BYTES, &format!("download {url}"))?;
         out.write_all(&buf[..n])
             .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
-        done += n as u64;
         if done >= next_report {
             println!("  {} MB", done / 1_000_000);
             next_report += 100 * 1000 * 1000;
@@ -455,11 +542,10 @@ fn download_staged(url: &str, dest: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&part);
         return Err(format!("download wrote no data for {url}"));
     }
-    // Windows rename does not replace an existing file.
-    let _ = fs::remove_file(dest);
-    fs::rename(&part, dest).map_err(|e| {
+    // Swap via backup-rename, never delete-then-rename: a failed
+    // rename restores the previously-good dest (P2-11).
+    replace_via_backup(&part, dest).inspect_err(|_| {
         let _ = fs::remove_file(&part);
-        format!("rename {} -> {}: {e}", part.display(), dest.display())
     })
 }
 
@@ -474,9 +560,9 @@ pub fn download_cached(url: &str, dest: &Path, force: bool) -> Result<PathBuf, S
             }
         }
     }
-    if force && dest.exists() {
-        let _ = fs::remove_file(dest);
-    }
+    // `--force` re-downloads into the .part stage; the good cache file
+    // is only replaced once the new download verifies non-empty
+    // (`download_staged` swaps via backup-rename, P2-11).
     println!("downloading {url} -> {}", dest.display());
     download_staged(url, dest)?;
     let len = file_len(dest).unwrap_or(0);
@@ -494,10 +580,7 @@ fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !resp.status().is_success() {
         return Err(format!("fetch {url} failed: HTTP {}", resp.status()));
     }
-    let mut out = Vec::new();
-    resp.read_to_end(&mut out)
-        .map_err(|e| format!("fetch {url} read failed: {e}"))?;
-    Ok(out)
+    read_capped(&mut resp, MAX_FETCH_BYTES, &format!("fetch {url}"))
 }
 
 /// Fetch and parse `APKINDEX.tar.gz` from an Alpine repo into index text.
@@ -505,7 +588,7 @@ pub fn fetch_apkindex(repo: &str) -> Result<String, String> {
     let url = format!("{repo}/APKINDEX.tar.gz");
     println!("fetching Alpine APKINDEX from {url} ...");
     let data = fetch_bytes(&url)?;
-    for chunk in gzip_members(&data) {
+    for chunk in gzip_members(&data)? {
         for m in tar_members(&chunk) {
             if m.name == "APKINDEX" && !m.symlink {
                 return Ok(String::from_utf8_lossy(&m.data).into_owned());
@@ -513,6 +596,20 @@ pub fn fetch_apkindex(repo: &str) -> Result<String, String> {
         }
     }
     Err("APKINDEX not found in APKINDEX.tar.gz".to_string())
+}
+
+/// Hard integrity check for a fetched APK against its APKINDEX size
+/// (P2-02): when the index pins a size, a mismatch is fatal — the same
+/// strict contract as `reuse_or_download` — never a warning. A size of
+/// 0 means the index did not pin one and the check is skipped.
+fn check_apk_len(name: &str, actual: u64, expected: u64) -> Result<(), String> {
+    if expected > 0 && actual != expected {
+        return Err(format!(
+            "apk size {actual} != APKINDEX size {expected} for {name}; \
+             refusing to continue (re-run with --force to re-download)"
+        ));
+    }
+    Ok(())
 }
 
 /// Per-run prep context: cache dir, force flag, memoized APKINDEX (the
@@ -551,9 +648,7 @@ impl PrepCtx {
             self.force,
         )?;
         let actual = file_len(&path).unwrap_or(0);
-        if size > 0 && actual != size {
-            println!("WARNING: apk size {actual} != APKINDEX size {size}");
-        }
+        check_apk_len(name, actual, size)?;
         Ok(path)
     }
 }
@@ -687,6 +782,26 @@ fn iso_root(iso: &Path) -> Result<IsoEntry, String> {
     })
 }
 
+/// Checked `[start, end)` byte range of one ISO file extent against
+/// the ISO length (P2-12): both the sector multiply and the end offset
+/// are overflow-checked, and any range reaching past the end of the
+/// image is refused before anything is read or written.
+fn iso_extent_range(extent: u64, size: u64, iso_len: u64) -> Result<(u64, u64), String> {
+    let start = extent.checked_mul(ISO_SECTOR).ok_or_else(|| {
+        format!("ISO extent {extent} sectors overflows (sector size {ISO_SECTOR})")
+    })?;
+    let end = start
+        .checked_add(size)
+        .ok_or_else(|| format!("ISO extent at byte {start} with size {size} overflows"))?;
+    if end > iso_len {
+        return Err(format!(
+            "ISO extent {start}..{end} (extent {extent} sectors, size {size}) \
+             lies outside the ISO ({iso_len} bytes)"
+        ));
+    }
+    Ok((start, end))
+}
+
 /// Extract `names` (matched case-insensitively) from the ISO root into
 /// `out_dir`, using the requested spelling for the destination file
 /// (`kernel`, `initrd.img`) like the `tar -xf <iso> kernel initrd.img`
@@ -730,20 +845,39 @@ pub(crate) fn extract_iso_files(iso: &Path, out_dir: &Path, names: &[&str]) -> R
                 )
             })?;
         let dest = out_dir.join(want);
-        f.seek(SeekFrom::Start(entry.extent * ISO_SECTOR))
-            .map_err(|e| format!("ISO seek failed: {e}"))?;
-        let mut out =
-            File::create(&dest).map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
-        let mut remaining = entry.size;
-        let mut buf = vec![0u8; 1024 * 1024];
-        while remaining > 0 {
-            let take = remaining.min(buf.len() as u64) as usize;
-            f.read_exact(&mut buf[..take])
-                .map_err(|e| format!("cannot read {want} from ISO: {e}"))?;
-            out.write_all(&buf[..take])
-                .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
-            remaining -= take as u64;
+        // Bounds-check the extent against the ISO length before
+        // touching dest (P2-12), then stage into `<dest>.part` and swap
+        // in via backup-rename so a failed extraction never truncates
+        // a good kernel/initrd already in place.
+        let (start, _end) = iso_extent_range(entry.extent, entry.size, iso_len)
+            .map_err(|e| format!("{want}: {e}"))?;
+        let part = part_path(&dest);
+        let extracted = (|| -> Result<(), String> {
+            f.seek(SeekFrom::Start(start))
+                .map_err(|e| format!("ISO seek failed: {e}"))?;
+            let mut out = File::create(&part)
+                .map_err(|e| format!("cannot create {}: {e}", part.display()))?;
+            let mut remaining = entry.size;
+            let mut buf = vec![0u8; 1024 * 1024];
+            while remaining > 0 {
+                let take = remaining.min(buf.len() as u64) as usize;
+                f.read_exact(&mut buf[..take])
+                    .map_err(|e| format!("cannot read {want} from ISO: {e}"))?;
+                out.write_all(&buf[..take])
+                    .map_err(|e| format!("cannot write {}: {e}", part.display()))?;
+                remaining -= take as u64;
+            }
+            out.flush()
+                .map_err(|e| format!("cannot write {}: {e}", part.display()))?;
+            Ok(())
+        })();
+        if let Err(e) = extracted {
+            let _ = fs::remove_file(&part);
+            return Err(e);
         }
+        replace_via_backup(&part, &dest).inspect_err(|_| {
+            let _ = fs::remove_file(&part);
+        })?;
     }
     Ok(())
 }
@@ -830,32 +964,63 @@ pub fn tar_members(data: &[u8]) -> Vec<TarMember> {
 /// Decompress every concatenated gzip member (an .apk is signature +
 /// control + data gzip'd tars back to back, so a plain single-member
 /// decoder only sees the first).
-pub fn gzip_members(data: &[u8]) -> Vec<Vec<u8>> {
+///
+/// Hard caps (P2-02): decoding stops with an error the moment a member
+/// exceeds `MAX_GZIP_MEMBER_BYTES` or the running total exceeds
+/// `MAX_GZIP_TOTAL_BYTES`, and a decode error or malformed trailing
+/// data is a hard error — partial results are never silently returned.
+pub fn gzip_members(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    gzip_members_capped(data, MAX_GZIP_MEMBER_BYTES, MAX_GZIP_TOTAL_BYTES)
+}
+
+fn gzip_members_capped(
+    data: &[u8],
+    per_member_cap: u64,
+    total_cap: u64,
+) -> Result<Vec<Vec<u8>>, String> {
     let mut out = Vec::new();
+    let mut total: u64 = 0;
     let mut rest = data;
     while !rest.is_empty() {
         let mut decoder = flate2::bufread::GzDecoder::new(rest);
+        // Bytes this member may still produce under both caps; counted
+        // as the decoder streams, before the data is trusted.
+        let allowance = per_member_cap.min(total_cap.saturating_sub(total));
         let mut chunk = Vec::new();
-        if decoder.read_to_end(&mut chunk).is_err() {
-            break;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = decoder
+                .read(&mut buf)
+                .map_err(|e| format!("gzip decompression failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            chunk.extend_from_slice(&buf[..n]);
+            if chunk.len() as u64 > allowance {
+                return Err(format!(
+                    "gzip member exceeds the size caps \
+                     (per-member cap {per_member_cap} bytes, total cap {total_cap} bytes)"
+                ));
+            }
         }
         let leftover = decoder.into_inner();
         if leftover.len() >= rest.len() {
-            break; // no progress: malformed data
+            return Err("gzip: malformed data (decoder made no progress)".to_string());
         }
+        total += chunk.len() as u64;
         out.push(chunk);
         rest = leftover;
     }
-    out
+    Ok(out)
 }
 
 /// Every regular-file/symlink member of an .apk, across all gzip members.
-pub fn apk_members(data: &[u8]) -> Vec<TarMember> {
+pub fn apk_members(data: &[u8]) -> Result<Vec<TarMember>, String> {
     let mut out = Vec::new();
-    for chunk in gzip_members(data) {
+    for chunk in gzip_members(data)? {
         out.extend(tar_members(&chunk));
     }
-    out
+    Ok(out)
 }
 
 /// One newc ('070701') cpio entry, mtime=0, uid/gid=0 (deterministic
@@ -1043,7 +1208,7 @@ pub fn extract_apk(apk: &Path, kernel_out: &Path, config_out: &Path) -> Result<V
     let data = fs::read(apk).map_err(|e| format!("read {}: {e}", apk.display()))?;
     // apk_members owns a decompressed copy of every member; drop the
     // compressed APK buffer before processing them (peak = 2x APK, not 3x).
-    let members = apk_members(&data);
+    let members = apk_members(&data)?;
     drop(data);
     let mut found_kernel = false;
     let mut found_config = false;
@@ -1076,12 +1241,12 @@ pub fn extract_apk(apk: &Path, kernel_out: &Path, config_out: &Path) -> Result<V
 }
 
 fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut decoder = flate2::read::GzDecoder::new(data);
-    let mut out = Vec::new();
-    decoder
-        .read_to_end(&mut out)
-        .map_err(|e| format!("gunzip: {e}"))?;
-    Ok(out)
+    gunzip_capped(data, MAX_GZIP_MEMBER_BYTES)
+}
+
+fn gunzip_capped(data: &[u8], cap: u64) -> Result<Vec<u8>, String> {
+    let decoder = flate2::read::GzDecoder::new(data);
+    read_capped(decoder, cap, "gunzip")
 }
 
 // ---------------------------------------------------------------------
@@ -1282,7 +1447,7 @@ pub fn run_linux_smoke(force: bool) -> Result<(), String> {
     for (pkg, wanted) in FORMATTER_PLAN {
         let apk = ctx.fetch_apk(pkg)?;
         let data = fs::read(&apk).map_err(|e| format!("read {}: {e}", apk.display()))?;
-        collect_extras(&apk_members(&data), wanted, &mut extras);
+        collect_extras(&apk_members(&data)?, wanted, &mut extras);
     }
     println!("formatter extras: {:?}", extras.keys().collect::<Vec<_>>());
 
@@ -1331,7 +1496,7 @@ pub fn run_strace_guest() -> Result<(), String> {
     for (pkg, prefixes) in STRACE_PLAN {
         let apk = ctx.fetch_apk(pkg)?;
         let data = fs::read(&apk).map_err(|e| format!("read {}: {e}", apk.display()))?;
-        let members = apk_members(&data);
+        let members = apk_members(&data)?;
         for (base, bytes) in collect_members(&members, prefixes) {
             println!("{pkg}: {base} ({} bytes)", bytes.len());
             collected.insert(base, bytes);
@@ -1688,6 +1853,67 @@ mod tests {
     }
 
     #[test]
+    fn replace_via_backup_swaps_and_restores_on_failure() {
+        let dir = scratch_dir("replace-backup");
+        let dest = dir.join("file.bin");
+        let part = part_path(&dest);
+        let bak_leftovers = |dir: &Path| -> Vec<String> {
+            fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| {
+                    let name = e.unwrap().file_name().to_string_lossy().into_owned();
+                    name.contains(".bak-").then_some(name)
+                })
+                .collect()
+        };
+
+        // No dest yet: plain rename into place.
+        fs::write(&part, b"new").unwrap();
+        replace_via_backup(&part, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert!(bak_leftovers(&dir).is_empty());
+
+        // Existing dest: swapped, backup removed, no leftovers.
+        fs::write(&part, b"newer").unwrap();
+        replace_via_backup(&part, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"newer");
+        assert!(!part.exists());
+        assert!(bak_leftovers(&dir).is_empty(), "{:?}", bak_leftovers(&dir));
+
+        // Placing the new file fails (missing part): the error claims a
+        // restore, and the original really is byte-identical with no
+        // backup left behind.
+        let err = replace_via_backup(&part, &dest).unwrap_err();
+        assert!(err.contains("was restored"), "{err}");
+        assert_eq!(fs::read(&dest).unwrap(), b"newer");
+        assert!(bak_leftovers(&dir).is_empty(), "{:?}", bak_leftovers(&dir));
+        remove_scratch(&dir);
+    }
+
+    #[test]
+    fn download_cached_force_against_dead_url_preserves_good_file() {
+        let dir = scratch_dir("force-dead");
+        let dest = dir.join("cached.bin");
+        let good = b"previously-good-cache-bytes";
+        fs::write(&dest, good).unwrap();
+        // Bind then drop a listener to get a (very likely) closed port.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let url = format!("http://127.0.0.1:{port}/file.bin");
+        let err = download_cached(&url, &dest, true).unwrap_err();
+        assert!(err.contains("download") || err.contains("fetch"), "{err}");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            good,
+            "--force must not delete the good file before the download lands"
+        );
+        assert!(!part_path(&dest).exists());
+        remove_scratch(&dir);
+    }
+
+    #[test]
     fn short_download_is_hard_error_and_installs_nothing() {
         // Houdini parity: a size mismatch is fatal and the short file
         // must not land in place (no warn-and-continue).
@@ -1988,6 +2214,60 @@ mod tests {
     }
 
     #[test]
+    fn iso_extent_range_checks_overflow_and_eof() {
+        let iso_len = 32 * ISO_SECTOR;
+        // Exact fit and interior ranges pass.
+        assert_eq!(
+            iso_extent_range(21, 12, iso_len),
+            Ok((21 * ISO_SECTOR, 21 * ISO_SECTOR + 12))
+        );
+        assert_eq!(
+            iso_extent_range(31, ISO_SECTOR, iso_len),
+            Ok((31 * ISO_SECTOR, iso_len))
+        );
+        assert_eq!(iso_extent_range(32, 0, iso_len), Ok((iso_len, iso_len)));
+        // Sector multiply overflow.
+        let err = iso_extent_range(u64::MAX, 0, iso_len).unwrap_err();
+        assert!(err.contains("overflows"), "{err}");
+        // Start is representable but start+size wraps.
+        let err = iso_extent_range(u64::MAX / ISO_SECTOR, u64::MAX, u64::MAX).unwrap_err();
+        assert!(err.contains("overflows"), "{err}");
+        // One byte past EOF, and an extent far beyond the image.
+        let err = iso_extent_range(31, ISO_SECTOR + 1, iso_len).unwrap_err();
+        assert!(err.contains("outside the ISO"), "{err}");
+        let err = iso_extent_range(9999, 1, iso_len).unwrap_err();
+        assert!(err.contains("outside the ISO"), "{err}");
+        // Empty ISO: only the zero range at 0 fits.
+        assert_eq!(iso_extent_range(0, 0, 0), Ok((0, 0)));
+        assert!(iso_extent_range(0, 1, 0).is_err());
+    }
+
+    #[test]
+    fn bogus_iso_extent_preserves_good_kernel() {
+        let dir = scratch_dir("iso-bogus-extent");
+        let iso = synthetic_iso(&dir, &[("KERNEL", 21, b"kernel-bytes")]);
+        let out = dir.join("out");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("kernel"), b"good kernel").unwrap();
+        // Inflate the KERNEL record's size far past the end of the ISO.
+        // Root dir at sector 20; records: self + parent (34 bytes each),
+        // then KERNEL;1 (42 bytes) — size field at record offset +10.
+        let mut img = fs::read(&iso).unwrap();
+        let rec = (20 * ISO_SECTOR) as usize + 68;
+        img[rec + 10..rec + 14].copy_from_slice(&1_000_000u32.to_le_bytes());
+        fs::write(&iso, &img).unwrap();
+        let err = extract_iso_files(&iso, &out, &["kernel"]).unwrap_err();
+        assert!(err.contains("outside the ISO"), "{err}");
+        assert_eq!(
+            fs::read(out.join("kernel")).unwrap(),
+            b"good kernel",
+            "a bogus extent must never truncate the good dest"
+        );
+        assert!(!part_path(&out.join("kernel")).exists());
+        remove_scratch(&dir);
+    }
+
+    #[test]
     fn non_iso_input_fails_cleanly() {
         let dir = scratch_dir("not-iso");
         let bogus = dir.join("bogus.iso");
@@ -2068,13 +2348,84 @@ mod tests {
         let t2 = make_tar(&[("b", 0o644, b"second", None)]);
         let mut apk = gzip(&t1);
         apk.extend_from_slice(&gzip(&t2));
-        let members = gzip_members(&apk);
+        let members = gzip_members(&apk).unwrap();
         assert_eq!(members.len(), 2);
         assert_eq!(members[0], t1);
         assert_eq!(members[1], t2);
         // And the combined APK view sees both files.
-        let names: Vec<String> = apk_members(&apk).into_iter().map(|m| m.name).collect();
+        let names: Vec<String> = apk_members(&apk)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
         assert_eq!(names, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn gzip_caps_reject_bombs_and_total_overflow() {
+        // Highly repetitive payload: tiny compressed, ~1 MiB inflated.
+        let bomb = gzip(&vec![0u8; 1_000_000]);
+        assert!(
+            bomb.len() < 10_000,
+            "fixture must stay a bomb: {}",
+            bomb.len()
+        );
+        let err = gzip_members_capped(&bomb, 1024, 4096).unwrap_err();
+        assert!(err.contains("per-member cap 1024"), "{err}");
+        // Under the real caps the same payload decompresses fine.
+        let members = gzip_members(&bomb).unwrap();
+        assert_eq!(members[0].len(), 1_000_000);
+
+        // Two members that each fit the per-member cap but not the total.
+        let mut two = gzip(&vec![b'a'; 600]);
+        two.extend_from_slice(&gzip(&vec![b'b'; 600]));
+        let err = gzip_members_capped(&two, 1024, 1024).unwrap_err();
+        assert!(err.contains("total cap 1024"), "{err}");
+        // ... and the same bytes pass with a sufficient total cap.
+        assert_eq!(gzip_members_capped(&two, 1024, 4096).unwrap().len(), 2);
+
+        // Malformed trailing data is a hard error, not a silent partial.
+        let mut trailing = gzip(b"hello");
+        trailing.extend_from_slice(b"not-a-gzip-member");
+        assert!(gzip_members(&trailing).is_err());
+        // Pure garbage and empty input.
+        assert!(gzip_members(b"garbage").is_err());
+        assert_eq!(gzip_members(b"").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn capped_readers_reject_oversized_streams() {
+        use std::io::Cursor;
+        // Exactly at the cap passes; one byte over fails naming the cap.
+        assert_eq!(
+            read_capped(Cursor::new(vec![1u8; 16]), 16, "t")
+                .unwrap()
+                .len(),
+            16
+        );
+        let err = read_capped(Cursor::new(vec![1u8; 17]), 16, "t").unwrap_err();
+        assert!(err.contains("16-byte limit"), "{err}");
+        // Stream counter helper: boundary table.
+        assert!(ensure_within_cap(16, 16, "t").is_ok());
+        assert!(ensure_within_cap(17, 16, "t").is_err());
+        assert!(ensure_within_cap(0, 0, "t").is_ok());
+        // gunzip honours its cap the same way.
+        let gz = gzip(&vec![7u8; 1000]);
+        assert!(gunzip_capped(&gz, 16).is_err());
+        assert_eq!(gunzip_capped(&gz, 1000).unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn apk_len_check_is_hard_on_mismatch() {
+        assert!(check_apk_len("linux-virt", 100, 100).is_ok());
+        assert!(
+            check_apk_len("linux-virt", 100, 0).is_ok(),
+            "unpinned size skips"
+        );
+        let err = check_apk_len("linux-virt", 99, 100).unwrap_err();
+        assert!(err.contains("99 != APKINDEX size 100"), "{err}");
+        assert!(err.contains("refusing to continue"), "{err}");
+        assert!(check_apk_len("busybox", 101, 100).is_err());
     }
 
     #[test]
