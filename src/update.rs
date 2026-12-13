@@ -48,6 +48,12 @@ use crate::signing::{self, SignatureOutcome};
 /// GitHub repository the launcher updates from.
 pub const DEFAULT_REPO: &str = "redivonaut/zero-sail";
 
+/// The legacy shipped exe name.
+pub const LEGACY_EXE_NAME: &str = "zero-sail.exe";
+
+/// The canonical exe name new releases ship beside the legacy one.
+pub const CANONICAL_EXE_NAME: &str = "zerosail.exe";
+
 /// The version this exe was built as (`Cargo.toml`).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -575,16 +581,17 @@ pub(crate) fn perform_update_with_pins(
     let sums_text = String::from_utf8_lossy(&sums);
     let expected = expected_sha256(&sums_text, &zip_asset.name)?;
     verify_sha256(&zip, &expected)?;
-    let exe = extract_zip_entry(&zip, "zero-sail.exe")?;
+    let (exe, entry_name) = extract_preferred(&zip, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME])?;
     if !exe.starts_with(b"MZ") {
-        return Err("the extracted zero-sail.exe is not a Windows PE (no MZ header)".to_string());
+        return Err(format!("the extracted {entry_name} is not a Windows PE (no MZ header)"));
     }
+    let target_exe = resolve_target_exe(install_exe, entry_name);
 
     // Stage with `create_new` under a pid+nanos name (never follow a
     // pre-planted file/symlink at a predictable path) and sync before
     // the swap, so a crash right after the rename cannot leave a
     // zero-filled exe at the install path (P2-09 hardening).
-    let mut staged = staging_path(install_exe);
+    let mut staged = staging_path(&target_exe);
     let mut attempts = 0u32;
     let write_result = loop {
         attempts += 1;
@@ -599,7 +606,7 @@ pub(crate) fn perform_update_with_pins(
                     .map_err(|e| format!("cannot stage the new exe at {}: {e}", staged.display()));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 3 => {
-                staged = staging_path(install_exe);
+                staged = staging_path(&target_exe);
             }
             Err(e) => {
                 break Err(format!(
@@ -613,7 +620,7 @@ pub(crate) fn perform_update_with_pins(
         let _ = std::fs::remove_file(&staged);
         return Err(e);
     }
-    let plan = SwapPlan::new(install_exe, staged);
+    let plan = SwapPlan::with_target(install_exe, &target_exe, staged, Some(sha256_hex(&exe)));
     match plan.apply() {
         Ok(()) => Ok(UpdateResult::Updated {
             from: report.current,
@@ -641,6 +648,33 @@ fn staging_path(install_exe: &Path) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     install_exe.with_file_name(format!("{name}.new-{}-{nanos}", std::process::id()))
+}
+
+/// Resolve where the extracted entry must land (spec §2.2): only the
+/// known pair (`zero-sail.exe` / `zerosail.exe`, ASCII
+/// case-insensitive on the file name) may rename, and only to the
+/// other member of the pair. Every other case — same name, custom
+/// running name, unknown entry, or no file name — returns
+/// `install_exe` verbatim, preserving today's path-preserving
+/// behaviour and its on-disk casing.
+fn resolve_target_exe(install_exe: &Path, entry_name: &str) -> PathBuf {
+    let Some(file_name) = install_exe.file_name() else {
+        return install_exe.to_path_buf();
+    };
+    let running = file_name.to_string_lossy();
+    let known = |name: &str| {
+        name.eq_ignore_ascii_case(LEGACY_EXE_NAME)
+            || name.eq_ignore_ascii_case(CANONICAL_EXE_NAME)
+    };
+    if !known(&running) || !known(entry_name) || running.eq_ignore_ascii_case(entry_name) {
+        return install_exe.to_path_buf();
+    }
+    let sibling = if entry_name.eq_ignore_ascii_case(CANONICAL_EXE_NAME) {
+        CANONICAL_EXE_NAME
+    } else {
+        LEGACY_EXE_NAME
+    };
+    install_exe.with_file_name(sibling)
 }
 
 /// The running exe's path (the install target in real runs).
@@ -721,6 +755,21 @@ const SIG_EOCD: &[u8] = &[0x50, 0x4b, 0x05, 0x06];
 const SIG_CENTRAL: &[u8] = &[0x50, 0x4b, 0x01, 0x02];
 const SIG_LOCAL: &[u8] = &[0x50, 0x4b, 0x03, 0x04];
 
+/// Internal extraction outcome: `NotFound` is distinguished from every
+/// other failure so `extract_preferred` can fall through to the next
+/// preference on absence only — never on a present-but-invalid entry,
+/// and never by string-matching the error text.
+enum ExtractOutcome {
+    NotFound,
+    Other(String),
+}
+
+impl From<String> for ExtractOutcome {
+    fn from(msg: String) -> Self {
+        ExtractOutcome::Other(msg)
+    }
+}
+
 /// Extract one file from a zip archive by basename (`zero-sail.exe`).
 /// Stored and deflated entries are supported; zip64 is rejected with a
 /// clear error (a ~1 MB launcher exe never needs it). The target
@@ -731,10 +780,23 @@ pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
 }
 
 fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Result<Vec<u8>, String> {
+    match extract_zip_entry_capped_outcome(zip, wanted, entry_cap) {
+        Ok(bytes) => Ok(bytes),
+        Err(ExtractOutcome::NotFound) => Err(format!("zip: {wanted} not found in the archive")),
+        Err(ExtractOutcome::Other(msg)) => Err(msg),
+    }
+}
+
+fn extract_zip_entry_capped_outcome(
+    zip: &[u8],
+    wanted: &str,
+    entry_cap: usize,
+) -> Result<Vec<u8>, ExtractOutcome> {
+    let fail = |msg: String| ExtractOutcome::Other(msg);
     // End of central directory: signature PK\x05\x06, scanned from the
     // end (it may be followed by up to 64 KiB of comment).
     if zip.len() < 22 {
-        return Err("zip: archive too short".to_string());
+        return Err(fail("zip: archive too short".to_string()));
     }
     let first = zip.len().saturating_sub(22 + 0xFFFF);
     let eocd = (first..=zip.len() - 22)
@@ -747,7 +809,7 @@ fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Resul
     let mut at = cd_offset;
     for _ in 0..count {
         if zip.get(at..at + 4) != Some(SIG_CENTRAL) {
-            return Err("zip: bad central-directory entry".to_string());
+            return Err(fail("zip: bad central-directory entry".to_string()));
         }
         let method = u16_at(zip, at + 10)?;
         let comp_size = u32_at(zip, at + 20)? as usize;
@@ -767,21 +829,21 @@ fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Resul
             // and any claim above the cap must fail before it can
             // drive an allocation (`Vec::with_capacity` trusts it).
             if uncomp_size == 0 || uncomp_size == u32::MAX as usize {
-                return Err(format!(
+                return Err(fail(format!(
                     "zip: {wanted} has an implausible uncompressed size {uncomp_size}"
-                ));
+                )));
             }
             if uncomp_size > entry_cap {
-                return Err(format!(
+                return Err(fail(format!(
                     "zip: {wanted} uncompressed size {uncomp_size} \
                      exceeds the {entry_cap}-byte limit"
-                ));
+                )));
             }
             if comp_size == u32::MAX as usize || local_offset == u32::MAX as usize {
-                return Err("zip: zip64 entries are not supported".to_string());
+                return Err(fail("zip: zip64 entries are not supported".to_string()));
             }
             if zip.get(local_offset..local_offset + 4) != Some(SIG_LOCAL) {
-                return Err("zip: bad local file header".to_string());
+                return Err(fail("zip: bad local file header".to_string()));
             }
             let local_name_len = u16_at(zip, local_offset + 26)? as usize;
             let local_extra_len = u16_at(zip, local_offset + 28)? as usize;
@@ -800,78 +862,265 @@ fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Resul
                     flate2::read::DeflateDecoder::new(compressed)
                         .take((uncomp_size as u64).saturating_add(1))
                         .read_to_end(&mut out)
-                        .map_err(|e| format!("zip: deflate failed: {e}"))?;
+                        .map_err(|e| fail(format!("zip: deflate failed: {e}")))?;
                     out
                 }
-                other => return Err(format!("zip: unsupported compression method {other}")),
+                other => return Err(fail(format!("zip: unsupported compression method {other}"))),
             };
             if out.len() != uncomp_size {
-                return Err(format!(
+                return Err(fail(format!(
                     "zip: {} is {} bytes, expected {uncomp_size}",
                     wanted,
                     out.len()
-                ));
+                )));
             }
             return Ok(out);
         }
         at += 46 + name_len + extra_len + comment_len;
     }
-    Err(format!("zip: {wanted} not found in the archive"))
+    Err(ExtractOutcome::NotFound)
+}
+
+/// Extract the first preferred entry that exists in `zip`, returning
+/// its bytes and the preference name that matched (spec §2.3). An
+/// absent entry falls through to the next preference; a
+/// present-but-invalid entry (over cap, truncated, bad deflate) is a
+/// hard error with no fallback.
+fn extract_preferred<'a>(zip: &[u8], prefs: &[&'a str]) -> Result<(Vec<u8>, &'a str), String> {
+    if prefs.is_empty() {
+        return Err("zip: no preferred entry names configured".to_string());
+    }
+    for &wanted in prefs {
+        match extract_zip_entry_capped_outcome(zip, wanted, MAX_ZIP_ENTRY_BYTES) {
+            Ok(bytes) => return Ok((bytes, wanted)),
+            Err(ExtractOutcome::NotFound) => continue,
+            Err(ExtractOutcome::Other(msg)) => return Err(msg),
+        }
+    }
+    Err(format!("zip: {} not found in the archive", prefs.join(" or ")))
 }
 
 // ---------------------------------------------------------------------
 // Exe swap
 // ---------------------------------------------------------------------
 
-/// The swap steps: `install_exe` -> `install_exe.old`, then
-/// `staged_exe` -> `install_exe`. Separate from the update flow so tests
-/// can exercise it on fake files in a temp directory.
+/// The swap steps: `source_exe` -> `backup_exe`, an optional
+/// displaced pre-existing `target_exe` -> `displaced_backup_exe`, then
+/// `staged_exe` -> `target_exe`. For same-name plans `target_exe` is
+/// `source_exe` and the sequence is exactly the historic one.
+/// Separate from the update flow so tests can exercise it on fake
+/// files in a temp directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwapPlan {
-    pub install_exe: PathBuf,
+    pub source_exe: PathBuf,
+    pub target_exe: PathBuf,
     pub staged_exe: PathBuf,
     pub backup_exe: PathBuf,
+    pub displaced_backup_exe: PathBuf,
+    pub staged_sha256: Option<String>,
+}
+
+/// `<path>.old` backup path for `path` (OsString append, as before).
+fn backup_for(path: &Path) -> PathBuf {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".old");
+    PathBuf::from(backup)
+}
+
+/// Outcome of the two independent restores in [`SwapPlan::rollback`]:
+/// each is `Err` only when that restore rename actually failed, with
+/// the io error's message kept for honest reporting.
+struct RollbackOutcome {
+    source: Result<(), String>,
+    displaced: Result<(), String>,
 }
 
 impl SwapPlan {
-    pub fn new(install_exe: impl Into<PathBuf>, staged_exe: impl Into<PathBuf>) -> Self {
-        let install_exe = install_exe.into();
-        let mut backup = install_exe.as_os_str().to_os_string();
-        backup.push(".old");
+    pub fn new(source_exe: impl Into<PathBuf>, staged_exe: impl Into<PathBuf>) -> Self {
+        let source_exe = source_exe.into();
+        Self::with_target(source_exe.clone(), source_exe, staged_exe, None)
+    }
+
+    pub fn with_target(
+        source_exe: impl Into<PathBuf>,
+        target_exe: impl Into<PathBuf>,
+        staged_exe: impl Into<PathBuf>,
+        staged_sha256: Option<String>,
+    ) -> Self {
+        let source_exe = source_exe.into();
+        let target_exe = target_exe.into();
+        let backup_exe = backup_for(&source_exe);
+        let displaced_backup_exe = backup_for(&target_exe);
         Self {
-            install_exe,
+            source_exe,
+            target_exe,
             staged_exe: staged_exe.into(),
-            backup_exe: PathBuf::from(backup),
+            backup_exe,
+            displaced_backup_exe,
+            staged_sha256,
         }
+    }
+
+    fn is_cross_name(&self) -> bool {
+        self.target_exe != self.source_exe
     }
 
     /// One-line description of what will happen (printed by the CLI).
     pub fn describe(&self) -> String {
-        format!(
-            "{} -> {} (backup {})",
-            self.staged_exe.display(),
-            self.install_exe.display(),
-            self.backup_exe.display()
-        )
+        if self.is_cross_name() {
+            format!(
+                "{} -> {} (backup {}, displaced backup {})",
+                self.staged_exe.display(),
+                self.target_exe.display(),
+                self.backup_exe.display(),
+                self.displaced_backup_exe.display()
+            )
+        } else {
+            format!(
+                "{} -> {} (backup {})",
+                self.staged_exe.display(),
+                self.target_exe.display(),
+                self.backup_exe.display()
+            )
+        }
     }
 
-    /// Recover a leftover backup from an interrupted earlier swap
-    /// (P2-09): if the install exe is gone but its `.old` backup is
-    /// still there, rename the backup back before anything else. When
-    /// both exist this is the normal post-update state and nothing
-    /// happens. If the install exe itself is gone, no surviving code
-    /// can run this — the user must rename `.old` manually (see the
-    /// usage text and the missing-install error in `apply`).
+    /// Roll back a partially applied swap: restore the source from
+    /// `backup_exe` first, then (when the target was displaced) the
+    /// target from `displaced_backup_exe`. Both restores are always
+    /// attempted so the caller can report each outcome honestly.
+    fn rollback(
+        &self,
+        rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+        displaced: bool,
+    ) -> RollbackOutcome {
+        let source = rename(&self.backup_exe, &self.source_exe).map_err(|e| e.to_string());
+        let displaced_result = if displaced {
+            rename(&self.displaced_backup_exe, &self.target_exe)
+                .map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        };
+        RollbackOutcome { source, displaced: displaced_result }
+    }
+
+    /// The `; ...` segment of an error message reporting what the
+    /// rollback in [`SwapPlan::rollback`] actually achieved, naming
+    /// each failed restore for manual renaming, source first.
+    fn rollback_message(&self, outcome: &RollbackOutcome, displaced: bool) -> String {
+        let mut msg = String::new();
+        match &outcome.source {
+            Ok(()) => {
+                msg.push_str(&format!(
+                    "; the original exe was restored from {}",
+                    self.backup_exe.display()
+                ));
+            }
+            Err(restore_err) => {
+                msg.push_str(&format!(
+                    "; restoring the original from {} also failed ({restore_err}); \
+                     rename {} to {} manually",
+                    self.backup_exe.display(),
+                    self.backup_exe.display(),
+                    self.source_exe.display()
+                ));
+            }
+        }
+        if displaced {
+            match &outcome.displaced {
+                Ok(()) => {
+                    if outcome.source.is_ok() {
+                        msg.push_str(&format!(
+                            " and the displaced target was restored from {}",
+                            self.displaced_backup_exe.display()
+                        ));
+                    } else {
+                        msg.push_str(&format!(
+                            "; the displaced target was restored from {}",
+                            self.displaced_backup_exe.display()
+                        ));
+                    }
+                }
+                Err(restore_err) => {
+                    msg.push_str(&format!(
+                        "; restoring the displaced target from {} also failed ({restore_err}); \
+                         rename {} to {} manually",
+                        self.displaced_backup_exe.display(),
+                        self.displaced_backup_exe.display(),
+                        self.target_exe.display()
+                    ));
+                }
+            }
+        }
+        msg
+    }
+
+    /// Recover leftover backups from an interrupted earlier swap
+    /// (P2-09), generalised for cross-name plans without resurrecting
+    /// the old name (spec §2.5, W-1): after a successful forward
+    /// migration the source is legitimately absent and its `.old`
+    /// backup legitimately present, so the cross-name primary arm
+    /// only fires when the target is also absent (the swap
+    /// demonstrably never completed). The secondary arm restores a
+    /// displaced target whose promotion never happened. For
+    /// same-name plans both arms reduce to the historic single
+    /// check. When the running exe itself is gone, no surviving code
+    /// can run this — the user renames `.old` manually (see the
+    /// usage text and the missing-source error in `apply`).
     pub fn recover_backup(&self) -> Result<(), String> {
-        if !self.install_exe.is_file() && self.backup_exe.is_file() {
-            std::fs::rename(&self.backup_exe, &self.install_exe).map_err(|e| {
+        self.recover_backup_inner(&|from: &Path, to: &Path| std::fs::rename(from, to))
+    }
+
+    fn recover_backup_inner(
+        &self,
+        rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        if self.is_cross_name() {
+            // Primary: only when the swap demonstrably never
+            // completed (target present => post-success state, W-1
+            // split-brain guard: never resurrect the old name).
+            if !self.source_exe.is_file()
+                && self.backup_exe.is_file()
+                && !self.target_exe.is_file()
+            {
+                rename(&self.backup_exe, &self.source_exe).map_err(|e| {
+                    format!(
+                        "the installed exe {} is missing but its backup {} exists \
+                         and could not be restored ({e}); rename {} to {} manually",
+                        self.source_exe.display(),
+                        self.backup_exe.display(),
+                        self.backup_exe.display(),
+                        self.source_exe.display()
+                    )
+                })?;
+            }
+            // Secondary: a displaced target whose promotion never
+            // happened. Runs after the primary arm, so a both-missing
+            // crash window restores source, then target.
+            if self.source_exe.is_file()
+                && !self.target_exe.is_file()
+                && self.displaced_backup_exe.is_file()
+            {
+                rename(&self.displaced_backup_exe, &self.target_exe).map_err(|e| {
+                    format!(
+                        "the target exe {} is missing but its displaced backup {} exists \
+                         and could not be restored ({e}); rename {} to {} manually",
+                        self.target_exe.display(),
+                        self.displaced_backup_exe.display(),
+                        self.displaced_backup_exe.display(),
+                        self.target_exe.display()
+                    )
+                })?;
+            }
+        } else if !self.source_exe.is_file() && self.backup_exe.is_file() {
+            rename(&self.backup_exe, &self.source_exe).map_err(|e| {
                 format!(
                     "the installed exe {} is missing but its backup {} exists \
                      and could not be restored ({e}); rename {} to {} manually",
-                    self.install_exe.display(),
+                    self.source_exe.display(),
                     self.backup_exe.display(),
                     self.backup_exe.display(),
-                    self.install_exe.display()
+                    self.source_exe.display()
                 )
             })?;
         }
@@ -880,23 +1129,75 @@ impl SwapPlan {
 
     /// Perform the swap. On failure the original exe is restored when
     /// possible; a stale `.old` from a previous update is replaced.
+    /// Plans are single-use when cross-name (see spec §2.6): a second
+    /// `apply` of a consumed cross-name plan fails at the missing
+    /// source check without resurrecting the old name.
     pub fn apply(&self) -> Result<(), String> {
-        self.recover_backup()?;
+        self.apply_inner(&|from: &Path, to: &Path| std::fs::rename(from, to))
+    }
+
+    fn apply_inner(
+        &self,
+        rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        let cross_name = self.is_cross_name();
+        self.recover_backup_inner(rename)?;
         if !self.staged_exe.is_file() {
             return Err(format!(
                 "staged exe {} is missing",
                 self.staged_exe.display()
             ));
         }
-        if !self.install_exe.is_file() {
-            return Err(format!(
+        if !self.source_exe.is_file() {
+            // Name the manual restore(s) in priority order: the
+            // source backup first, then a displaced target backup
+            // when one is actually present (spec §3 row 7).
+            let mut msg = format!(
                 "installed exe {} is missing \
-                 (if {} exists, rename it to {} manually)",
-                self.install_exe.display(),
+                 (if {} exists, rename it to {} manually",
+                self.source_exe.display(),
                 self.backup_exe.display(),
-                self.install_exe.display()
+                self.source_exe.display()
+            );
+            if cross_name && self.displaced_backup_exe.is_file() {
+                msg.push_str(&format!(
+                    "; rename {} to {} manually",
+                    self.displaced_backup_exe.display(),
+                    self.target_exe.display()
+                ));
+            }
+            msg.push(')');
+            return Err(msg);
+        }
+        if self.target_exe.parent() != self.source_exe.parent() {
+            return Err(format!(
+                "target exe {} is in a different directory than the source exe {}; \
+                 refusing to swap across directories",
+                self.target_exe.display(),
+                self.source_exe.display()
             ));
         }
+        // Pre-promotion digest check (spec §2.4 step 0), only when
+        // the plan carries the extracted bytes' digest: a mismatch
+        // here means the staged file changed since verification, and
+        // nothing has moved yet.
+        if let Some(expected) = &self.staged_sha256 {
+            let staged_bytes = std::fs::read(&self.staged_exe).map_err(|e| {
+                format!(
+                    "cannot read staged exe {} for its pre-swap sha256 check: {e}",
+                    self.staged_exe.display()
+                )
+            })?;
+            verify_sha256(&staged_bytes, expected).map_err(|e| {
+                format!(
+                    "staged exe {} failed its pre-swap sha256 check: {e}; nothing was moved",
+                    self.staged_exe.display()
+                )
+            })?;
+        }
+        // Remove stale backups BEFORE any move (spec §2.4 step 1):
+        // either slot failing aborts with source, target and staged
+        // untouched.
         if self.backup_exe.exists() {
             std::fs::remove_file(&self.backup_exe).map_err(|e| {
                 format!(
@@ -905,39 +1206,90 @@ impl SwapPlan {
                 )
             })?;
         }
+        let target_preexists = cross_name && self.target_exe.exists();
+        if target_preexists && self.displaced_backup_exe.exists() {
+            std::fs::remove_file(&self.displaced_backup_exe).map_err(|e| {
+                format!(
+                    "cannot remove the stale backup {}: {e}",
+                    self.displaced_backup_exe.display()
+                )
+            })?;
+        }
         // A running Windows exe can be renamed (but not overwritten),
         // which is why the swap goes through a backup name.
-        std::fs::rename(&self.install_exe, &self.backup_exe).map_err(|e| {
+        rename(&self.source_exe, &self.backup_exe).map_err(|e| {
             format!(
                 "cannot move {} to {}: {e}",
-                self.install_exe.display(),
+                self.source_exe.display(),
                 self.backup_exe.display()
             )
         })?;
-        match std::fs::rename(&self.staged_exe, &self.install_exe) {
-            Ok(()) => Ok(()),
-            // No copy-to-final fallback: a copy could leave a partial
-            // exe at the install path. Restore the backup instead, and
-            // only claim the original was restored when that rename
-            // actually succeeded (P2-09).
-            Err(rename_err) => match std::fs::rename(&self.backup_exe, &self.install_exe) {
-                Ok(()) => Err(format!(
-                    "cannot place the new exe at {}: {rename_err}; \
-                     the original exe was restored from {}",
-                    self.install_exe.display(),
-                    self.backup_exe.display()
-                )),
-                Err(restore_err) => Err(format!(
-                    "cannot place the new exe at {}: {rename_err}; \
-                     restoring the original from {} also failed ({restore_err}); \
-                     rename {} to {} manually",
-                    self.install_exe.display(),
-                    self.backup_exe.display(),
-                    self.backup_exe.display(),
-                    self.install_exe.display()
-                )),
-            },
+        // Cross-name only: displace a pre-existing target to its own
+        // `.old` slot (rename onto an existing file fails on
+        // Windows). On failure roll the source move back.
+        let mut displaced = false;
+        if target_preexists {
+            match rename(&self.target_exe, &self.displaced_backup_exe) {
+                Ok(()) => displaced = true,
+                Err(e) => {
+                    let outcome = self.rollback(rename, false);
+                    return Err(format!(
+                        "cannot move {} to {}: {e}{}",
+                        self.target_exe.display(),
+                        self.displaced_backup_exe.display(),
+                        self.rollback_message(&outcome, false)
+                    ));
+                }
+            }
         }
+        // No copy-to-final fallback: a copy could leave a partial
+        // exe at the target path. Restore the backups instead, and
+        // only claim an original was restored when that rename
+        // actually succeeded (P2-09).
+        if let Err(rename_err) = rename(&self.staged_exe, &self.target_exe) {
+            let outcome = self.rollback(rename, displaced);
+            return Err(format!(
+                "cannot place the new exe at {}: {rename_err}{}",
+                self.target_exe.display(),
+                self.rollback_message(&outcome, displaced)
+            ));
+        }
+        // Post-promotion digest check (spec §2.4 step 5): corrupted
+        // bytes at the target are quarantined to the staged path
+        // (whose cleanup is the caller's job) and both originals are
+        // rolled back.
+        if let Some(expected) = &self.staged_sha256 {
+            let placed_check = std::fs::read(&self.target_exe)
+                .map_err(|e| format!("cannot read the placed exe: {e}"))
+                .and_then(|bytes| verify_sha256(&bytes, expected));
+            if let Err(detail) = placed_check {
+                let quarantine = rename(&self.target_exe, &self.staged_exe);
+                let outcome = self.rollback(rename, displaced);
+                let mut msg = format!(
+                    "the placed exe {} failed its post-swap sha256 check: {detail}",
+                    self.target_exe.display()
+                );
+                match quarantine {
+                    Ok(()) => {
+                        msg.push_str(&format!(
+                            "; the bad file was quarantined at {}",
+                            self.staged_exe.display()
+                        ));
+                    }
+                    Err(e) => {
+                        msg.push_str(&format!(
+                            "; the bad file could not be quarantined at {} ({e}); \
+                             remove {} manually",
+                            self.staged_exe.display(),
+                            self.target_exe.display()
+                        ));
+                    }
+                }
+                msg.push_str(&self.rollback_message(&outcome, displaced));
+                return Err(msg);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1055,11 +1407,22 @@ pub fn run_update(args: &[String]) -> ExitCode {
         Ok(UpdateResult::Updated { from, to, plan }) => {
             println!("updated v{from} -> v{to}");
             println!("  {}", plan.describe());
-            println!(
-                "relaunch zero-sail to use the new version \
-                 (the previous exe is kept at {})",
-                plan.backup_exe.display()
-            );
+            if plan.target_exe != plan.source_exe {
+                println!(
+                    "relaunch {} to use the new version \
+                     (the previous exe is kept at {}; shortcuts pointing at {} \
+                     will need updating)",
+                    plan.target_exe.display(),
+                    plan.backup_exe.display(),
+                    plan.source_exe.display()
+                );
+            } else {
+                println!(
+                    "relaunch zero-sail to use the new version \
+                     (the previous exe is kept at {})",
+                    plan.backup_exe.display()
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -1312,6 +1675,61 @@ mod tests {
         out
     }
 
+    /// Minimal stored zip with N entries: local headers, then the
+    /// central directory recording each local offset, then EOCD.
+    fn stored_zip_multi(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let local_offset = out.len() as u32;
+            // Local file header.
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+            out.extend_from_slice(&0u32.to_le_bytes()); // time/date
+            out.extend_from_slice(&0u32.to_le_bytes()); // crc
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            // Central directory entry.
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes()); // made by
+            central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            central.extend_from_slice(&0u16.to_le_bytes()); // flags
+            central.extend_from_slice(&0u16.to_le_bytes()); // method
+            central.extend_from_slice(&0u32.to_le_bytes()); // time/date
+            central.extend_from_slice(&0u32.to_le_bytes()); // crc
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes()); // extra
+            central.extend_from_slice(&0u16.to_le_bytes()); // comment
+            central.extend_from_slice(&0u16.to_le_bytes()); // disk
+            central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+            central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+            central.extend_from_slice(&local_offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd_offset = out.len();
+        out.extend_from_slice(&central);
+        let cd_size = central.len();
+        let count = entries.len() as u16;
+        // EOCD.
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+        out.extend_from_slice(&count.to_le_bytes()); // entries this disk
+        out.extend_from_slice(&count.to_le_bytes()); // entries total
+        out.extend_from_slice(&(cd_size as u32).to_le_bytes());
+        out.extend_from_slice(&(cd_offset as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out
+    }
+
     #[test]
     fn zip_extracts_stored_and_deflated_entries() {
         let zip = stored_zip("bin/zero-sail.exe", b"MZ-stored");
@@ -1525,6 +1943,375 @@ mod tests {
         assert_eq!(std::fs::read(&install).unwrap(), b"old exe");
         assert_eq!(std::fs::read(&staged).unwrap(), b"new exe");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_name_forward_no_preexisting_target() {
+        let dir = swap_scratch("cross-fwd-clean");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        assert_eq!(plan.source_exe, source);
+        assert_eq!(plan.target_exe, target);
+        assert_eq!(plan.backup_exe, dir.join("zero-sail.exe.old"));
+        assert_eq!(plan.displaced_backup_exe, dir.join("zerosail.exe.old"));
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
+        assert!(!plan.displaced_backup_exe.exists());
+        assert!(!staged.exists());
+        // Single-use (spec §2.6): a second apply of the consumed
+        // cross-name plan fails without resurrecting the old name.
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("is missing"), "{err}");
+        assert!(err.contains("manually"), "{err}");
+        assert!(err.contains("zero-sail.exe.old"), "{err}");
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_name_forward_displaces_preexisting_target() {
+        let dir = swap_scratch("cross-fwd-displace");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(dir.join("zero-sail.exe.old"), b"stale backup").unwrap();
+        std::fs::write(dir.join("zerosail.exe.old"), b"stale displaced").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        assert!(plan.describe().contains("zerosail.exe.old"));
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_name_reverse_no_preexisting_target() {
+        let dir = swap_scratch("cross-rev-clean");
+        let source = dir.join("zerosail.exe");
+        let target = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&source, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new legacy").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        assert_eq!(plan.backup_exe, dir.join("zerosail.exe.old"));
+        assert_eq!(plan.displaced_backup_exe, dir.join("zero-sail.exe.old"));
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new legacy");
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old canonical");
+        assert!(!plan.displaced_backup_exe.exists());
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_name_reverse_displaces_preexisting_target() {
+        let dir = swap_scratch("cross-rev-displace");
+        let source = dir.join("zerosail.exe");
+        let target = dir.join("zero-sail.exe");
+        let staged = dir.join("zero-sail.exe.new");
+        std::fs::write(&source, b"old canonical").unwrap();
+        std::fs::write(&target, b"old legacy").unwrap();
+        std::fs::write(dir.join("zerosail.exe.old"), b"stale backup").unwrap();
+        std::fs::write(dir.join("zero-sail.exe.old"), b"stale displaced").unwrap();
+        std::fs::write(&staged, b"new legacy").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        plan.apply().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new legacy");
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old legacy");
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_recover_backup_cross_noop_when_target_present() {
+        // W-1 guard: the normal post-migration state (source absent,
+        // backup present, target present) must not resurrect the
+        // old name next to the new exe.
+        let dir = swap_scratch("cross-recover-noop");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&target, b"new canonical").unwrap();
+        std::fs::write(dir.join("zero-sail.exe.old"), b"old legacy").unwrap();
+        std::fs::write(dir.join("zerosail.exe.old"), b"old canonical").unwrap();
+        std::fs::write(&staged, b"staged exe").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        plan.recover_backup().unwrap();
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"staged exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_recover_backup_cross_restores_source_and_target_when_both_missing() {
+        // Step-3 crash window: both runnable names absent, both
+        // `.old` backups present => recover restores both.
+        let dir = swap_scratch("cross-recover-both");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(dir.join("zero-sail.exe.old"), b"old legacy").unwrap();
+        std::fs::write(dir.join("zerosail.exe.old"), b"old canonical").unwrap();
+        std::fs::write(&staged, b"staged exe").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        plan.recover_backup().unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert!(!plan.backup_exe.exists());
+        assert!(!plan.displaced_backup_exe.exists());
+        assert_eq!(std::fs::read(&staged).unwrap(), b"staged exe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_aborts_untouched_when_source_backup_unremovable() {
+        let dir = swap_scratch("cross-stale-source");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        std::fs::create_dir(dir.join("zero-sail.exe.old")).unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("stale backup"), "{err}");
+        assert!(err.contains("zero-sail.exe.old"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_aborts_untouched_when_target_backup_unremovable() {
+        let dir = swap_scratch("cross-stale-target");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        std::fs::create_dir(dir.join("zerosail.exe.old")).unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("stale backup"), "{err}");
+        assert!(err.contains("zerosail.exe.old"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_rollback_on_promote_failure_restores_both() {
+        let dir = swap_scratch("cross-promote-fail");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let renamer = |from: &Path, to: &Path| {
+            if from == staged.as_path() && to == target.as_path() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "injected promotion failure",
+                ))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let err = plan.apply_inner(&renamer).unwrap_err();
+        assert!(err.contains("cannot place the new exe"), "{err}");
+        assert!(err.contains("restored"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        assert!(!plan.backup_exe.exists());
+        assert!(!plan.displaced_backup_exe.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_rollback_on_source_move_failure_restores_target() {
+        // Source-first order: failing the source move means the
+        // target was never displaced and stays exactly as it was.
+        let dir = swap_scratch("cross-source-move-fail");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let backup = plan.backup_exe.clone();
+        let renamer = |from: &Path, to: &Path| {
+            if from == source.as_path() && to == backup.as_path() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "injected source move failure",
+                ))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let err = plan.apply_inner(&renamer).unwrap_err();
+        assert!(err.contains("cannot move"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        assert!(!plan.backup_exe.exists());
+        assert!(!plan.displaced_backup_exe.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_rollback_failure_names_both_manual_restores() {
+        // Promotion and both rollback restores fail: the error names
+        // both manual renames, source first, matching the on-disk
+        // state (both originals still at their `.old` paths).
+        let dir = swap_scratch("cross-rollback-fail");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let backup = plan.backup_exe.clone();
+        let displaced_backup = plan.displaced_backup_exe.clone();
+        let renamer = |from: &Path, to: &Path| {
+            let promote = from == staged.as_path() && to == target.as_path();
+            let restore_source = from == backup.as_path() && to == source.as_path();
+            let restore_target = from == displaced_backup.as_path() && to == target.as_path();
+            if promote || restore_source || restore_target {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "injected rename failure",
+                ))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let err = plan.apply_inner(&renamer).unwrap_err();
+        let source_manual = format!(
+            "rename {} to {} manually",
+            plan.backup_exe.display(),
+            plan.source_exe.display()
+        );
+        let target_manual = format!(
+            "rename {} to {} manually",
+            plan.displaced_backup_exe.display(),
+            plan.target_exe.display()
+        );
+        assert!(err.contains(&source_manual), "{err}");
+        assert!(err.contains(&target_manual), "{err}");
+        assert!(
+            err.find(&source_manual).unwrap() < err.find(&target_manual).unwrap(),
+            "{err}"
+        );
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_cross_post_swap_hash_mismatch_rolls_back_both() {
+        let dir = swap_scratch("cross-post-hash");
+        let source = dir.join("zero-sail.exe");
+        let target = dir.join("zerosail.exe");
+        let staged = dir.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        // Companion (spec row 11): a wrong digest fails the
+        // pre-promotion check with nothing moved.
+        let wrong = SwapPlan::with_target(
+            &source,
+            &target,
+            &staged,
+            Some(sha256_hex(b"different bytes")),
+        );
+        let err = wrong.apply().unwrap_err();
+        assert!(err.contains("pre-swap sha256 check"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        assert!(!wrong.backup_exe.exists());
+        assert!(!wrong.displaced_backup_exe.exists());
+        // Post-promotion (spec row 12): the renamer lands the staged
+        // file then corrupts it; the digest check quarantines the
+        // bad bytes at the staged path and rolls both originals back.
+        let plan = SwapPlan::with_target(
+            &source,
+            &target,
+            &staged,
+            Some(sha256_hex(b"new canonical")),
+        );
+        let renamer = |from: &Path, to: &Path| {
+            if from == staged.as_path() && to == target.as_path() {
+                std::fs::rename(from, to)?;
+                std::fs::write(to, b"corrupt exe")
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let err = plan.apply_inner(&renamer).unwrap_err();
+        assert!(err.contains("post-swap sha256 check"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"corrupt exe");
+        assert!(!plan.backup_exe.exists());
+        assert!(!plan.displaced_backup_exe.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_plan_with_target_different_directory_refused_untouched() {
+        let dir_a = swap_scratch("cross-dir-a");
+        let dir_b = swap_scratch("cross-dir-b");
+        let source = dir_a.join("zero-sail.exe");
+        let target = dir_b.join("zerosail.exe");
+        let staged = dir_a.join("zerosail.exe.new");
+        std::fs::write(&source, b"old legacy").unwrap();
+        std::fs::write(&target, b"old canonical").unwrap();
+        std::fs::write(&staged, b"new canonical").unwrap();
+        let plan = SwapPlan::with_target(&source, &target, &staged, None);
+        let err = plan.apply().unwrap_err();
+        assert!(err.contains("different directory"), "{err}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"old legacy");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old canonical");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
+        assert!(!dir_a.join("zero-sail.exe.old").exists());
+        assert!(!dir_b.join("zerosail.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 
     /// In-memory source: releases plus asset bytes by name.
@@ -1765,6 +2552,119 @@ mod tests {
             UpdateResult::UpToDate { .. } => panic!("expected an update"),
         }
         assert_eq!(std::fs::read(&install).unwrap(), b"MZ-unsigned-new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_preference_and_target_resolution_table() {
+        // Preference: the first existing entry wins, independent of
+        // the order entries appear in the archive.
+        let dual = stored_zip_multi(&[
+            ("zero-sail.exe", b"MZ-legacy-entry"),
+            ("zerosail.exe", b"MZ-canonical-entry"),
+        ]);
+        let (bytes, entry_name) =
+            extract_preferred(&dual, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME]).unwrap();
+        assert_eq!(bytes, b"MZ-canonical-entry");
+        assert_eq!(entry_name, "zerosail.exe");
+
+        let legacy_only = stored_zip_multi(&[("zero-sail.exe", b"MZ-legacy-entry")]);
+        let (bytes, entry_name) =
+            extract_preferred(&legacy_only, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME]).unwrap();
+        assert_eq!(bytes, b"MZ-legacy-entry");
+        assert_eq!(entry_name, "zero-sail.exe");
+
+        let neither = stored_zip_multi(&[("other.exe", b"MZ-other")]);
+        let err = extract_preferred(&neither, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME])
+            .unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+
+        // Present-but-invalid preferred entry: hard error, no
+        // fallback to the valid legacy entry. Patch the canonical
+        // entry's claimed uncompressed size to 0 (implausible).
+        let mut zip = stored_zip_multi(&[
+            ("zero-sail.exe", b"MZ-legacy-entry"),
+            ("zerosail.exe", b"MZ-canonical-entry"),
+        ]);
+        let cd_offset =
+            u32::from_le_bytes(zip[zip.len() - 6..zip.len() - 2].try_into().unwrap()) as usize;
+        let mut at = cd_offset;
+        let mut patched = false;
+        while zip.get(at..at + 4) == Some(SIG_CENTRAL) {
+            let name_len = u16_at(&zip, at + 28).unwrap() as usize;
+            let extra_len = u16_at(&zip, at + 30).unwrap() as usize;
+            let comment_len = u16_at(&zip, at + 32).unwrap() as usize;
+            let entry = String::from_utf8_lossy(&zip[at + 46..at + 46 + name_len]).into_owned();
+            if entry == "zerosail.exe" {
+                zip[at + 24..at + 28].copy_from_slice(&0u32.to_le_bytes());
+                patched = true;
+            }
+            at += 46 + name_len + extra_len + comment_len;
+        }
+        assert!(patched);
+        let err = extract_preferred(&zip, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME]).unwrap_err();
+        assert!(err.contains("implausible"), "{err}");
+
+        // Target resolution table (spec §2.2).
+        let dir = PathBuf::from("some-dir");
+        // Forward and reverse cross-name.
+        assert_eq!(
+            resolve_target_exe(&dir.join("zero-sail.exe"), "zerosail.exe"),
+            dir.join("zerosail.exe")
+        );
+        assert_eq!(
+            resolve_target_exe(&dir.join("zerosail.exe"), "zero-sail.exe"),
+            dir.join("zero-sail.exe")
+        );
+        // Same name returns the running path verbatim.
+        assert_eq!(
+            resolve_target_exe(&dir.join("zero-sail.exe"), "zero-sail.exe"),
+            dir.join("zero-sail.exe")
+        );
+        // Custom running names are preserved, whatever the entry.
+        assert_eq!(
+            resolve_target_exe(&dir.join("my-copy.exe"), "zerosail.exe"),
+            dir.join("my-copy.exe")
+        );
+        assert_eq!(
+            resolve_target_exe(&dir.join("ZERO-SAIL (1).exe"), "zerosail.exe"),
+            dir.join("ZERO-SAIL (1).exe")
+        );
+        // Casing: same-name preserves on-disk casing; cross-name
+        // uses the canonical lowercase entry name.
+        assert_eq!(
+            resolve_target_exe(&dir.join("ZERO-SAIL.EXE"), "zero-sail.exe"),
+            dir.join("ZERO-SAIL.EXE")
+        );
+        assert_eq!(
+            resolve_target_exe(&dir.join("ZERO-SAIL.EXE"), "zerosail.exe"),
+            dir.join("zerosail.exe")
+        );
+        // Unknown entry names never rename.
+        assert_eq!(
+            resolve_target_exe(&dir.join("zero-sail.exe"), "other.exe"),
+            dir.join("zero-sail.exe")
+        );
+        // No file name resolves to itself.
+        assert_eq!(resolve_target_exe(Path::new(".."), "zerosail.exe"), PathBuf::from(".."));
+
+        // Perform-level: a non-MZ preferred entry refuses without
+        // falling back to the valid legacy entry, touching nothing.
+        let zip = stored_zip_multi(&[
+            ("zero-sail.exe", b"MZ-legacy-valid"),
+            ("zerosail.exe", b"NOPE-not-a-pe"),
+        ]);
+        let sums = format!("{}  zero-sail-9.9.9-windows-x86_64.zip\n", sha256_hex(&zip));
+        let source = update_fixture(zip, sums);
+        let dir = swap_scratch("cross-nonmz");
+        let install = dir.join("zero-sail.exe");
+        std::fs::write(&install, b"MZ-old").unwrap();
+        let err = perform_update(&source, &v("0.1.0"), true, &install).unwrap_err();
+        assert!(err.contains("zerosail.exe"), "{err}");
+        assert!(err.contains("not a Windows PE"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        assert!(!dir.join("zerosail.exe").exists());
+        assert!(!dir.join("zero-sail.exe.old").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
