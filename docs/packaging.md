@@ -115,7 +115,7 @@ Notes and honesty constraints:
   and supply FGO splits. winget's current manifest schema/installer
   types must be checked at submission time; none are asserted here.
   **(Recommended) defer until there are stable tagged releases**
-  (pre-release tags v0.1.0-pre.1/-pre.2 exist; no stable tag yet —
+  (pre-release tags v0.1.0-pre.1 through v0.1.0-pre.4 exist; no stable tag yet —
   [CHANGELOG](../CHANGELOG.md)) and someone owns manifest upkeep.
 - **Code signing, stated honestly:** avoiding unknown-publisher
   warnings requires a code-signing certificate/identity, which costs
@@ -271,7 +271,7 @@ every check, accumulates the failures, and ends by printing the next
 
 ## 4. Release checklist (for the first stable tagged release)
 
-Pre-release tags v0.1.0-pre.1/-pre.2 exist; no stable tagged release
+Pre-release tags v0.1.0-pre.1 through v0.1.0-pre.4 exist; no stable tagged release
 yet and the (stable) release process is TBD
 ([CHANGELOG](../CHANGELOG.md)); this is the proposed process, with
 version/date filled in by the user at release time (none invented

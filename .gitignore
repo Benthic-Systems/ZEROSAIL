@@ -15,3 +15,6 @@ __pycache__/
 /screenshots/
 /LDPlayer*/
 /houdini*/
+# release-sign secret keys (keygen defaults to cwd: minisign.key /
+# minisign-reserve.key) must never be committable by accident
+minisign*.key

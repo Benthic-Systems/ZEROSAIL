@@ -67,11 +67,15 @@ guest), not a host-platform assumption.
   Linux/macOS has no bridge.
 - **Audio backends are unverified.** `pa` (Linux) and `coreaudio`
   (macOS) are QEMU backend names, but the local QEMU build may not
-  include them. The `-audiodev help` parser/selector is merged in
-  `src/probe.rs` (`probe_audio_backends`), but supervisor wiring is
-  still pending, so the static per-OS default is what actually runs.
-  On Windows `dsound` was verified on the reference build (the build's
-  drivers are `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`).
+  include them; their presence on non-Windows QEMU builds is still
+  unverified at runtime. Detection is wired into the supervisor since
+  `f9601f6`: the `-audiodev help` parser/selector in
+  `src/probe.rs` (`probe_audio_backends`) feeds `launch_audio_backend`
+  in `src/supervisor.rs` (via `detect_launch_audio_config` at launch;
+  an explicit `--audio-backend` wins verbatim, including `none`;
+  otherwise the probe-picked backend is used with the static per-OS
+  default preferred). On Windows `dsound` was verified on the reference
+  build (the build's drivers are `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`).
 - **QEMU/adb packaging and discovery.** `locate_qemu`/`locate_adb`
   search Windows install locations first; Linux/macOS depend on
   `ZERO_SAIL_QEMU`/`ZERO_SAIL_ADB` or PATH. Experimental prebuilt
@@ -103,9 +107,11 @@ guest), not a host-platform assumption.
    macOS); guest runs under KVM/HVF are still missing.
 3. **Portable input bridge**: evdev/uinput or XTest on Linux, CGEvent on
    macOS, plus a documented adb-only fallback.
-4. **Audio backend detection wiring**: the `-audiodev help` parser is
-   merged in `src/probe.rs`; wire it into the supervisor with a safe
-   `none` fallback instead of static per-OS names.
+4. **Audio backend detection** (wired in `f9601f6`): the `src/probe.rs`
+   `-audiodev help` parser feeds `src/supervisor.rs`
+   `launch_audio_backend` (explicit wins verbatim; otherwise probe-picked
+   with the static per-OS default preferred). Remaining: verify at
+   runtime that `pa`/`coreaudio` are present on non-Windows QEMU builds.
 5. **Cross-platform QEMU/adb discovery and packaging** beyond the
    experimental tarballs (shipped since v0.1.0-pre.3 — asset packaging
    partially done): deb/rpm/AppImage, Homebrew, and a signed macOS app

@@ -80,7 +80,7 @@ Put your own FGO splits under `images/fgo/<abi>/` first (`fgo-test` defaults to
   60 FPS claim, and no claim that LDPlayer runs FGO battle at 144 FPS (retracted: battle
   presented at ~33 ms median in the user-driven capture; 144 unique frames were verified
   only at Name Entry idle — see [results.md](docs/results.md)).
-- Promise a finished product: no tagged stable release (latest tag v0.1.0-pre.2,
+- Promise a finished product: no tagged stable release (latest tag v0.1.0-pre.4,
   pre-release), icon or installer yet — the first-run UX half is done; packaging is not.
 
 ## Status
@@ -101,7 +101,7 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 | Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile: discard args attached, but guest-TRIM host reclaim not measured on the tested IDE/sda image (scratch tests: no host reclaim through guest TRIM paths; offline compact is the measured reclaim path, see usage.md Storage). Disk-file checkpoints; `zero-sail disk info\|snapshots\|compact` for offline inspection/reclaim |
 | Launchers (`play` + `gui`) | Done | `play` TUI and `gui` share `images/launcher-settings.json`: profile picker, VM start/stop, per-profile settings, serial-log tail in both; FGO launch and checkpoints in the TUI; update banner in the GUI. Settings cover CPU model and kernel-append override (GUI/TUI parity) plus machine/VGA/audio device/USB tablet/RAM guard; loadvm/snapshot tags, ports and bridge toggle are deferred knobs, not persisted settings |
 | Hardware probe & CI | Done | Probe: native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; failures leave sysinfo's value untouched. CI: Windows runs `cargo fmt --check`, then cargo test + release build; Linux/macOS run `cargo test` in CI (runtime still untested); `actions/checkout` v5 (Node 24); no clippy step |
-| Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.2, pre-release), icon or installer yet; `setup`, both launchers and checksum-verified `zero-sail update` from GitHub releases exist — see [Packaging](#packaging) |
+| Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and checksum-verified `zero-sail update` from GitHub releases exist — see [Packaging](#packaging) |
 
 Overall: ~70/100 toward the playable milestone (30 FPS stable + audio + seamless input) — an
 informal tracker estimate, not a product claim. Audio and seamless input are in; 30 FPS
@@ -241,7 +241,7 @@ per-guest narratives: [results.md](docs/results.md).
 | [Platforms](docs/platforms.md) | Windows/Linux/macOS support matrix and platform-assumption audit |
 | [Development](docs/development.md) | Build/test commands, repo layout, environment variables, `images/` policy |
 | [Packaging](docs/packaging.md) | First-run UX (implemented) and release-packaging analysis |
-| [Changelog](CHANGELOG.md) | Milestone log grouped by theme; latest tag v0.1.0-pre.2 (pre-release), no stable tag yet |
+| [Changelog](CHANGELOG.md) | Milestone log grouped by theme; latest tag v0.1.0-pre.4 (pre-release), no stable tag yet |
 
 ## Packaging
 
