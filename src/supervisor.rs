@@ -33,7 +33,7 @@
 //! `locate_adb`).
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
@@ -56,6 +56,10 @@ pub struct QemuConfig {
     pub smp: u32,
     /// Localhost TCP port for the QMP server
     /// (`-qmp tcp:127.0.0.1:<port>,server=on,wait=off`).
+    /// Loopback trust boundary (P2-16): this listener is
+    /// unauthenticated on a fixed port — any local process may drive
+    /// QMP (`quit`, `screendump`, `savevm`, ...). Loopback only; do
+    /// not expose it beyond this host.
     pub qmp_port: u16,
     /// True: `-display none` (except a GL `vga_device`, which needs
     /// `-display egl-headless,gl=on` — see `vga_device`).
@@ -132,6 +136,10 @@ pub struct QemuConfig {
     /// headless-GL shape — windowed SDL-GL never fills the pixman
     /// surface a VNC client would read. Supervisor-side capture
     /// only: no guest input is ever sent over this connection.
+    /// Loopback trust boundary (P2-16): passwordless/unauthenticated
+    /// on a fixed loopback port — any local process may connect and
+    /// read the framebuffer. Loopback only; do not expose it beyond
+    /// this host.
     pub vnc_port: Option<u16>,
     /// Direct kernel boot (Phase 2a): -kernel/-initrd/-append. None = no guest.
     pub kernel: Option<PathBuf>,
@@ -142,6 +150,10 @@ pub struct QemuConfig {
     pub serial_log: Option<PathBuf>,
     /// If set, expose the serial port on a TCP socket instead of a file
     /// (bidirectional: the harness can read a guest shell and send commands).
+    /// Loopback trust boundary (P2-16): unauthenticated on a fixed
+    /// loopback port and (on Android-x86) fronts a guest root shell —
+    /// any local process may read it and type commands into the guest.
+    /// Loopback only; do not expose it beyond this host.
     pub serial_socket_port: Option<u16>,
     /// -no-reboot: a guest reboot (e.g. panic=-1) exits QEMU instead of
     /// rebooting. Poweroff exits regardless.
@@ -228,7 +240,9 @@ pub struct QemuConfig {
     pub setprops: Vec<String>,
     /// `fgo-test` only: `--launch-unity-extra ARGS` replaces the
     /// monkey launch with
-    /// `am start -n com.aniplex.fategrandorder/jp.delightworks.Fgo.player.AndroidPlugin -e unity "ARGS"`.
+    /// `am start -n com.aniplex.fategrandorder/jp.delightworks.Fgo.player.AndroidPlugin -e unity 'ARGS'`
+    /// (the extra is single-quoted as one guest-shell token; a value
+    /// carrying a newline/CR/NUL is ignored in favour of monkey).
     /// Ignored (with a step note) under `skip_install`: resume never
     /// relaunches. Supervisor-side only: never emits a QEMU arg.
     pub launch_unity_extra: Option<String>,
@@ -414,6 +428,9 @@ impl QemuConfig {
             // QMP (QEMU Monitor Protocol) over localhost TCP — used
             // later for screendumps, status queries, and shutdown.
             // server=on,wait=off is the modern spelling of server,nowait.
+            // Unauthenticated on a fixed loopback port (P2-16): any
+            // local process may drive QMP — loopback only, do not
+            // expose beyond this host (see the `qmp_port` field docs).
             "-qmp".to_string(),
             format!("tcp:127.0.0.1:{},server=on,wait=off", self.qmp_port),
         ];
@@ -982,6 +999,39 @@ fn ram_guard_check(
     }
 }
 
+/// Preflight (P2-16, Option A): fail fast when a fixed loopback port
+/// this config is about to have QEMU listen on (QMP / VNC / serial
+/// socket) is already squatted, naming the port instead of letting
+/// QEMU die mysteriously or the supervisor talk to a squatter.
+/// Bind-then-drop probe only: there is a race window before QEMU
+/// binds for real, and this is NOT authentication (the listeners
+/// stay unauthenticated loopback — see the field docs); it catches
+/// confusing squats at session start.
+fn check_loopback_port_free(port: u16, label: &str) -> Result<(), String> {
+    TcpListener::bind(("127.0.0.1", port))
+        .map(|_| ())
+        .map_err(|e| {
+            format!(
+                "loopback {label} port 127.0.0.1:{port} is already in use ({e}); \
+             free it or choose another port (e.g. --qmp-port)"
+            )
+        })
+}
+
+/// `check_loopback_port_free` for every loopback listener `cfg` will
+/// open: QMP (always), the VNC screendump listener (when emitted),
+/// and the serial socket (when configured).
+fn check_loopback_ports_free(cfg: &QemuConfig) -> Result<(), String> {
+    check_loopback_port_free(cfg.qmp_port, "QMP")?;
+    if let Some(port) = cfg.vnc_screendump_port() {
+        check_loopback_port_free(port, "VNC")?;
+    }
+    if let Some(port) = cfg.serial_socket_port {
+        check_loopback_port_free(port, "serial")?;
+    }
+    Ok(())
+}
+
 /// Spawn QEMU with the given config. On Windows the child is spawned
 /// with `CREATE_NO_WINDOW` and piped stdio forwarded to this
 /// process's stdout/stderr (see `configure_qemu_stdio`), so QEMU's
@@ -990,8 +1040,13 @@ fn ram_guard_check(
 /// next to the SDL window. Elsewhere stdout/stderr are inherited.
 /// Callers run `ram_guard_check` immediately before calling (the
 /// host-RAM step / refusal lives in their step list); `plan` and
-/// `probe` never call this, so they never warn or refuse.
+/// `probe` never call this, so they never warn or refuse. The
+/// loopback-port preflight (`check_loopback_ports_free`) runs here so
+/// every session start (smoke / linux / Android / formatter guest)
+/// fails fast on a squatted QMP/VNC/serial port.
 pub fn spawn_qemu(binary: &Path, cfg: &QemuConfig) -> std::io::Result<Child> {
+    check_loopback_ports_free(cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::AddrInUse, e))?;
     let mut cmd = Command::new(binary);
     cmd.args(cfg.build_args());
     if cfg.quiet_stdio {
@@ -1563,10 +1618,25 @@ fn probe_adb() -> Option<PathBuf> {
     candidates.into_iter().find(|c| version_of(c).is_some())
 }
 
+/// Status gate for one completed adb invocation (P2-14): only a
+/// successful adb yields its stdout (`Some("")` on empty success
+/// still means "adbd answered" for the boot poll); any failure is
+/// `None`, so adb's own stderr error text can never masquerade as a
+/// guest shell answer. Guest-side `2>&1` inside the shell string is
+/// unaffected — it lands in stdout.
+fn adb_outcome(success: bool, stdout: String, _stderr: String) -> Option<String> {
+    if success {
+        Some(stdout)
+    } else {
+        None
+    }
+}
+
 fn adb_run(adb: &Path, args: &[&str], timeout: Duration) -> Option<String> {
     let mut cmd = Command::new(adb);
     cmd.args(args);
-    run_with_timeout(&mut cmd, timeout).map(|(_status, out)| out)
+    run_with_timeout_split(&mut cmd, timeout)
+        .and_then(|(status, out, err)| adb_outcome(status.success(), out, err))
 }
 
 /// qemu-img sibling of the QEMU binary when available, else bare name (PATH).
@@ -2653,6 +2723,9 @@ impl AndroidSession {
     /// accel/cpu/smp/memory/machine tuple, and the disk reverts to the
     /// snapshot point (later installs/downloads are discarded).
     pub fn save_snapshot(&mut self, tag: &str) -> String {
+        if !valid_snapshot_tag(tag) {
+            return "not saved (invalid snapshot tag)".to_string();
+        }
         if let Ok(Some(_status)) = self.child.try_wait() {
             return "not saved (QEMU not running)".to_string();
         }
@@ -3105,11 +3178,64 @@ impl PresenceObs {
     }
 }
 
+/// POSIX single-quoting for embedding an operator string as ONE
+/// token in a guest shell command (P2-15): wrap in `'...'`, escaping
+/// each embedded `'` as `'\''` (close, escaped quote, reopen), so
+/// spaces, `;`, `$(...)`, backticks, and double quotes stay inert
+/// inside the single quotes.
+fn shell_single_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// A value destined for `shell_single_quote` must not carry a line
+/// break or NUL (P2-15): those would split the guest command line /
+/// the adb shell string itself, so callers skip such values at the
+/// validation layer instead of quoting them.
+fn valid_shell_value(v: &str) -> bool {
+    !v.contains(['\n', '\r', '\0'])
+}
+
+/// Android property names: 1–31 chars of `[A-Za-z0-9._-]` (P2-15).
+/// The restricted charset makes the name safe to interpolate into a
+/// `setprop` batch unquoted.
+fn valid_android_prop_name(k: &str) -> bool {
+    (1..=31).contains(&k.chars().count())
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// One `--setprop KEY=VALUE` entry is usable iff the key is a valid
+/// Android prop name and the value carries no line break/NUL (P2-15).
+fn valid_setprop_entry(p: &str) -> bool {
+    match p.split_once('=') {
+        Some((k, v)) => valid_android_prop_name(k) && valid_shell_value(v),
+        None => false,
+    }
+}
+
+/// Snapshot (`savevm`) tags follow the checkpoint-name rules
+/// (P2-15): alnum `.` `_` `-`, at most 100 chars, no leading/trailing
+/// dot — reuse `valid_checkpoint_name` instead of duplicating it, so
+/// the tag can never break out of the HMP `savevm <tag>` command.
+fn valid_snapshot_tag(tag: &str) -> bool {
+    crate::launcher::valid_checkpoint_name(tag)
+}
+
 /// Pure validator for guest-supplied `pidof` output. `adb_shell`
-/// merges stdout+stderr and ignores the exit status, so this text is
-/// fully guest-controlled (an adb error string reaches it verbatim)
-/// and must NEVER be interpolated into a root serial-shell command
-/// unvalidated. Accepts only a non-empty, whitespace-separated list
+/// output is guest-controlled stdout (`adb_run` status-gating drops
+/// adb's own errors, but a shell command's stdout is still fully
+/// guest-controlled), so this text must NEVER be interpolated into a
+/// root serial-shell command unvalidated. Accepts only a non-empty, whitespace-separated list
 /// of decimal `u32` pid tokens on a single line: leading/trailing
 /// whitespace (the trailing newline adb appends) is trimmed, but an
 /// internal newline/CR, any non-digit token (`123; reboot`, `abc`,
@@ -3962,17 +4088,27 @@ pub fn run_fgo_test(
     // operator asked for the props, but nothing relaunches to consume
     // startup-only ones there.
     {
-        let valid: Vec<&String> = cfg
-            .setprops
-            .iter()
-            .filter(|p| p.split_once('=').is_some_and(|(k, _)| !k.is_empty()))
-            .collect();
+        // Partition on the P2-15 validators: an invalid prop name or a
+        // value carrying a line break/NUL is skipped (with a step
+        // note), never interpolated into the batched guest shell.
+        let (valid, invalid): (Vec<&String>, Vec<&String>) =
+            cfg.setprops.iter().partition(|p| valid_setprop_entry(p));
+        if !invalid.is_empty() {
+            s.steps.push(format!(
+                "skipped invalid --setprop entries: {}",
+                invalid
+                    .iter()
+                    .map(|p| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if !valid.is_empty() {
             let batch = valid
                 .iter()
                 .map(|p| {
                     let (k, v) = p.split_once('=').unwrap_or((p.as_str(), ""));
-                    format!("setprop {k} {v}")
+                    format!("setprop {k} {}", shell_single_quote(v))
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
@@ -3997,13 +4133,29 @@ pub fn run_fgo_test(
     } else if let Some(extra) = &cfg.launch_unity_extra {
         // --launch-unity-extra: same preceding unlock/immersive/bridge
         // flow, but start the Unity player activity directly with the
-        // operator's unity extra (double-quoted through adb shell).
-        let cmd = format!(
-            "am start -n com.aniplex.fategrandorder/jp.delightworks.Fgo.player.AndroidPlugin -e unity \"{extra}\""
-        );
-        s.adb_shell(&cmd, Duration::from_secs(30))
+        // operator's unity extra (single-quoted through adb shell,
+        // P2-15). A value carrying a line break/NUL is skipped and
+        // the launch falls back to monkey.
+        if valid_shell_value(extra) {
+            let cmd = format!(
+                "am start -n com.aniplex.fategrandorder/jp.delightworks.Fgo.player.AndroidPlugin -e unity {}",
+                shell_single_quote(extra)
+            );
+            s.adb_shell(&cmd, Duration::from_secs(30))
+                .map(|o| o.trim().to_string())
+                .unwrap_or_default()
+        } else {
+            s.steps.push(
+                "ignoring --launch-unity-extra (contains newline/CR/NUL); using monkey launch"
+                    .to_string(),
+            );
+            s.adb_shell(
+                "monkey -p com.aniplex.fategrandorder -c android.intent.category.LAUNCHER 1",
+                Duration::from_secs(30),
+            )
             .map(|o| o.trim().to_string())
             .unwrap_or_default()
+        }
     } else {
         s.adb_shell(
             "monkey -p com.aniplex.fategrandorder -c android.intent.category.LAUNCHER 1",
@@ -4014,7 +4166,12 @@ pub fn run_fgo_test(
     };
     s.steps.push(format!(
         "launch ({}): {launch_out}",
-        if cfg.launch_unity_extra.is_some() && !cfg.skip_install {
+        if cfg
+            .launch_unity_extra
+            .as_deref()
+            .is_some_and(valid_shell_value)
+            && !cfg.skip_install
+        {
             "am start -e unity"
         } else {
             "monkey"
@@ -5541,6 +5698,129 @@ mod tests {
             assert_eq!(parse_pidof_pids(out), None, "{out:?}");
             assert_eq!(first_pidof_pid(out), None, "{out:?}");
         }
+    }
+
+    #[test]
+    fn adb_outcome_gates_on_status() {
+        use super::adb_outcome;
+        // Success with empty stdout still means "adbd answered".
+        assert_eq!(
+            adb_outcome(true, String::new(), String::new()),
+            Some(String::new())
+        );
+        // Success keeps stdout only; stderr noise is dropped.
+        assert_eq!(
+            adb_outcome(true, "1\n".to_string(), "warning".to_string()),
+            Some("1\n".to_string())
+        );
+        // Failure is None even when adb printed an error string (or
+        // partial stdout): it must never masquerade as a shell answer.
+        assert_eq!(
+            adb_outcome(false, String::new(), "error: device offline".to_string()),
+            None
+        );
+        assert_eq!(
+            adb_outcome(false, "partial".to_string(), "boom".to_string()),
+            None
+        );
+    }
+
+    #[test]
+    fn shell_single_quote_keeps_payloads_in_one_token() {
+        use super::shell_single_quote;
+        let cases: &[(&str, &str)] = &[
+            ("", "''"),
+            ("a b", "'a b'"),
+            ("$(reboot)", "'$(reboot)'"),
+            (";rm -rf /", "';rm -rf /'"),
+            ("\"x\"", r#"'"x"'"#),
+            ("`reboot`", "'`reboot`'"),
+            ("a'b", r"'a'\''b'"),
+            ("'", r"''\'''"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(shell_single_quote(input), *expected, "input: {input:?}");
+        }
+    }
+
+    #[test]
+    fn android_prop_name_and_setprop_entry_validation() {
+        use super::{valid_android_prop_name, valid_setprop_entry, valid_shell_value};
+        for ok in ["a", "debug.example", "persist.sys.nativebridge", "a-b_c.1"] {
+            assert!(valid_android_prop_name(ok), "{ok:?}");
+        }
+        assert!(
+            valid_android_prop_name(&"a".repeat(31)),
+            "31 chars is the max"
+        );
+        for bad in ["", "a b", "a;b", "a$b", "a/b", "a=b", "a\nb", "a'b", "é"] {
+            assert!(!valid_android_prop_name(bad), "{bad:?}");
+        }
+        assert!(
+            !valid_android_prop_name(&"a".repeat(32)),
+            "32 chars exceeds the max"
+        );
+        // Values may contain spaces/shell metachars (they are
+        // single-quoted at the call site) but no line break/NUL.
+        for ok in ["debug.example=1", "debug.example=", "k=a b;$(reboot)"] {
+            assert!(valid_setprop_entry(ok), "{ok:?}");
+        }
+        for bad in [
+            "=1",
+            "novalue",
+            "bad key=1",
+            "a;b=1",
+            "k=v\nreboot",
+            "k=v\rx",
+            "k=v\0x",
+        ] {
+            assert!(!valid_setprop_entry(bad), "{bad:?}");
+        }
+        assert!(valid_shell_value("a b;$(x)"));
+        assert!(!valid_shell_value("a\nb"));
+        assert!(!valid_shell_value("a\rb"));
+        assert!(!valid_shell_value("a\0b"));
+    }
+
+    #[test]
+    fn snapshot_tag_validation_reuses_checkpoint_rules() {
+        use super::valid_snapshot_tag;
+        for ok in ["after-boot", "v1.2_final", "a"] {
+            assert!(valid_snapshot_tag(ok), "{ok:?}");
+        }
+        assert!(valid_snapshot_tag(&"a".repeat(100)), "100 chars is the max");
+        for bad in [
+            "", ".lead", "trail.", "a/b", "a b", "a;b", "savevm x", "a\nb",
+        ] {
+            assert!(!valid_snapshot_tag(bad), "{bad:?}");
+        }
+        assert!(
+            !valid_snapshot_tag(&"a".repeat(101)),
+            "101 chars exceeds the max"
+        );
+    }
+
+    #[test]
+    fn loopback_port_preflight_rejects_squatted_port() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let err = super::check_loopback_port_free(port, "QMP").unwrap_err();
+        assert!(err.contains("QMP"), "err: {err}");
+        assert!(err.contains(&port.to_string()), "err names the port: {err}");
+    }
+
+    #[test]
+    fn loopback_port_preflight_passes_free_port() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        super::check_loopback_port_free(port, "QMP").unwrap();
+        let cfg = QemuConfig {
+            qmp_port: port,
+            ..Default::default()
+        };
+        super::check_loopback_ports_free(&cfg).unwrap();
     }
 
     #[test]
