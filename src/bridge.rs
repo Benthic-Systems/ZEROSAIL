@@ -53,6 +53,9 @@ pub const WINDOW_REFIND_MS: i64 = 1000;
 pub const ADB_WAIT_S: u64 = 300;
 pub const ADB_CONNECT_EVERY_S: u64 = 10;
 pub const ADB_SIZE_POLL_S: u64 = 2;
+/// I-01: while waiting for the guest size, re-check for a pre-bridge
+/// pointer grab at most this often (aligned with `WINDOW_REFIND_MS`).
+pub const STARTUP_GRAB_RECHECK_MS: i64 = 1000;
 /// Single-instance guard (per-session, no admin rights needed).
 pub const MUTEX_NAME: &str = "Local\\zero-sail-mouse-bridge";
 
@@ -131,6 +134,52 @@ pub fn scroll_fling(notches: f64, gy: i32, guest_h: i32) -> (i32, i64) {
 /// notch and >= 100 ms since the last notch (idle debounce).
 pub fn scroll_ready(accum: i32, dirty: bool, last_tick: i64, now: i64) -> bool {
     dirty && accum.abs() >= SCROLL_UNIT && since_ms(now, last_tick) >= SCROLL_IDLE_MS
+}
+
+/// One step's decisions for the patient guest-size wait (I-01). The hook
+/// must be installed before the first poll so clicks during the wait are
+/// swallowed (never reach QEMU and engage its pointer grab); after the
+/// size is known the legacy post-wait path owns hook/grab handling, so
+/// every field stays `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupDecision {
+    pub install_hook: bool,
+    pub recheck_grab: bool,
+    pub abort: bool,
+}
+
+/// Pure decision for one guest-size-wait step: install the hook on the
+/// first step, re-check the grab every `STARTUP_GRAB_RECHECK_MS`, and
+/// abort once the `waited_s` budget is spent or a stop was requested.
+/// `now_ms`/`last_grab_recheck_ms` are monotonic readings (the caller
+/// stamps `last_grab_recheck_ms = now_ms` whenever it acts on a recheck).
+pub fn startup_decision(
+    hook_installed: bool,
+    guest_size_known: bool,
+    stop_requested: bool,
+    waited_s: u64,
+    now_ms: i64,
+    last_grab_recheck_ms: i64,
+) -> StartupDecision {
+    if guest_size_known {
+        return StartupDecision {
+            install_hook: false,
+            recheck_grab: false,
+            abort: false,
+        };
+    }
+    if stop_requested || waited_s >= ADB_WAIT_S {
+        return StartupDecision {
+            install_hook: false,
+            recheck_grab: false,
+            abort: true,
+        };
+    }
+    StartupDecision {
+        install_hook: !hook_installed,
+        recheck_grab: since_ms(now_ms, last_grab_recheck_ms) >= STARTUP_GRAB_RECHECK_MS,
+        abort: false,
+    }
 }
 
 /// Client-area pixel → guest pixel. Clamps into the client rect instead of
@@ -616,6 +665,33 @@ mod win {
         hwnd.0 != 0 && window_title(hwnd).contains("Press Ctrl-Alt-G")
     }
 
+    /// Release a grab that predates (or slipped past) the bridge: only
+    /// when QEMU is foreground+grabbed right now, so the synthetic
+    /// Ctrl+Alt+G can never land in another app. Used for the periodic
+    /// re-checks during the guest-size wait and the legacy one-shot
+    /// check right after it.
+    unsafe fn maybe_release_grab(hwnd: HWND) {
+        if hwnd.0 != 0 && GetForegroundWindow() == hwnd && is_grabbed(hwnd) {
+            send_alt_g();
+            println!("mouse-bridge: grab release sent (window was foreground+grabbed)");
+        }
+    }
+
+    /// One periodic re-check during the guest-size wait: keep the hook's
+    /// window reference fresh (throttled like the pump's re-find), then
+    /// release a foreground grab if one engaged before the hook caught
+    /// the click (or while a blocking adb poll starved the hook).
+    unsafe fn startup_recheck(hwnd: &mut HWND, pattern: &str, now: i64, last_find_ms: &mut i64) {
+        if (hwnd.0 == 0 || !IsWindowVisible(*hwnd).as_bool())
+            && since_ms(now, *last_find_ms) >= WINDOW_REFIND_MS
+        {
+            *last_find_ms = now;
+            *hwnd = find_qemu_window(pattern);
+            set_hwnd(*hwnd);
+        }
+        maybe_release_grab(*hwnd);
+    }
+
     // ------------------------------------------------------------- adb sink
 
     /// adb command sink: a persistent `adb shell` for taps (one long-lived
@@ -811,6 +887,24 @@ mod win {
         start.elapsed().as_millis() as i64
     }
 
+    /// Drain the thread message queue once (what makes WH_MOUSE_LL
+    /// callbacks fire on this thread). Returns true on `WM_QUIT`.
+    fn pump_messages() -> bool {
+        unsafe {
+            let mut msg = MSG::default();
+            let mut quitting = false;
+            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    quitting = true;
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            quitting
+        }
+    }
+
     fn handle_event(
         p: &mut Pump,
         adb: &mut Adb,
@@ -977,38 +1071,26 @@ mod win {
                 std::process::id()
             );
 
+            let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
+
             // Patient startup: the bridge may be launched before the guest
             // is up (or before a VM restart) - retry connect + size, and the
-            // pump's window re-find handles a window that appears later.
-            let mut guest = None;
-            let mut waited_s: u64 = 0;
-            let mut next_connect_s: u64 = 0;
-            while guest.is_none() && waited_s < ADB_WAIT_S {
-                if waited_s >= next_connect_s {
-                    adb_connect(&adb_path, &opts.adb_serial);
-                    next_connect_s = waited_s + ADB_CONNECT_EVERY_S;
-                }
-                guest = query_guest_size(&adb_path, &opts.adb_serial);
-                if guest.is_none() {
-                    std::thread::sleep(Duration::from_secs(ADB_SIZE_POLL_S));
-                    waited_s += ADB_SIZE_POLL_S;
-                }
-            }
-            let Some(guest) = guest else {
-                eprintln!(
-                    "could not query guest screen size via adb ({}) within {ADB_WAIT_S}s; is the VM up?",
-                    opts.adb_serial
-                );
-                return ExitCode::FAILURE;
-            };
-            if waited_s > 0 {
-                println!("mouse-bridge: guest size acquired after {waited_s}s");
-            }
-
-            let hwnd = find_qemu_window(&opts.title_pattern);
+            // window re-find handles a window that appears later.
+            //
+            // I-01: locate the window and install the WH_MOUSE_LL hook
+            // BEFORE the wait (`startup_decision` emits install on the
+            // first step), and pump hook messages in slices between polls,
+            // so clicks during the (up to 300 s) boot are swallowed instead
+            // of reaching QEMU and engaging its pointer grab. Events
+            // captured before the size is known are gated: they are
+            // discarded below, never replayed onto the booted guest. A
+            // grab that still engaged (e.g. a click during a blocking adb
+            // poll) is re-checked periodically, not just once after.
+            let wait_start = Instant::now();
+            let mut hwnd = find_qemu_window(&opts.title_pattern);
             set_hwnd(hwnd);
             if hwnd.0 == 0 {
-                println!("mouse-bridge: WARNING - no QEMU window at startup; the pump will keep retrying");
+                println!("mouse-bridge: WARNING - no QEMU window at startup; retrying during the guest-size wait");
             } else {
                 println!(
                     "mouse-bridge: target window hwnd={} dpi={} title='{}'",
@@ -1017,21 +1099,125 @@ mod win {
                     window_title(hwnd)
                 );
             }
-
-            println!(
-                "mouse-bridge: pid={} started (Rust bridge)",
-                std::process::id()
-            );
-            if install_hook().0 == 0 {
-                eprintln!("SetWindowsHookExW failed");
-                return ExitCode::FAILURE;
+            let mut hook_installed = false;
+            let mut guest = None;
+            let mut waited_s: u64 = 0;
+            let mut next_connect_s: u64 = 0;
+            let mut last_grab_recheck_ms: i64 = -STARTUP_GRAB_RECHECK_MS;
+            let mut last_find_ms: i64 = -WINDOW_REFIND_MS;
+            let mut aborted = false;
+            let mut timed_out = false;
+            while guest.is_none() && !aborted {
+                let now = wait_start.elapsed().as_millis() as i64;
+                let decision = startup_decision(
+                    hook_installed,
+                    guest.is_some(),
+                    STOP.load(Ordering::SeqCst),
+                    waited_s,
+                    now,
+                    last_grab_recheck_ms,
+                );
+                if decision.abort {
+                    timed_out = waited_s >= ADB_WAIT_S;
+                    break;
+                }
+                if decision.install_hook {
+                    if install_hook().0 == 0 {
+                        eprintln!("SetWindowsHookExW failed");
+                        return ExitCode::FAILURE;
+                    }
+                    hook_installed = true;
+                    println!(
+                        "mouse-bridge: pid={} started (Rust bridge)",
+                        std::process::id()
+                    );
+                }
+                if decision.recheck_grab {
+                    last_grab_recheck_ms = now;
+                    startup_recheck(&mut hwnd, &opts.title_pattern, now, &mut last_find_ms);
+                }
+                if pump_messages() {
+                    break;
+                }
+                if waited_s >= next_connect_s {
+                    adb_connect(&adb_path, &opts.adb_serial);
+                    next_connect_s = waited_s + ADB_CONNECT_EVERY_S;
+                }
+                guest = query_guest_size(&adb_path, &opts.adb_serial);
+                if guest.is_none() {
+                    // Sleep in 5 ms pump slices (the main loop's cadence)
+                    // so hook callbacks fire - and swallow - throughout
+                    // the wait instead of only after it.
+                    let mut slept_ms: u64 = 0;
+                    while slept_ms < ADB_SIZE_POLL_S * 1000 && !aborted {
+                        if pump_messages() {
+                            aborted = true;
+                            break;
+                        }
+                        let now = wait_start.elapsed().as_millis() as i64;
+                        let decision = startup_decision(
+                            hook_installed,
+                            guest.is_some(),
+                            STOP.load(Ordering::SeqCst),
+                            waited_s,
+                            now,
+                            last_grab_recheck_ms,
+                        );
+                        if decision.abort {
+                            aborted = true;
+                            break;
+                        }
+                        if decision.recheck_grab {
+                            last_grab_recheck_ms = now;
+                            startup_recheck(&mut hwnd, &opts.title_pattern, now, &mut last_find_ms);
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                        slept_ms += 5;
+                    }
+                    waited_s += ADB_SIZE_POLL_S;
+                }
             }
-            // One-time release of a grab that predates the bridge (best
-            // effort; only when QEMU is already foreground+grabbed).
-            if hwnd.0 != 0 && GetForegroundWindow() == hwnd && is_grabbed(hwnd) {
-                send_alt_g();
-                println!("mouse-bridge: initial grab release sent (window was foreground+grabbed)");
+            let Some(guest) = guest else {
+                uninstall_hook();
+                if timed_out {
+                    eprintln!(
+                        "could not query guest screen size via adb ({}) within {ADB_WAIT_S}s; is the VM up?",
+                        opts.adb_serial
+                    );
+                    return ExitCode::FAILURE;
+                }
+                println!("mouse-bridge: stopped during guest-size wait (hook removed)");
+                return ExitCode::SUCCESS;
+            };
+            if waited_s > 0 {
+                println!("mouse-bridge: guest size acquired after {waited_s}s");
             }
+            // Events swallowed while the size was unknown were gated, not
+            // gestured: drop them rather than replay stale boot-time
+            // clicks/wheel flings onto the now-booted guest.
+            let discarded = hook()
+                .queue
+                .lock()
+                .map(|mut q| {
+                    let n = q.len();
+                    q.clear();
+                    n
+                })
+                .unwrap_or(0);
+            if discarded > 0 {
+                println!(
+                    "mouse-bridge: discarded {discarded} mouse event(s) captured before guest size was known"
+                );
+            }
+            // Refresh the window if it was lost during the wait (the
+            // periodic recheck normally keeps it current).
+            if hwnd.0 == 0 || !IsWindowVisible(hwnd).as_bool() {
+                hwnd = find_qemu_window(&opts.title_pattern);
+                set_hwnd(hwnd);
+            }
+            // Legacy one-shot release of a grab that predates the bridge
+            // (final check; periodic rechecks already ran during the wait).
+            maybe_release_grab(hwnd);
             println!(
                 "mouse-bridge: guest {}x{}, window title ~ '{}', adb serial {}",
                 guest.0, guest.1, opts.title_pattern, opts.adb_serial
@@ -1044,7 +1230,6 @@ mod win {
                  (swallowed -> adb touch gestures); Ctrl+C to stop"
             );
 
-            let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
             let mut adb = Adb::new(adb_path, opts.adb_serial.clone());
             let start = Instant::now();
             let mut p = Pump {
@@ -1061,8 +1246,6 @@ mod win {
                 last_events: 0,
                 last_cursor: (0, 0),
             };
-            let mut msg = MSG::default();
-
             loop {
                 if STOP.load(Ordering::SeqCst) {
                     break;
@@ -1071,16 +1254,7 @@ mod win {
                 // makes WH_MOUSE_LL callbacks fire on this thread. WM_QUIT
                 // ends the pump (the bridge itself never posts it, but an
                 // external PostThreadMessage/close must not be ignored).
-                let mut quitting = false;
-                while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
-                    if msg.message == WM_QUIT {
-                        quitting = true;
-                        break;
-                    }
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                if quitting {
+                if pump_messages() {
                     break;
                 }
 
@@ -1407,6 +1581,79 @@ mod tests {
             map_client_to_guest(99999, 99999, 1280, 720, 1080, 1920),
             Some((1079, 1917))
         );
+    }
+
+    #[test]
+    fn startup_hook_installed_before_first_poll() {
+        // I-01: the very first wait step must install the hook (the caller
+        // installs before connect/poll), and only once.
+        let first = startup_decision(false, false, false, 0, 0, -STARTUP_GRAB_RECHECK_MS);
+        assert!(first.install_hook);
+        assert!(!first.abort);
+        let next = startup_decision(true, false, false, 0, 0, -STARTUP_GRAB_RECHECK_MS);
+        assert!(!next.install_hook);
+    }
+
+    #[test]
+    fn startup_grab_recheck_is_periodic() {
+        // Rechecks fire on the STARTUP_GRAB_RECHECK_MS cadence, stamped by
+        // the caller, never between beats.
+        let mut last = -STARTUP_GRAB_RECHECK_MS;
+        let mut hits = Vec::new();
+        for now in (0..=5000).step_by(250) {
+            let d = startup_decision(true, false, false, 0, now, last);
+            if d.recheck_grab {
+                hits.push(now);
+                last = now;
+            }
+        }
+        assert_eq!(hits, [0, 1000, 2000, 3000, 4000, 5000]);
+        // A last-recheck in the future is never due.
+        assert!(!startup_decision(true, false, false, 0, 1000, 5000).recheck_grab);
+    }
+
+    #[test]
+    fn startup_wait_timeout_still_bounded() {
+        // Simulate the caller: poll (fail), advance by ADB_SIZE_POLL_S,
+        // repeat. Abort must land exactly when the budget is spent -
+        // finite polls, no install/recheck on the aborting step.
+        let mut waited_s = 0;
+        let mut polls = 0;
+        loop {
+            let d = startup_decision(true, false, false, waited_s, 0, 0);
+            if d.abort {
+                assert_eq!(waited_s, ADB_WAIT_S);
+                assert!(!d.install_hook && !d.recheck_grab);
+                break;
+            }
+            polls += 1;
+            waited_s += ADB_SIZE_POLL_S;
+            assert!(polls <= ADB_WAIT_S / ADB_SIZE_POLL_S, "wait not bounded");
+        }
+        assert_eq!(polls, ADB_WAIT_S / ADB_SIZE_POLL_S);
+        // Overshoot and an explicit stop both abort immediately.
+        assert!(startup_decision(true, false, false, ADB_WAIT_S + 1, 0, 0).abort);
+        assert!(startup_decision(true, false, true, 0, 0, 0).abort);
+    }
+
+    #[test]
+    fn startup_no_decisions_after_size_known() {
+        // Once the size is known the wait loop has exited: no install, no
+        // recheck, no abort - post-wait behavior is unchanged even if the
+        // budget/stop inputs look abort-worthy.
+        for hook_installed in [false, true] {
+            for stop in [false, true] {
+                let d = startup_decision(hook_installed, true, stop, ADB_WAIT_S, 999_999, -1);
+                assert_eq!(
+                    d,
+                    StartupDecision {
+                        install_hook: false,
+                        recheck_grab: false,
+                        abort: false,
+                    }
+                );
+            }
+        }
     }
 
     #[test]
