@@ -434,7 +434,6 @@ pub fn recommended_accel_only() -> String {
 /// QEMU `-audiodev` driver names recognised by `parse_audiodev_help`:
 /// every backend name QEMU builds are known to list (`-audiodev help` /
 /// `-audio help`), across platforms and versions.
-#[allow(dead_code)]
 const KNOWN_AUDIO_BACKENDS: &[&str] = &[
     "alsa",
     "coreaudio",
@@ -470,7 +469,6 @@ const KNOWN_AUDIO_BACKENDS: &[&str] = &[
 /// nothing, and empty, garbage, or unrecognised-format input returns an
 /// empty vec — the caller then falls back to the static per-OS default
 /// (see `pick_audio_backend`). Pure — unit-tested.
-#[allow(dead_code)]
 pub fn parse_audiodev_help(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw_line in text.lines() {
@@ -529,7 +527,6 @@ pub fn parse_audiodev_help(text: &str) -> Vec<String> {
 /// chain (`wav`, `jack`, `spice`, `oss`, ...) are parsed faithfully
 /// but are never chosen as an automatic default — e.g. `wav` writes
 /// to a file instead of playing to the host.
-#[allow(dead_code)]
 const AUDIO_BACKEND_FALLBACK_CHAIN: &[&str] = &[
     "dsound",
     "pa",
@@ -561,11 +558,10 @@ const AUDIO_BACKEND_FALLBACK_CHAIN: &[&str] = &[
 /// - `preferred == "none"` is treated as the static placeholder for
 ///   unsupported OSes, not as an explicit mute request: a real
 ///   backend from step 2 beats it. (An explicit user
-///   `--audio-backend none` is expected to bypass this selector
-///   entirely in the supervisor wiring.)
+///   `--audio-backend none` bypasses this selector entirely in the
+///   supervisor wiring — see `supervisor::launch_audio_backend`.)
 ///
 /// Pure — unit-tested.
-#[allow(dead_code)]
 pub fn pick_audio_backend(available: &[String], preferred: &str) -> String {
     let preferred_norm = preferred.trim().to_ascii_lowercase();
     let find_present = |name: &str| {
@@ -604,10 +600,9 @@ pub fn pick_audio_backend(available: &[String], preferred: &str) -> String {
 /// unrecognised output yields an empty vec, which `pick_audio_backend`
 /// maps back to the static per-OS preferred backend.
 ///
-/// Not yet wired into the supervisor (deferred until the parallel
-/// supervisor lane merges); the parser/selector are the tested core
-/// and wiring is then a one-line call.
-#[allow(dead_code)]
+/// Wired into the supervisor's launch prep (`spawn_qemu` via
+/// `detect_launch_audio_config`), which only probes when a launch
+/// has a sound device and no explicit `--audio-backend`.
 pub fn probe_audio_backends(qemu: &Path) -> Vec<String> {
     let mut cmd = std::process::Command::new(qemu);
     cmd.arg("-audiodev").arg("help");

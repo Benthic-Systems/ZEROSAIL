@@ -181,10 +181,13 @@ pub struct QemuConfig {
     /// gives the guest HAL an output to enumerate.
     pub audio_device: Option<String>,
     /// QEMU `-audiodev` backend name for the sound device ("dsound",
-    /// "pa", "coreaudio", "none", ...). None = the host-platform default
-    /// from `platform::default_audio_backend` (on Windows: "dsound",
-    /// real host audio; probed 2026-12-12: dsound present in the local
-    /// Windows build, waveout not compiled into it). "none" = the silent
+    /// "pa", "coreaudio", "none", ...). None = detected at launch prep
+    /// from the QEMU binary's own backend list, preferring the
+    /// host-platform default from `platform::default_audio_backend`
+    /// (on Windows: "dsound", real host audio; probed 2026-12-12:
+    /// dsound present in the local Windows build, waveout not compiled
+    /// into it) — see `detect_launch_audio_config`. An explicit value
+    /// wins verbatim and skips detection entirely. "none" = the silent
     /// backend (deterministic headless runs with no host-audio
     /// dependency).
     pub audio_backend: Option<String>,
@@ -415,6 +418,21 @@ impl QemuConfig {
         }
     }
 
+    /// Clone with `audio_backend` resolved from a probed available-
+    /// backend list (see `launch_audio_backend`): explicit values are
+    /// kept verbatim, `None` becomes the selector's pick. A config
+    /// with no `audio_device` is returned unchanged (no sound device
+    /// means no `-audiodev` arg to resolve). Pure — the probing and
+    /// logging live in `detect_launch_audio_config`.
+    fn with_resolved_audio_backend(&self, available: &[String]) -> QemuConfig {
+        let mut cfg = self.clone();
+        if cfg.audio_device.is_some() {
+            let backend = launch_audio_backend(cfg.audio_backend.as_deref(), available);
+            cfg.audio_backend = Some(backend);
+        }
+        cfg
+    }
+
     /// Command-line arguments (excluding the binary itself).
     pub fn build_args(&self) -> Vec<String> {
         let mut args = vec![
@@ -516,10 +534,12 @@ impl QemuConfig {
             args.push(format!("{dev},netdev=n0"));
         }
         if let Some(dev) = &self.audio_device {
-            // Backend: explicit --audio-backend wins; the default is the
-            // host platform's backend (Windows: dsound, real host audio
-            // — probed 2026-12-12 on the reference Windows build;
-            // waveout is not compiled into it). "none" restores the old
+            // Backend: explicit --audio-backend wins; at launch prep
+            // `spawn_qemu` has already resolved `audio_backend` from
+            // the binary's probed backend list (preferred = the host
+            // platform default, Windows: dsound), so the fallback
+            // below is only hit by direct `build_args` callers (plan
+            // output, tests). "none" restores the old
             // silent/deterministic behavior. The guest enumerates the
             // sound device either way.
             let backend = self
@@ -554,6 +574,25 @@ impl QemuConfig {
             args.push("usb-tablet".to_string());
         }
         args
+    }
+}
+
+/// Backend chosen for one launch, given the probed available backends
+/// (`probe::probe_audio_backends` output; empty = probe failed, timed
+/// out, or help format unrecognised). An explicit `--audio-backend`
+/// wins verbatim — including "none", which must stay a silent-backend
+/// request and not be upgraded by the selector's
+/// "none"-as-platform-placeholder rule. Otherwise the probe selector
+/// runs with the host platform's static default as preferred, so an
+/// empty probe preserves the pre-detection behaviour exactly and,
+/// on Windows with dsound present, the pick is dsound — identical
+/// to the old static default. Pure.
+fn launch_audio_backend(explicit: Option<&str>, available: &[String]) -> String {
+    match explicit {
+        Some(name) => name.to_string(),
+        None => {
+            crate::probe::pick_audio_backend(available, crate::platform::default_audio_backend())
+        }
     }
 }
 
@@ -1033,6 +1072,43 @@ fn check_loopback_ports_free(cfg: &QemuConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Launch-prep audio detection: when the config has a sound device
+/// and no explicit `--audio-backend`, probe the QEMU binary's own
+/// `-audiodev help` list (bounded by the probe's internal 10 s
+/// timeout — the only added launch latency on such spawns) and
+/// resolve the backend through
+/// `launch_audio_backend`. Detection can never fail a launch: any
+/// probe failure/timeout yields an empty list, which the selector
+/// maps back to the static per-OS preferred backend. No sound
+/// device or an explicit backend skips the probe entirely (the
+/// formatter guest and silent runs pay nothing). Logs the detected
+/// list and chosen backend to stderr, matching this module's other
+/// `eprintln!` notes; suppressed under `quiet_stdio`, where the TUI
+/// owns the terminal.
+fn detect_launch_audio_config(binary: &Path, cfg: &QemuConfig) -> QemuConfig {
+    if cfg.audio_device.is_none() || cfg.audio_backend.is_some() {
+        return cfg.clone();
+    }
+    let available = crate::probe::probe_audio_backends(binary);
+    let resolved = cfg.with_resolved_audio_backend(&available);
+    if !cfg.quiet_stdio {
+        if let Some(chosen) = resolved.audio_backend.as_deref() {
+            eprintln!(
+                "audio backends from `{} -audiodev help`: [{}]; using -audiodev {},id=snd0{}",
+                binary.display(),
+                available.join(", "),
+                chosen,
+                if available.is_empty() {
+                    " (none detected; static platform default)"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    resolved
+}
+
 /// Spawn QEMU with the given config. On Windows the child is spawned
 /// with `CREATE_NO_WINDOW` and piped stdio forwarded to this
 /// process's stdout/stderr (see `configure_qemu_stdio`), so QEMU's
@@ -1044,10 +1120,18 @@ fn check_loopback_ports_free(cfg: &QemuConfig) -> Result<(), String> {
 /// `probe` never call this, so they never warn or refuse. The
 /// loopback-port preflight (`check_loopback_ports_free`) runs here so
 /// every session start (smoke / linux / Android / formatter guest)
-/// fails fast on a squatted QMP/VNC/serial port.
+/// fails fast on a squatted QMP/VNC/serial port. Audio-detection
+/// launch prep (`detect_launch_audio_config`: probe the binary's
+/// `-audiodev help` list and resolve the backend) also runs here,
+/// after the port preflight.
 pub fn spawn_qemu(binary: &Path, cfg: &QemuConfig) -> std::io::Result<Child> {
     check_loopback_ports_free(cfg)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::AddrInUse, e))?;
+    // Resolve the -audiodev backend from the binary's probed list
+    // before building args (port preflight above runs first, so a
+    // squatted port never pays the probe timeout). Never errors.
+    let resolved = detect_launch_audio_config(binary, cfg);
+    let cfg = &resolved;
     let mut cmd = Command::new(binary);
     cmd.args(cfg.build_args());
     if cfg.quiet_stdio {
@@ -5832,6 +5916,87 @@ mod tests {
             !joined.contains("file:images/android-boot.log"),
             "args: {joined}"
         );
+    }
+
+    #[test]
+    fn launch_audio_backend_explicit_wins_else_selector_with_platform_default() {
+        use super::launch_audio_backend;
+        let win = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Explicit --audio-backend wins verbatim (including the
+        // silent "none" and names absent from the probed list): the
+        // selector's "none"-as-placeholder rule must not upgrade it.
+        assert_eq!(
+            launch_audio_backend(Some("none"), &win(&["dsound", "sdl"])),
+            "none"
+        );
+        assert_eq!(
+            launch_audio_backend(Some("custom"), &win(&["dsound"])),
+            "custom"
+        );
+        // Empty probe (spawn failure / timeout / unrecognised help)
+        // preserves the static platform default exactly.
+        assert_eq!(
+            launch_audio_backend(None, &[]),
+            crate::platform::default_audio_backend()
+        );
+        // Preferred present in the probed list wins. On Windows this
+        // list is the real one and the pick is dsound — identical to
+        // the pre-detection static behaviour.
+        let default = crate::platform::default_audio_backend();
+        let mut with_default = win(&["sdl", "none"]);
+        if !with_default.iter().any(|b| b == default) {
+            with_default.push(default.to_string());
+        }
+        let expected = if default == "none" { "sdl" } else { default };
+        assert_eq!(launch_audio_backend(None, &with_default), expected);
+        // Preferred absent: fallback chain picks sdl here on every
+        // platform (no platform default is in this list except the
+        // "none" placeholder, which the chain beats anyway).
+        assert_eq!(launch_audio_backend(None, &win(&["sdl", "none"])), "sdl");
+        // Only the silent backend probed: still bootable, muted.
+        assert_eq!(launch_audio_backend(None, &win(&["none"])), "none");
+    }
+
+    #[test]
+    fn args_use_audio_backend_resolved_from_detected_list() {
+        let win = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let base = QemuConfig {
+            audio_device: Some("intel-hda".to_string()),
+            ..QemuConfig::default()
+        };
+        // Windows-shaped probed list resolves to dsound on every
+        // platform: preferred on Windows, first fallback elsewhere.
+        let detected = base.with_resolved_audio_backend(&win(&["none", "dsound", "sdl"]));
+        let joined = detected.build_args().join(" ");
+        assert!(
+            joined.contains("-audiodev dsound,id=snd0"),
+            "args: {joined}"
+        );
+        // Resolution clones: the caller's config is untouched.
+        assert_eq!(base.audio_backend, None);
+        // Empty probe keeps the static platform default in the args.
+        let fallen_back = base.with_resolved_audio_backend(&[]);
+        let joined = fallen_back.build_args().join(" ");
+        let expected = format!(
+            "-audiodev {},id=snd0",
+            crate::platform::default_audio_backend()
+        );
+        assert!(joined.contains(&expected), "args: {joined}");
+        // Explicit backends bypass detection entirely, even "none".
+        let silent = QemuConfig {
+            audio_device: Some("intel-hda".to_string()),
+            audio_backend: Some("none".to_string()),
+            ..QemuConfig::default()
+        };
+        let joined = silent
+            .with_resolved_audio_backend(&win(&["dsound", "sdl"]))
+            .build_args()
+            .join(" ");
+        assert!(joined.contains("-audiodev none,id=snd0"), "args: {joined}");
+        // No sound device: nothing to resolve, no -audiodev arg.
+        let no_audio = QemuConfig::default().with_resolved_audio_backend(&win(&["dsound"]));
+        assert_eq!(no_audio.audio_backend, None);
+        assert!(!no_audio.build_args().join(" ").contains("-audiodev"));
     }
 
     #[test]
