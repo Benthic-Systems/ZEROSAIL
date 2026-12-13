@@ -24,6 +24,7 @@ mod memsample;
 mod platform;
 mod prep;
 mod probe;
+mod signing;
 mod supervisor;
 mod tui;
 mod update;

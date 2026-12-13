@@ -1,0 +1,13 @@
+[package]
+name = "release-sign"
+version = "0.1.0"
+edition = "2021"
+description = "Maintainer-only offline Ed25519/minisign signing tool for release SHA256SUMS.txt (never shipped in release zips)"
+
+[profile.release]
+opt-level = 2
+
+# Same version as the shipped verifier (src/signing.rs in the main
+# crate) so the offline signer and the in-binary verifier cannot drift.
+[dependencies]
+minisign = "=0.11.0"

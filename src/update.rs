@@ -9,8 +9,10 @@
 //!    (`0.1.0-pre.2` < `0.1.0-pre.10` < `0.1.0`; a pre-release is older
 //!    than its release),
 //! 3. download `zero-sail-<ver>-windows-x86_64.zip` and
-//!    `SHA256SUMS.txt`, verify the zip's SHA-256 against the sums file,
-//!    extract `zero-sail.exe`, and
+//!    `SHA256SUMS.txt`, verify the zip's SHA-256 against the sums file
+//!    (and, once maintainer keys are pinned — see `src/signing.rs` —
+//!    first verify the detached `SHA256SUMS.txt.minisig` signature over
+//!    the sums bytes, fail-closed), extract `zero-sail.exe`, and
 //! 4. swap it in: rename the running exe to `zero-sail.exe.old`, put the
 //!    new exe at the original path.
 //!
@@ -41,6 +43,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::hashing::sha256_hex;
+use crate::signing::{self, SignatureOutcome};
 
 /// GitHub repository the launcher updates from.
 pub const DEFAULT_REPO: &str = "redivonaut/zero-sail";
@@ -57,8 +60,9 @@ fn user_agent() -> String {
 /// releases JSON and every asset are read through a `take(limit + 1)`
 /// stream counter, so a hostile or broken endpoint can never buffer
 /// unbounded bytes in memory. These are memory-safety limits only —
-/// they are not authenticity (that would need signing; see the module
-/// docs). `MAX_ZIP_ENTRY_BYTES` bounds the inflated `zero-sail.exe`.
+/// authenticity comes from the signature check in `src/signing.rs`
+/// (once keys are pinned). `MAX_ZIP_ENTRY_BYTES` bounds the inflated
+/// `zero-sail.exe`.
 const MAX_RELEASES_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ASSET_UNKNOWN_BYTES: u64 = 16 * 1024 * 1024;
@@ -297,6 +301,16 @@ pub fn sums_asset(release: &Release) -> Option<&Asset> {
     release.assets.iter().find(|a| a.name == "SHA256SUMS.txt")
 }
 
+/// The detached minisign signature asset for the checksum manifest
+/// (`SHA256SUMS.txt.minisig`, uploaded by the maintainer after CI
+/// publishes the sums — never by CI itself; see `src/signing.rs`).
+pub fn sums_signature_asset(release: &Release) -> Option<&Asset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name == signing::SUMS_SIGNATURE_ASSET)
+}
+
 // ---------------------------------------------------------------------
 // Release source (network behind a trait)
 // ---------------------------------------------------------------------
@@ -452,11 +466,36 @@ pub fn check_for_update(
 /// Download, verify, extract and swap in the newest release. Returns
 /// `UpToDate` without touching the install when there is nothing newer;
 /// any failure before the swap leaves the installed exe untouched.
+///
+/// Signature verification uses the keys pinned in this binary
+/// (`signing::PINNED_PUBLIC_KEYS`): placeholder pins mean checksum-only
+/// verification with a warning (the pre-signing behaviour); real pins
+/// make a missing/invalid `SHA256SUMS.txt.minisig` a hard refusal. See
+/// `src/signing.rs` for the two-phase design.
 pub fn perform_update(
     source: &dyn ReleaseSource,
     current: &Version,
     include_prereleases: bool,
     install_exe: &Path,
+) -> Result<UpdateResult, String> {
+    perform_update_with_pins(
+        source,
+        current,
+        include_prereleases,
+        install_exe,
+        &signing::PINNED_PUBLIC_KEYS,
+    )
+}
+
+/// [`perform_update`] with an explicit pin set, so tests can exercise
+/// the pinned (fail-closed) phase with throwaway keys instead of the
+/// shipped placeholder pins.
+pub(crate) fn perform_update_with_pins(
+    source: &dyn ReleaseSource,
+    current: &Version,
+    include_prereleases: bool,
+    install_exe: &Path,
+    pinned_public_keys: &[&str],
 ) -> Result<UpdateResult, String> {
     let report = check_for_update(source, current, include_prereleases)?;
     if !report.update_available {
@@ -504,8 +543,35 @@ pub fn perform_update(
         )
     })?;
 
-    let zip = source.download(zip_asset)?;
     let sums = source.download(sums_asset)?;
+    // Authenticate the sums before trusting any digest in them: once
+    // real keys are pinned, the detached .minisig sibling asset must
+    // verify over these exact bytes, fail-closed (missing/bad/wrong-key
+    // all refuse here, before the zip is even downloaded). In
+    // placeholder mode signing is not configured, the signature asset
+    // is not downloaded, and the checksum-only behaviour is unchanged
+    // apart from the warning. Manual zip installs never reach this
+    // code. See src/signing.rs.
+    let sig_bytes = if signing::signing_configured(pinned_public_keys) {
+        match sums_signature_asset(&report.release) {
+            Some(asset) => Some(source.download(asset)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    match signing::verify_sums_signature(pinned_public_keys, &sums, sig_bytes.as_deref()) {
+        Ok(SignatureOutcome::Verified) => {}
+        Ok(SignatureOutcome::NotConfigured) => {
+            eprintln!(
+                "warning: not-configured: no release-signing public keys are pinned \
+                 in this build; continuing with checksum-only verification \
+                 (SHA256SUMS.txt authenticity is not established)"
+            );
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let zip = source.download(zip_asset)?;
     let sums_text = String::from_utf8_lossy(&sums);
     let expected = expected_sha256(&sums_text, &zip_asset.name)?;
     verify_sha256(&zip, &expected)?;
@@ -1569,6 +1635,136 @@ mod tests {
             UpdateResult::Updated { .. } => panic!("nothing newer than 9.9.9"),
         }
         assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- Release-signing wiring (src/signing.rs) ---------------------
+    // Throwaway keys generated in-test; the shipped placeholder pins are
+    // never replaced by test keys. `perform_update_with_pins` exercises
+    // the pinned (fail-closed) phase.
+
+    /// Sign `sums` with a fresh throwaway Ed25519 key; returns the
+    /// pin (base64 public key) and the detached signature bytes.
+    fn sign_test_sums(sums: &[u8]) -> (String, Vec<u8>) {
+        use minisign::{sign, KeyAlgorithm, KeyPair};
+        let KeyPair { pk, sk } =
+            KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
+        let pin = pk.to_base64();
+        let sig = sign(None, &sk, std::io::Cursor::new(sums), None, None)
+            .unwrap()
+            .to_string();
+        (pin, sig.into_bytes())
+    }
+
+    fn update_fixture_with_sig(zip: Vec<u8>, sums: String, sig: Vec<u8>) -> StaticSource {
+        let r = release(
+            "v9.9.9",
+            false,
+            &[
+                "zero-sail-9.9.9-windows-x86_64.zip",
+                "SHA256SUMS.txt",
+                "SHA256SUMS.txt.minisig",
+            ],
+        );
+        let mut downloads = HashMap::new();
+        downloads.insert("zero-sail-9.9.9-windows-x86_64.zip".to_string(), zip);
+        downloads.insert("SHA256SUMS.txt".to_string(), sums.into_bytes());
+        downloads.insert("SHA256SUMS.txt.minisig".to_string(), sig);
+        StaticSource {
+            releases: vec![r],
+            downloads,
+        }
+    }
+
+    fn signed_fixture() -> (StaticSource, String, Vec<u8>) {
+        let zip = stored_zip("zero-sail.exe", b"MZ-signed-new");
+        let sums = format!("{}  zero-sail-9.9.9-windows-x86_64.zip\n", sha256_hex(&zip));
+        let (pin, sig) = sign_test_sums(sums.as_bytes());
+        let source = update_fixture_with_sig(zip, sums, sig.clone());
+        (source, pin, sig)
+    }
+
+    fn signed_install(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = swap_scratch(tag);
+        let install = dir.join("zero-sail.exe");
+        std::fs::write(&install, b"MZ-old").unwrap();
+        (dir, install)
+    }
+
+    #[test]
+    fn pinned_mode_valid_signature_updates() {
+        let (source, pin, _) = signed_fixture();
+        let (dir, install) = signed_install("pinned-valid");
+        match perform_update_with_pins(&source, &v("0.1.0"), true, &install, &[&pin, ""]).unwrap() {
+            UpdateResult::Updated { to, .. } => assert_eq!(to, v("9.9.9")),
+            UpdateResult::UpToDate { .. } => panic!("expected an update"),
+        }
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-signed-new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_mode_missing_signature_is_refused_without_touching_the_exe() {
+        // Unsigned fixture (no .minisig asset at all) under a real pin.
+        let zip = stored_zip("zero-sail.exe", b"MZ-new");
+        let sums = format!("{}  zero-sail-9.9.9-windows-x86_64.zip\n", sha256_hex(&zip));
+        let (pin, _) = sign_test_sums(sums.as_bytes());
+        let source = update_fixture(zip, sums);
+        let (dir, install) = signed_install("pinned-missing");
+        let err = perform_update_with_pins(&source, &v("0.1.0"), true, &install, &[&pin, ""])
+            .unwrap_err();
+        assert!(err.contains("missing-sig"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        assert!(!dir.join("zero-sail.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_mode_tampered_sums_are_refused_as_bad_sig() {
+        // Signature is over the honest sums; the served sums gain a
+        // trailing comment (checksum would still pass, so only the
+        // signature over the exact bytes can catch this).
+        let (source, pin, _) = signed_fixture();
+        let mut source = source;
+        source
+            .downloads
+            .get_mut("SHA256SUMS.txt")
+            .unwrap()
+            .extend_from_slice(b"# tampered\n");
+        let (dir, install) = signed_install("pinned-bad");
+        let err = perform_update_with_pins(&source, &v("0.1.0"), true, &install, &[&pin, ""])
+            .unwrap_err();
+        assert!(err.contains("bad-sig"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        assert!(!dir.join("zero-sail.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_mode_wrong_key_is_refused() {
+        let (source, _, _) = signed_fixture();
+        let (other_pin, _) = sign_test_sums(b"unrelated sums");
+        let (dir, install) = signed_install("pinned-wrongkey");
+        let err = perform_update_with_pins(&source, &v("0.1.0"), true, &install, &[&other_pin, ""])
+            .unwrap_err();
+        assert!(err.contains("wrong-key"), "{err}");
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn placeholder_mode_proceeds_without_signature() {
+        // The shipped pins are placeholders: an unsigned release updates
+        // checksum-only, exactly as before signing existed.
+        let zip = stored_zip("zero-sail.exe", b"MZ-unsigned-new");
+        let sums = format!("{}  zero-sail-9.9.9-windows-x86_64.zip\n", sha256_hex(&zip));
+        let source = update_fixture(zip, sums);
+        let (dir, install) = signed_install("placeholder");
+        match perform_update(&source, &v("0.1.0"), true, &install).unwrap() {
+            UpdateResult::Updated { to, .. } => assert_eq!(to, v("9.9.9")),
+            UpdateResult::UpToDate { .. } => panic!("expected an update"),
+        }
+        assert_eq!(std::fs::read(&install).unwrap(), b"MZ-unsigned-new");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
