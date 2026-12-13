@@ -52,8 +52,9 @@ USAGE:
   zero-sail gui [--guest NAME] [--config PATH]
 
 Opens a window: pick a guest profile (android-x86, bliss, bliss16),
-edit its QEMU settings (accelerator, audio backend, vCPUs, RAM,
-window/headless, VirGL), start/stop the VM, and watch the serial log.
+edit its QEMU settings (accelerator, audio backend, vCPUs, RAM, CPU
+model, kernel append override, window/headless, VirGL), start/stop
+the VM, and watch the serial log.
 Shares images/launcher-settings.json with `zero-sail play`.
 
   --guest NAME   initial profile selection (default android-x86)
@@ -133,6 +134,70 @@ pub(crate) fn build_vm_config(profile: &str, settings: &ProfileSettings) -> Qemu
     cfg.quiet_stdio = true;
     cfg.stdio_log = Some(PathBuf::from(QEMU_STDIO_LOG));
     cfg
+}
+
+/// The CPU combo's selection for a stored `cpu`: `""` (the
+/// profile-default sentinel, like the accel/audio combos) when unset
+/// or already equal to the profile default, else the stored model.
+pub(crate) fn cpu_combo_value(cpu: Option<&str>, cpu_default: &str) -> String {
+    match cpu {
+        Some(c) if !c.trim().is_empty() && c != cpu_default => c.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Preset values offered by the CPU combo, in the TUI cycle's terms:
+/// the `""` sentinel (profile default) first, then the `qemu64`/`max`
+/// presets that differ from the profile default (so a bare-`qemu64`
+/// profile does not list `qemu64` twice), then any custom stored
+/// model (set via the TUI's free-text edit) so it round-trips.
+pub(crate) fn cpu_preset_values(cpu_default: &str, cpu: Option<&str>) -> Vec<String> {
+    let mut values = vec![String::new()];
+    for preset in ["qemu64", "max"] {
+        if preset != cpu_default {
+            values.push(preset.to_string());
+        }
+    }
+    let current = cpu_combo_value(cpu, cpu_default);
+    if !current.is_empty() && !values.contains(&current) {
+        values.push(current);
+    }
+    values
+}
+
+/// Stored `cpu` for a combo pick: the sentinel (or an explicit pick of
+/// the profile default itself) canonicalizes to `None`, exactly like
+/// the TUI's cycle step back to the profile default.
+pub(crate) fn cpu_from_combo(value: &str, cpu_default: &str) -> Option<String> {
+    if value.is_empty() || value == cpu_default {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// While a text field is being edited, keep its draft verbatim (an
+/// empty draft means unset): the settings are re-read from the stored
+/// value every frame, so trimming here would swallow the trailing
+/// space typed just before the next kernel-append word.
+pub(crate) fn draft_to_option(draft: &str) -> Option<String> {
+    if draft.is_empty() {
+        None
+    } else {
+        Some(draft.to_string())
+    }
+}
+
+/// On commit (focus loss; Enter loses focus in a single-line edit,
+/// mirroring the TUI's Enter-to-commit text edits) trim the draft:
+/// whitespace-only means unset, internal spacing is preserved.
+pub(crate) fn committed_option(draft: &str) -> Option<String> {
+    let trimmed = draft.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 /// Last `max_lines` lines of a text (empty input -> empty vector).
@@ -1147,10 +1212,58 @@ impl GuiApp {
                         .changed();
                 },
             );
-            ui.add_space(4.0);
-            ui.label(muted_text(format!(
-                "CPU model: {cpu_default} (profile default)"
-            )));
+            setting_row(
+                ui,
+                "CPU",
+                "Guest CPU model (-cpu). Presets match `zero-sail play` (profile default, qemu64, max); type a custom model, or clear for the profile default.",
+                |ui| {
+                    let mut value = cpu_combo_value(s.cpu.as_deref(), &cpu_default);
+                    let picked_from = value.clone();
+                    egui::ComboBox::from_id_salt("cpu")
+                        .width(170.0)
+                        .selected_text(if value.is_empty() {
+                            format!("profile default ({cpu_default})")
+                        } else {
+                            value.clone()
+                        })
+                        .show_ui(ui, |ui| {
+                            for preset in cpu_preset_values(&cpu_default, s.cpu.as_deref()) {
+                                let label = if preset.is_empty() {
+                                    "profile default".to_string()
+                                } else {
+                                    preset.clone()
+                                };
+                                ui.selectable_value(&mut value, preset, label);
+                            }
+                        });
+                    if value != picked_from {
+                        let next = cpu_from_combo(&value, &cpu_default);
+                        if next != s.cpu {
+                            s.cpu = next;
+                            changed = true;
+                        }
+                    }
+                    ui.label(muted_text("custom:"));
+                    let mut draft = s.cpu.clone().unwrap_or_default();
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut draft)
+                            .id_salt("cpu-custom")
+                            .hint_text(cpu_default.clone())
+                            .desired_width(150.0),
+                    );
+                    if response.changed() || response.lost_focus() {
+                        let next = if response.lost_focus() {
+                            committed_option(&draft)
+                        } else {
+                            draft_to_option(&draft)
+                        };
+                        if next != s.cpu {
+                            s.cpu = next;
+                            changed = true;
+                        }
+                    }
+                },
+            );
         });
 
         ui.add_space(8.0);
@@ -1199,6 +1312,31 @@ impl GuiApp {
                         );
                     }
                     ui.label(muted_text(s.renderer.label()));
+                },
+            );
+            setting_row(
+                ui,
+                "Append override",
+                "Kernel command line (-append). Empty uses the launch-shape append; a non-empty override wins over the render fragment, exactly as in `zero-sail play`.",
+                |ui| {
+                    let mut draft = s.append_override.clone().unwrap_or_default();
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut draft)
+                            .id_salt("append-override")
+                            .hint_text("(launch default)")
+                            .desired_width(420.0),
+                    );
+                    if response.changed() || response.lost_focus() {
+                        let next = if response.lost_focus() {
+                            committed_option(&draft)
+                        } else {
+                            draft_to_option(&draft)
+                        };
+                        if next != s.append_override {
+                            s.append_override = next;
+                            changed = true;
+                        }
+                    }
                 },
             );
         });
@@ -1609,6 +1747,59 @@ mod tests {
         assert!(json.contains("\"accel\":\"tcg\""), "{json}");
         let loaded: LauncherSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.for_profile("bliss"), entry);
+    }
+
+    #[test]
+    fn build_vm_config_applies_cpu_and_append_override() {
+        // Both fields ride `apply_settings` (already TUI-wired); the GUI
+        // widgets only had to stop hiding them. The override must win
+        // over the VirGL fragment `test_settings` selects.
+        let settings = ProfileSettings {
+            cpu: Some("max".to_string()),
+            append_override: Some("root=/dev/ram0 custom1".to_string()),
+            ..test_settings()
+        };
+        let cfg = build_vm_config("bliss", &settings);
+        assert_eq!(cfg.cpu.as_deref(), Some("max"));
+        assert_eq!(cfg.append.as_deref(), Some("root=/dev/ram0 custom1"));
+    }
+
+    #[test]
+    fn cpu_combo_presets_match_tui_cycle_and_keep_custom() {
+        // Bare-qemu64 default: the sentinel already means qemu64, so
+        // the preset list does not repeat it (TUI dedups the same way).
+        assert_eq!(cpu_preset_values("qemu64", None), ["", "max"]);
+        // Enriched Bliss default: all three cycle options appear.
+        assert_eq!(
+            cpu_preset_values("qemu64,+ssse3", None),
+            ["", "qemu64", "max"]
+        );
+        // A custom model stored by the TUI's text edit round-trips.
+        assert_eq!(
+            cpu_preset_values("qemu64", Some("host")),
+            ["", "max", "host"]
+        );
+        assert_eq!(cpu_combo_value(None, "qemu64"), "");
+        assert_eq!(cpu_combo_value(Some("qemu64"), "qemu64"), "");
+        assert_eq!(cpu_combo_value(Some("max"), "qemu64"), "max");
+        assert_eq!(cpu_from_combo("", "qemu64"), None);
+        assert_eq!(cpu_from_combo("qemu64", "qemu64"), None);
+        assert_eq!(cpu_from_combo("max", "qemu64"), Some("max".to_string()));
+    }
+
+    #[test]
+    fn text_draft_keeps_verbatim_until_commit_trims() {
+        assert_eq!(draft_to_option(""), None);
+        assert_eq!(
+            draft_to_option("root=/dev/ram0 "),
+            Some("root=/dev/ram0 ".to_string())
+        );
+        assert_eq!(
+            committed_option("  root=/dev/ram0 console=ttyS0  "),
+            Some("root=/dev/ram0 console=ttyS0".to_string())
+        );
+        assert_eq!(committed_option("   "), None);
+        assert_eq!(committed_option(""), None);
     }
 
     #[test]
