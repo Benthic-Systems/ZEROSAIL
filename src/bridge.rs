@@ -1216,7 +1216,11 @@ mod win {
     fn start_shell(
         adb: &std::path::Path,
         serial: &str,
-    ) -> (SyncSender<String>, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    ) -> (
+        SyncSender<String>,
+        Arc<AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
         let adb = adb.to_path_buf();
         let serial = serial.to_string();
         let (tx, rx) = mpsc::sync_channel::<String>(ADB_SHELL_QUEUE_CAPACITY);
