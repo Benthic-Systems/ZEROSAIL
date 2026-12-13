@@ -244,10 +244,7 @@ fn open_device(path: &str) -> Option<ClosedHandle> {
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
-    let wide: Vec<u16> = path
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     let handle = unsafe {
         CreateFileW(
             windows::core::PCWSTR(wide.as_ptr()),
@@ -306,7 +303,7 @@ fn device_ioctl(
 #[cfg(windows)]
 fn seek_penalty_kind(handle: windows::Win32::Foundation::HANDLE) -> Option<&'static str> {
     use windows::Win32::System::Ioctl::{
-        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, StorageDeviceSeekPenaltyProperty,
+        PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, IOCTL_STORAGE_QUERY_PROPERTY,
         STORAGE_PROPERTY_QUERY,
     };
     let query = STORAGE_PROPERTY_QUERY {
@@ -367,9 +364,7 @@ fn disk_kind_for_letter(letter: char) -> Option<&'static str> {
 /// Letter -> kind for every mount that carries a drive letter and
 /// answers. Runs on the bounded worker thread (see `enrich_disk_kinds`).
 #[cfg(windows)]
-fn native_disk_kinds(
-    mounts: &[String],
-) -> std::collections::HashMap<char, &'static str> {
+fn native_disk_kinds(mounts: &[String]) -> std::collections::HashMap<char, &'static str> {
     let mut letters: Vec<char> = Vec::new();
     for mount in mounts {
         if let Some(letter) = drive_letter_from_mount(mount) {
@@ -596,8 +591,8 @@ pub fn print_human(r: &ProbeReport) {
 #[cfg(test)]
 mod tests {
     use super::{
-        drive_letter_from_mount, has_hardware_virt, parse_seek_penalty,
-        parse_volume_disk_extents, recommend_accel, unanimous_kind,
+        drive_letter_from_mount, has_hardware_virt, parse_seek_penalty, parse_volume_disk_extents,
+        recommend_accel, unanimous_kind,
     };
 
     #[test]
@@ -688,7 +683,10 @@ mod tests {
             }
             b
         };
-        assert_eq!(parse_volume_disk_extents(&buf(&[1], 1, 1024)), Some(vec![1]));
+        assert_eq!(
+            parse_volume_disk_extents(&buf(&[1], 1, 1024)),
+            Some(vec![1])
+        );
         assert_eq!(
             parse_volume_disk_extents(&buf(&[2, 0], 2, 1024)),
             Some(vec![2, 0])

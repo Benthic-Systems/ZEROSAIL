@@ -24,9 +24,9 @@ use eframe::egui;
 
 use crate::supervisor::{self, AndroidSession, QemuConfig};
 use crate::tui::{
-    apply_settings, profile_views, LauncherSettings, ProfileSettings, ProfileView,
-    Renderer, VideoMode, DEFAULT_CONFIG_PATH, PROFILE_DEFAULT_AUDIO_DEVICE,
-    PROFILE_DEFAULT_MACHINE, SERIAL_LOG_PATH,
+    apply_settings, profile_views, LauncherSettings, ProfileSettings, ProfileView, Renderer,
+    VideoMode, DEFAULT_CONFIG_PATH, PROFILE_DEFAULT_AUDIO_DEVICE, PROFILE_DEFAULT_MACHINE,
+    SERIAL_LOG_PATH,
 };
 use crate::update::{self, CheckReport, GitHubReleases, UpdateResult, DEFAULT_REPO};
 use crate::{guest_profile, platform, profile_base_config};
