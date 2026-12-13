@@ -709,11 +709,23 @@ fn install_style(ctx: &egui::Context) {
     style.spacing.slider_width = 180.0;
     style.spacing.combo_width = 170.0;
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(20.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(13.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(12.5, FontFamily::Monospace),
+        ),
     ]
     .into();
     style.animation_time = 0.12;
@@ -915,12 +927,7 @@ fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R)
 
 /// One settings row: fixed-width label (with an optional tooltip) and
 /// the widget that edits the value.
-fn setting_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    tooltip: &str,
-    add: impl FnOnce(&mut egui::Ui),
-) {
+fn setting_row(ui: &mut egui::Ui, label: &str, tooltip: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         let response = ui
             .allocate_ui_with_layout(
@@ -1194,9 +1201,14 @@ impl GuiApp {
                     }
                 },
             );
-            setting_row(ui, "vCPUs", "Virtual CPU cores passed to QEMU (-smp).", |ui| {
-                changed |= ui.add(egui::Slider::new(&mut s.smp, 1..=32)).changed();
-            });
+            setting_row(
+                ui,
+                "vCPUs",
+                "Virtual CPU cores passed to QEMU (-smp).",
+                |ui| {
+                    changed |= ui.add(egui::Slider::new(&mut s.smp, 1..=32)).changed();
+                },
+            );
             setting_row(
                 ui,
                 "RAM",
@@ -1344,27 +1356,32 @@ impl GuiApp {
         ui.add_space(8.0);
 
         card(ui, "AUDIO", |ui| {
-            setting_row(ui, "Backend", "Host audio backend; none mutes the guest.", |ui| {
-                let mut audio = s.audio_backend.clone().unwrap_or_default();
-                egui::ComboBox::from_id_salt("audio")
-                    .width(170.0)
-                    .selected_text(if audio.is_empty() {
-                        format!("default ({})", platform::default_audio_backend())
-                    } else {
-                        audio.clone()
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut audio, String::new(), "default (host)");
-                        for value in ["none", "dsound", "pa", "coreaudio"] {
-                            ui.selectable_value(&mut audio, value.to_string(), value);
-                        }
-                    });
-                let audio = if audio.is_empty() { None } else { Some(audio) };
-                if audio != s.audio_backend {
-                    s.audio_backend = audio;
-                    changed = true;
-                }
-            });
+            setting_row(
+                ui,
+                "Backend",
+                "Host audio backend; none mutes the guest.",
+                |ui| {
+                    let mut audio = s.audio_backend.clone().unwrap_or_default();
+                    egui::ComboBox::from_id_salt("audio")
+                        .width(170.0)
+                        .selected_text(if audio.is_empty() {
+                            format!("default ({})", platform::default_audio_backend())
+                        } else {
+                            audio.clone()
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut audio, String::new(), "default (host)");
+                            for value in ["none", "dsound", "pa", "coreaudio"] {
+                                ui.selectable_value(&mut audio, value.to_string(), value);
+                            }
+                        });
+                    let audio = if audio.is_empty() { None } else { Some(audio) };
+                    if audio != s.audio_backend {
+                        s.audio_backend = audio;
+                        changed = true;
+                    }
+                },
+            );
         });
 
         if changed {
@@ -1442,11 +1459,7 @@ impl GuiApp {
         let error = ["failed", "error", "cannot", "missing"]
             .iter()
             .any(|needle| lower.contains(needle));
-        let color = if error {
-            palette::RED
-        } else {
-            palette::ACCENT
-        };
+        let color = if error { palette::RED } else { palette::ACCENT };
         banner(ui, if error { "!" } else { "i" }, color, &self.message);
     }
 
