@@ -60,6 +60,9 @@ jobs:
   # Linux/macOS host-side test run (same suite as the Windows job).
   # Passing here does NOT prove guest/runtime support — see
   # docs/platforms.md ("Compiles, untested" runtime status stands).
+  # Honest framing for the aarch64 Linux leg: aarch64 Linux hosts run
+  # our x86_64 guests only via TCG — this leg proves CODE
+  # portability/tests, NOT runtime support.
   compile:
     name: cargo test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -67,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
