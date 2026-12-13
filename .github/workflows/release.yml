@@ -32,7 +32,7 @@ jobs:
     name: build, package and publish
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # On tag push this is the tag ref; on workflow_dispatch it is the input.
           ref: ${{ github.event.inputs.tag || github.ref }}
