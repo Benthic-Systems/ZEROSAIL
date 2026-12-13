@@ -937,7 +937,7 @@ caveats:
         c.execute("qmp_capabilities").unwrap();
         let a = Args {
             port,
-            seconds: 0.02,
+            seconds: 0.5,
             interval: 0.001,
             out: dir.clone(),
         };
@@ -963,7 +963,7 @@ caveats:
         c.execute("qmp_capabilities").unwrap();
         let a = Args {
             port,
-            seconds: 0.02,
+            seconds: 0.5,
             interval: 0.001,
             out: dir.clone(),
         };

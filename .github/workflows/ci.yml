@@ -57,11 +57,13 @@ jobs:
       - name: Build release
         run: cargo build --release
 
-  # Compile-only portability check: the test suite assumes Windows, so
-  # Linux/macOS only prove that every target (including tests) compiles.
+  # Linux/macOS host-side test run (same suite as the Windows job).
+  # Passing here does NOT prove guest/runtime support — see
+  # docs/platforms.md ("Compiles, untested" runtime status stands).
   compile:
-    name: cargo check (${{ matrix.os }})
+    name: cargo test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -70,5 +72,5 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Compile check
-        run: cargo check --all-targets
+      - name: Run tests
+        run: cargo test
