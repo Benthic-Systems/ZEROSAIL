@@ -14,9 +14,9 @@
 //! Android. The `scripts/*.sh` originals stay until the guest binaries
 //! are verified on-device.
 //!
-//! The `.py` originals stay in the tree until the ports are verified
-//! against recorded captures (parity checked on the sample data in the
-//! main repo's `target/`).
+//! The ports are parity-checked against recorded captures
+//! (sample data in the main repo's `target/`); no Python
+//! originals remain in the tree.
 
 pub mod attribute_pcdump;
 pub mod measure_fps;

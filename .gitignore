@@ -7,3 +7,11 @@
 userdata*/
 *.log
 __pycache__/
+*.sfs
+*.xapk
+*.qcow2.bak
+*.iso.label-backup
+/*.png
+/screenshots/
+/LDPlayer*/
+/houdini*/

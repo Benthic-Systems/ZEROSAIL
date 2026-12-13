@@ -564,8 +564,8 @@ pub(crate) struct GuestProfile {
     pub(crate) name: &'static str,
     /// Rust prep command that fetches this profile's kernel/initrd/ISO
     /// into `images/` (what `zero-sail setup` offers to run in-process;
-    /// see docs/guests.md prep). The `.py` scripts remain as reference
-    /// until the Rust path is verified live.
+    /// see docs/guests.md prep). Rust-only; no Python scripts
+    /// remain.
     pub(crate) prepare_command: &'static str,
     /// Direct-boot kernel path (`-kernel`).
     pub(crate) kernel: PathBuf,

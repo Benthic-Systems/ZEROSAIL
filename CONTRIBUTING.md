@@ -57,7 +57,6 @@ just conveniences.
 | `src/launcher.rs` | `setup` wizard (prereqs, guest prep, FGO splits) and `checkpoint save/list/restore` commands. |
 | `src/vnc_client.rs` | VNC/RFB screendump client (headless-GL captures when QMP `screendump` has no surface). |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest*. Not part of the main binary. |
-| `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest*. Not part of the main binary. |
 | `src/prep.rs` | Host-side guest prep (`zero-sail prep`): downloads/verifies/extracts guest images and in-guest tools into `images/` (Rust; no Python). |
 | `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Legacy guest-side shell helpers, superseded by `tools/guest-tools` (`zero-sail-guest-tools census-cap\|dso-attr`). |
 | `images/` | All generated/downloaded/user-supplied runtime files (gitignored, below). |
