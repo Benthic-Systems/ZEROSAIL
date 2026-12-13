@@ -23,6 +23,35 @@ jobs:
         run: |
           rustup target add x86_64-unknown-linux-musl
           cargo build --release --target x86_64-unknown-linux-musl
+      # Guest tools are baked into the VinciOS image by that builder lane
+      # (not embedded/pinned here); prove their static-musl build in this
+      # same Windows job as prep-init — same toolchain setup, and the
+      # rust-lld linker comes from tools/guest-tools/.cargo/config.toml.
+      - name: Clean guest-tools target (no stale artifact)
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'tools/guest-tools/target') {
+            Remove-Item -Recurse -Force -LiteralPath 'tools/guest-tools/target'
+          }
+      - name: Build guest-tools (static musl)
+        working-directory: tools/guest-tools
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
+      - name: Verify guest-tools artifact
+        shell: pwsh
+        run: |
+          $artifact = 'tools/guest-tools/target/x86_64-unknown-linux-musl/release/zero-sail-guest-tools'
+          if (-not (Test-Path -LiteralPath $artifact)) {
+            throw "guest-tools artifact $artifact was not produced."
+          }
+          $resolved = (Resolve-Path -LiteralPath $artifact).Path
+          $header = [IO.File]::ReadAllBytes($resolved)[0..3]
+          if ($header[0] -ne 0x7f -or $header[1] -ne 0x45 -or $header[2] -ne 0x4c -or $header[3] -ne 0x46) {
+            throw "guest-tools artifact $artifact is not an ELF binary."
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant()
+          Write-Host "guest-tools artifact OK (SHA-256 $hash)."
       - name: Run tests
         run: cargo test
       - name: Build release
