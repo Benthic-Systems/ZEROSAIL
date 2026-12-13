@@ -77,7 +77,10 @@ files are missing.
 ## Accel / CPU constraints
 
 Defaults in `main.rs` for `boot-android` (4096 MB) and `fgo-test`
-(8192 MB) are alike: machine `q35`, smp 4, accel from the probe
+(6144 MB; lowered from 8192 MB after `memsample` battle windows at
+6144 MB showed min MemAvailable 3.30 GiB with zero swap-out/LMK —
+`target/ram-storage-verify2/results.md`) are alike: machine `q35`,
+smp 4, accel from the probe
 recommendation unless `--accel` overrides it, and a per-profile cpu
 default seeded before `--cpu` parsing (`GuestProfile::cpu_default`):
 bare `qemu64` for `android-x86` and `bliss16`, and — for `bliss`

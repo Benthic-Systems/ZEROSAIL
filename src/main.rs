@@ -662,6 +662,12 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
     }
 }
 
+/// Default guest RAM for `fgo-test` (MB): lowered from 8192 on
+/// `memsample` battle evidence (two attack-driven battle windows at
+/// 6144 MB: min MemAvailable 3.30 GiB, zero swap-out/LMK; see
+/// `docs/guests.md`). `--memory` still overrides it wholesale.
+const FGO_TEST_DEFAULT_MEMORY_MB: u32 = 6144;
+
 /// The per-profile base `QemuConfig` shared by the Android boot paths
 /// (`boot-android`, `fgo-test`) and the interactive launcher: direct
 /// kernel boot of the profile's kernel/initrd with the ISO as CD-ROM
@@ -669,8 +675,9 @@ pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
 /// (guest serial mirrored to `images/android-boot.log`), adb hostfwd
 /// on 5555, virtio-net, and the intel-hda sound device Android's audio
 /// HAL needs (see `QemuConfig::audio_device`). `memory_mb` is the one
-/// field the callers differ on (`boot-android` 4096, `fgo-test` 8192;
-/// the launcher takes it from the persisted settings).
+/// field the callers differ on (`boot-android` 4096, `fgo-test`
+/// [`FGO_TEST_DEFAULT_MEMORY_MB`]; the launcher takes it from the
+/// persisted settings).
 pub(crate) fn profile_base_config(prof: &GuestProfile, memory_mb: u32) -> QemuConfig {
     QemuConfig {
         accel: probe::recommended_accel_only(),
@@ -960,7 +967,7 @@ fn main() -> ExitCode {
         }
         "fgo-test" => {
             let prof = guest_profile(&args);
-            let mut cfg = profile_base_config(&prof, 8192);
+            let mut cfg = profile_base_config(&prof, FGO_TEST_DEFAULT_MEMORY_MB);
             cfg = parse_config_args(&args, cfg);
             if let Some(note) = enriched_cpu_default_note(&cfg, &prof) {
                 eprintln!("{note}");
@@ -1388,6 +1395,24 @@ mod tests {
         );
         assert_eq!(cfg.ram_guard_gb, Some(8));
         assert_eq!(cfg.memory_mb, 8192);
+    }
+
+    #[test]
+    fn fgo_test_default_memory_is_6144_and_memory_flag_wins() {
+        // Pinned default (lowered from 8192 on memsample battle
+        // evidence): replicate the fgo-test seeding, then confirm
+        // parse_config_args keeps it bare and --memory overrides.
+        assert_eq!(FGO_TEST_DEFAULT_MEMORY_MB, 6144);
+        let prof = guest_profile(&argv(&["fgo-test", "--guest", "bliss16"]));
+        let seeded = || profile_base_config(&prof, FGO_TEST_DEFAULT_MEMORY_MB);
+        assert_eq!(seeded().memory_mb, 6144);
+        let cfg = parse_config_args(&argv(&["fgo-test"]), seeded());
+        assert_eq!(cfg.memory_mb, 6144);
+        let cfg = parse_config_args(&argv(&["fgo-test", "--memory", "8192"]), seeded());
+        assert_eq!(cfg.memory_mb, 8192);
+        // boot-android keeps its own 4096 seed (unchanged).
+        let prof = guest_profile(&argv(&["boot-android"]));
+        assert_eq!(profile_base_config(&prof, 4096).memory_mb, 4096);
     }
 
     #[test]

@@ -652,7 +652,7 @@ command line to run next.
 
 Guests:      android-x86 (default) | bliss | bliss16
 apk-dir:     images/fgo/arm64_v8a (default)
-memory:      8192 MB (default)
+memory:      6144 MB (default)
 
 Non-interactive for CI: --guest/--apk-dir/--yes (or a non-terminal
 stdin) suppress all prompts; --yes also accepts running the prep
@@ -691,7 +691,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
             }
             Ok(m) => m,
         },
-        None => 8192,
+        None => 6144,
     };
     // Non-interactive when stdin is not a terminal OR any decision flag
     // was passed (CI contract: flags alone decide everything).
@@ -1944,15 +1944,17 @@ mod tests {
     #[test]
     fn next_command_shape() {
         let dir = PathBuf::from("images/fgo/arm64_v8a");
-        let cmd = next_fgo_command("bliss", &dir, 8192, true);
+        let cmd = next_fgo_command("bliss", &dir, 6144, true);
         assert!(cmd.contains("--guest bliss"), "{cmd}");
         assert!(cmd.contains("--apk-dir images/fgo/arm64_v8a"), "{cmd}");
         assert!(cmd.contains("--window"), "{cmd}");
         assert!(cmd.contains("--no-reinstall"), "{cmd}");
-        assert!(cmd.contains("--memory 8192"), "{cmd}");
+        assert!(cmd.contains("--memory 6144"), "{cmd}");
         assert!(!cmd.contains("--accel"), "{cmd}");
+        // Setup's advertised default tracks the fgo-test default.
+        assert!(SETUP_USAGE.contains("6144 MB (default)"), "{SETUP_USAGE}");
         // bliss16: known-working TCG form.
-        let cmd16 = next_fgo_command("bliss16", &dir, 8192, false);
+        let cmd16 = next_fgo_command("bliss16", &dir, 6144, false);
         assert!(cmd16.contains("--accel tcg --cpu max"), "{cmd16}");
         assert!(!cmd16.contains("--no-reinstall"), "{cmd16}");
     }

@@ -232,7 +232,7 @@ pub(crate) struct ProfileSettings {
 impl Default for ProfileSettings {
     fn default() -> Self {
         Self {
-            memory_mb: 8192,
+            memory_mb: 6144,
             smp: 4,
             accel: None,
             cpu: None,
@@ -2470,6 +2470,19 @@ mod tests {
         press(&mut app, KeyCode::Backspace);
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.settings.for_profile("android-x86").cpu, None);
+    }
+
+    #[test]
+    fn profile_settings_default_memory_is_6144() {
+        // Pinned: lowered from 8192 on memsample battle evidence (see
+        // docs/guests.md). A missing profile entry falls back to this
+        // default; the GUI shares this type (build_vm_config), so it
+        // inherits the same value.
+        assert_eq!(ProfileSettings::default().memory_mb, 6144);
+        let settings = LauncherSettings::default();
+        assert_eq!(settings.for_profile("bliss").memory_mb, 6144);
+        assert_eq!(settings.for_profile("android-x86").memory_mb, 6144);
+        assert_eq!(settings.for_profile("bliss16").memory_mb, 6144);
     }
 
     #[test]
