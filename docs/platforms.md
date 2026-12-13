@@ -4,7 +4,8 @@ Zero Sail is Windows-first. The Windows host is the only configuration
 with recorded guest/game runs; Linux and macOS are kept compiling but are
 **untested** at runtime. Silence in this document is not support.
 
-Release status: since v0.1.0-pre.3 (2026-12-13), **experimental**
+Release status: since v0.1.0-pre.3 (2026-12-13) — and again in
+v0.1.0-pre.4 — **experimental**
 prebuilt assets ship for Linux/macOS alongside the Windows zip
 (`zero-sail-<ver>-linux-x86_64.tar.gz`,
 `zero-sail-<ver>-macos-aarch64.tar.gz`; the macOS asset assumes the
@@ -13,7 +14,8 @@ Linux/macOS matrix (`ubuntu-latest`, `ubuntu-24.04-arm`,
 `macos-latest`, `macos-15-intel`) plus the Windows job. The first run
 containing the arm/intel legs (49065834511, 2026-12-13, pushed as tip
 20038fc including fb3e7cc) was green on all four legs (384 tests
-passed per leg). That proves compilation
+passed per leg in that dated run — a snapshot figure, not a current
+test count). That proves compilation
 and host-side unit logic only: runtime remains untested — there are no
 recorded KVM/HVF guest boots, no input bridge off-Windows (adb-only
 fallback), and the experimental unix assets are built without the musl
@@ -79,8 +81,9 @@ guest), not a host-platform assumption.
 - **QEMU/adb packaging and discovery.** `locate_qemu`/`locate_adb`
   search Windows install locations first; Linux/macOS depend on
   `ZERO_SAIL_QEMU`/`ZERO_SAIL_ADB` or PATH. Experimental prebuilt
-  tarballs have shipped since v0.1.0-pre.3 (see above; asset packaging
-  partially done), but there are still no Linux/macOS packages or
+  tarballs have shipped since v0.1.0-pre.3 — and again in
+  v0.1.0-pre.4 — (see above; asset packaging partially done), but
+  there are still no Linux/macOS packages or
   installers (deb/rpm/AppImage, Homebrew, signed macOS app) and no
   code signing or signed releases yet — the minisign verifier shipped
   in placeholder mode (no pinned keys; the signing ceremony is still
@@ -93,8 +96,9 @@ guest), not a host-platform assumption.
 - **Windows-only conveniences are absent**: no hidden-console process
   creation, commit-charge RAM guard, disk-kind enrichment, serial-port
   sharing-violation hint, or Ctrl-C partial summaries elsewhere.
-- **`cargo test` is green on Linux/macOS in CI on 4 legs** (384 tests
-  passed per leg in run 49065834511, 2026-12-13, the first run
+- **`cargo test` was green on Linux/macOS in CI on 4 legs in run
+  49065834511** (384 tests passed per leg in that run, 2026-12-13 —
+  a dated snapshot, not a current test count; the first run
   containing the `ubuntu-24.04-arm`/`macos-15-intel` legs), but that
   proves host-side unit logic/code portability only — aarch64 Linux is
   code-health only (TCG-only for x86 guests, not a supported runtime);
