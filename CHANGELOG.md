@@ -18,7 +18,13 @@ release packaging (icon, installer) is planned but undecided; see
 - **Supervisor / QEMU boot path**
   - Hardware probe (`src/probe.rs`, Phase 0): OS/arch, virtualization
     detection, memory/disks, recommended QEMU accelerator (`whpx` /
-    `kvm` / `hvf` / `tcg`).
+    `kvm` / `hvf` / `tcg`). Disk-kind enrichment is native on Windows:
+    drive letter -> `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` -> per-disk
+    seek-penalty (`IOCTL_STORAGE_QUERY_PROPERTY`;
+    `IncursSeekPenalty` distinguishes HDD from SSD), replacing the old
+    PowerShell/CIM (`Win32_DiskDrive`/`Get-PhysicalDisk`) lookup. Pure
+    parsers are unit-tested; every failure (open/ioctl/parse/disagree/
+    timeout) leaves sysinfo's disk kind untouched.
   - QEMU supervisor (`src/supervisor.rs`, Phase 1): locate
     `qemu-system-x86_64`, build launch args, dry-run `plan`, and
     `smoke` (QMP check, clean quit).
@@ -396,6 +402,20 @@ release packaging (icon, installer) is planned but undecided; see
   MemAvailable, max host WS/private and swap deltas. No launch-arg
   changes; the `-m 6144`/balloon A/B decisions come from its data.
 
+- **GUI launcher + settings plumbing (`zero-sail gui`, `src/gui.rs`):**
+  additive egui window over the same settings/launch path as `play`
+  (shared `images/launcher-settings.json`, worker-thread start/stop,
+  serial-log tail, background update check with banner). Parity added
+  the CPU-model and kernel-append-override editors; plumbing then
+  added the `machine` / `vga_device` / `audio_device` / `usb_tablet` /
+  `ram_guard_gb` fields to both launchers (explicit VGA device wins
+  over the renderer-derived device only; `audio_device: "none"`
+  clears the profile device; `ram_guard_gb: None` stays warn-only,
+  `Some(0)` is strict; old settings JSON without the fields still
+  loads via serde defaults). Deferred knobs — loadvm/snapshot tags,
+  ports, and a bridge tri-state — are deliberately not persisted
+  settings (see the `ProfileSettings` doc comment in `src/tui.rs`).
+
 ### Removed
 
 - **Superseded host scripts (Rust ports are the only path):** the
@@ -551,6 +571,14 @@ release packaging (icon, installer) is planned but undecided; see
   is bit-identical (commit `None` → physical drives the verdict).
   Tests: `ram_guard_commit_bound_reproduces_pc_ram_failure`,
   `ram_guard_physical_tight_commit_ample_is_advisory_not_refusal`.
+- **CI / formatting hygiene (2026-12-12):** `actions/checkout` bumped
+  to v5 (Node 24); `rustfmt` cleanup applied to `gui.rs`
+  (fmt-cleanup merge). A `cargo fmt --check` gate for the Windows CI
+  job is prepared on the `ci-fmt` branch, not yet merged at this
+  revision.
+- **Local workspace cleanup (2026-12-12):** ~14 GiB of stale guest
+  images removed from the development machine (local cleanup only; no
+  code change and no current profile data disk touched).
 - Completed Phase 0–3 and 2c entries in the README Status list
   compressed, keeping the load-bearing findings inline.
 

@@ -21,6 +21,14 @@ studying FGO-on-emulator behaviour, Android-on-x86 ARM translation
 layers (Houdini, `ndk_translation`), or QEMU-based Android bring-up on
 Windows.
 
+![Zero Sail GUI launcher: guest profiles on the left, per-profile
+QEMU settings (accelerator, vCPUs, RAM, display, audio) on the right,
+serial log at the bottom](docs/assets/gui-polish.png)
+
+*The `zero-sail gui` launcher on an empty checkout — profiles read
+"missing" until `zero-sail prep` (or `setup`) fetches the guest files.
+The TUI twin (`zero-sail play`) shares the same settings file.*
+
 ## Highlights
 
 - **Three guest profiles** boot from one CLI: Android-x86 9, BlissOS 15
@@ -30,35 +38,83 @@ Windows.
   strace where the guest allows it.
 - **Snapshot and resume**: capture QEMU VM state after boot, restore it
   instead of cold-booting, checkpoint at the end of a run.
-- **Interactive launcher** (`zero-sail play`): pick a profile, start and
-  stop the VM, launch FGO, edit settings, manage checkpoints, tail the
-  serial log.
-- **First-run wizard** (`zero-sail setup`) and disk-file checkpoints
-  (`zero-sail checkpoint`).
+- **Interactive launchers** (`zero-sail play` TUI and `zero-sail gui`
+  egui window, sharing one settings file): pick a profile, start and
+  stop the VM, edit settings and tail the serial log — plus FGO
+  launch and checkpoint management in the TUI.
+- **First-run wizard** (`zero-sail setup`), disk-file checkpoints
+  (`zero-sail checkpoint`), and leaner disks: the data disk passes
+  guest discard through, and `zero-sail disk info|snapshots|compact`
+  inspects and reclaims space offline.
+- **RAM evidence** (`zero-sail memsample`): read-only host+guest RAM
+  sampling to JSONL, so the `-m 6144` (6 GiB) guest-RAM A/B is decided
+  from data, not guesses.
 - **Mouse-to-touch bridge** for the SDL window, plus host-side FPS and
   boot-timing tools.
 - **All Rust**: prep, diagnostics and analysis are subcommands of the
   same binary (no Python).
 
+## What it does / doesn't do
+
+**Does:**
+
+- Boots Android-x86 9, BlissOS 15 and BlissOS 16 guests in QEMU and
+  drives them over QMP/serial/adb, capturing screendumps, logcat,
+  memory maps and PC samples as evidence.
+- Launches either headless (screendump-driven) or windowed with the
+  mouse-to-touch bridge, from the CLI, the `play` TUI or the `gui`
+  window.
+- Persists each guest on its own data disk (with discard passthrough),
+  checkpoints it as a host-side file copy, and can restore internal
+  snapshots instead of cold-booting.
+
+**Doesn't:**
+
+- Bundle anyone's FGO APK splits or Android guest images — you supply
+  both, and prep downloads only the official guest/tool images.
+- Bypass Play Integrity/anti-tamper, modify the game, or unlock its
+  frame rate. There is no 60 FPS claim, and no claim that LDPlayer
+  runs FGO battle at 144 FPS (retracted: battle presented at ~33 ms
+  median in the user-driven capture; 144 unique frames were verified
+  only at Name Entry idle — see [results.md](docs/results.md)).
+- Promise a finished product: no tagged stable release, icon or
+  installer yet (the first-run UX half is done; packaging is not).
+
 ## Status
 
 Status (December 2026) — a research-prototype milestone tracker, not a
-product claim:
+product claim. Headline numbers, recorded rather than promised:
+
+| Headline | Recorded state |
+|---|---|
+| Battle presentation | Median **33.0 FPS**, mean **27.3 FPS** in today's battle capture — close to the 30 FPS cap on average, but 30 FPS *stable* is **not yet achieved** (a stutter tail remains) |
+| Audio | Working (host audio by default; mutes only while dragging the QEMU window) |
+| Input | Working via the Rust mouse-to-touch bridge (taps/drags/scroll land as real touches); `--usb-tablet` remains experimental |
+| Guest RAM | **6 GiB is the target under test** (`-m 6144`, gated by `memsample` data); `fgo-test` and the launchers still default to 8192 MiB |
 
 | Area | Status | Notes |
 |---|---|---|
 | FGO runs under QEMU/WHPX | Done | Boots on all three guest profiles (Rank S) and reaches gameplay in the Android guest. Bliss 16 arm64 needs TCG on the tested host. |
 | Game progress | Partial | Bliss 16/TCG: title + login, tutorial to `BattleScene` setup (Rank B + D). Bliss 15 arm64/WHPX: tutorial battle fought and resolved (Rank EX). Bliss 15 ARM32: 1.37 GB download done, title-load crash (Rank C+). Android-x86 9: disclaimer, then a stall (Rank A). |
-| Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile plus disk-file checkpoints. |
-| Input | Nearly done | Mouse-to-touch bridge working (`bridge`, auto-spawned for `--window`); the experimental `--usb-tablet` path also exists. |
+| Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile with guest discard passthrough (`discard=unmap,detect-zeroes=unmap`), disk-file checkpoints, and `zero-sail disk info\|snapshots\|compact` for offline inspection/compaction. |
+| Input | Working | Rust mouse-to-touch bridge (`bridge`, auto-spawned for `--window`) injects real touches FGO accepts; the experimental `--usb-tablet` path also exists (windowed only, not the shipped path). |
 | Audio | Working | Host audio by default (`intel-hda`/`hda-duplex`, `dsound` on Windows); only mutes/stutters while dragging the QEMU window. |
-| 30 FPS stable | Partial | Menus 30–34 FPS; battle median ~33 FPS but ~9.5% of frames >50 ms (stutter tail). |
-| FPS unlock / 60 FPS | Not done | The display path cannot reach 60; a game-side hook would be needed and carries ban/ToS risk. |
-| Launcher TUI (`play`) | Done | Profile picker, VM start/stop, FGO launch, per-profile settings, checkpoints, serial-log tail. |
-| Release packaging | Not done | No tagged release, icon or installer yet; first-run UX (`setup`) and the `play` TUI exist. |
+| RAM measurement | Done | `zero-sail memsample` samples host QEMU working set/private/peak and guest meminfo/vmstat/zram to JSONL beside a run; it changes no launch argument. The `-m 6144` (6 GiB) A/B is decided from its data. |
+| Hardware probe | Done | Native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; every failure leaves sysinfo's value untouched. |
+| 30 FPS stable | Partial (not yet stable) | Menus 30–34 FPS; battle median 33.0 FPS / mean 27.3 FPS today, but ~9.5% of frames >50 ms in the recorded capture (stutter tail) — the median is at the cap, stability is not. |
+| FPS unlock / 60 FPS | Not done | The display path cannot reach 60; a game-side hook would be needed and carries ban/ToS risk. No 144 FPS battle claim is made for any emulator (see "doesn't do" above). |
+| Launchers (`play` + `gui`) | Done | TUI (`play`) and egui GUI (`gui`) share `images/launcher-settings.json`: profile picker, VM start/stop, per-profile settings and serial-log tail in both, plus FGO launch and checkpoints in the TUI and an update banner in the GUI. Settings now cover CPU model and kernel-append override (GUI/TUI parity) plus machine / VGA device / audio device / USB tablet / RAM guard; loadvm/snapshot tags, ports and the bridge toggle remain deferred knobs, not persisted settings. |
+| CI | Done | Windows job runs `cargo test` + release build; Linux/macOS compile-only (`cargo check --all-targets`). `actions/checkout` is on v5 (Node 24); `rustfmt` cleaning of `gui.rs` is merged and a `cargo fmt --check` gate is in flight on the `ci-fmt` branch at this revision. |
+| Release packaging | Not done | No tagged stable release, icon or installer yet; first-run UX (`setup`), both launchers and `zero-sail update` (checksum-verified self-update from GitHub releases) exist. |
 
 Overall: ~70/100 toward the playable milestone (30 FPS stable + audio +
 seamless input) — an informal tracker estimate, not a product claim.
+Audio and seamless input are in; 30 FPS *stable* is the remaining gap.
+
+Local workspace note (2026-12-12): ~14 GiB of stale guest images was
+deleted from the development machine during the storage cleanup. That
+was a local-machine cleanup only — no code change, and no profile's
+current data disk was touched.
 
 Rank definitions are [below](#rank-scale-what-done-means-for-research);
 the evidence is in [Phase 4 results](#phase-4-results-so-far) and
@@ -89,13 +145,16 @@ cargo test              # unit tests (no QEMU or adb needed)
 
 ## Usage
 
-Quick start:
+Quick start (setup → launcher → run → housekeeping):
 
 ```bash
+cargo run -- setup --guest bliss --yes       # check prereqs/files/splits; offers prep
 cargo run -- prep --guest bliss              # download/extract a guest into images/
-cargo run -- boot-android --guest bliss      # prove it boots (Rank S)
+cargo run -- gui                             # graphical launcher (or: cargo run -- play)
 cargo run -- fgo-test --guest bliss --window # install/launch/drive FGO
-cargo run -- play                           # interactive launcher (TUI)
+cargo run -- disk info images/bliss-data.qcow2   # disk size + snapshots; compact reclaims space
+cargo run -- memsample --secs 1800 --interval 10 # in a second terminal, beside a run (RAM audit)
+cargo run -- update --check                  # is a newer release available? (exit 1 = yes)
 ```
 
 - Put your own FGO splits under `images/fgo/<abi>/` first (`fgo-test`
@@ -111,10 +170,11 @@ More examples:
 
 ```bash
 cargo run -- probe --json                    # machine-readable hardware report
-cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --rounds 30
+cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --timeout 900
 cargo run -- boot-android --guest bliss16 --accel tcg --cpu max \
     --snapshot-after-boot bliss16-tcg-max-smp4-8192
 cargo run -- checkpoint save --profile bliss --name post-download
+cargo run -- image inspect --iso images/bliss-v15.9.2.iso   # guest-image pipeline
 ```
 
 Every subcommand, with examples and the shared flags, is in
@@ -187,7 +247,7 @@ Full evidence, caveats and per-guest narratives:
 |---|---|
 | [Usage](docs/usage.md) | Subcommands with examples, plus the shared flags |
 | [User guide](docs/user-guide.md) | Clean-Windows first run: prerequisites, guest prep, first boot, your own splits, screens and timings |
-| [Launcher](docs/launcher.md) | `zero-sail play`: TUI screens, keybindings, settings JSON |
+| [Launcher](docs/launcher.md) | `zero-sail play` (TUI) and `zero-sail gui`: screens, keybindings, shared settings JSON |
 | [Architecture](docs/architecture.md) | CLI, supervisor, QEMU/QMP/serial/adb driving, the `DATA=` disk, and run outputs |
 | [Guests](docs/guests.md) | Guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, prep commands |
 | [Image tools](docs/image-tools.md) | `zero-sail image`: inspect/unpack/apply/pack/tree-diff for the Bliss ISO → system.sfs → system.img stack |
@@ -208,7 +268,7 @@ Full evidence, caveats and per-guest narratives:
 Goal: a double-clickable `zero-sail.exe` whose first run takes a user
 from a clean checkout to a bootable FGO guest, without bundling anyone
 else's game data. The **first-run UX half is implemented** (`zero-sail
-setup`, `checkpoint`, and the `play` TUI); **release packaging** (icon,
+setup`, `checkpoint`, the `play` TUI and the `gui` window); **release packaging** (icon,
 portable zip vs installer, signing) is planned/undecided — see
 [docs/packaging.md](docs/packaging.md).
 
