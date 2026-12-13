@@ -59,8 +59,21 @@ pub(crate) const ANDROID_ISO_SIZE: u64 = 965_738_496;
 /// Intel Houdini 9 translator squashfs for ARM32 apps on x86. The
 /// 9.0-r2 ISO does not bundle it (0-byte placeholder + a guest service
 /// looping on houdini9_y.sfs), so the prep script fetches it separately
-/// and the harness pushes it into the guest.
-pub(crate) const HOUDINI_URL: &str = "http://dl.android-x86.org/houdini.php?v=9_y";
+/// and the harness pushes it into the guest, where it is loaded as the
+/// ARM native-bridge translator.
+///
+/// Fetched over HTTPS, never plain HTTP: a network MITM must not be
+/// able to substitute the file that gets loaded in the guest. The
+/// upstream host's certificate does not currently name
+/// dl.android-x86.org (its SANs are dl.ddscentral.org et al.) and its
+/// redirect downgrades to HTTP, so a verified fetch may fail closed
+/// until upstream fixes its certificate — that is deliberate; do not
+/// fall back to HTTP. Follow-up: pin a known-good SHA-256 for this
+/// artifact from a trusted out-of-band copy (none exists in this
+/// repo/docs today) and verify it like the Bliss ISOs; until then
+/// HTTPS plus the exact-size hard check in `verify_houdini_len` are
+/// the integrity controls.
+pub(crate) const HOUDINI_URL: &str = "https://dl.android-x86.org/houdini.php?v=9_y";
 pub(crate) const HOUDINI_NAME: &str = "houdini9_y.sfs";
 pub(crate) const HOUDINI_SIZE: u64 = 42_778_624;
 
@@ -279,14 +292,6 @@ fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
-/// How a post-download size mismatch is treated: ISOs fail (their size is
-/// the integrity check), the Houdini sfs only warns like the script did.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SizeCheck {
-    Strict,
-    Warn,
-}
-
 type VerifyFn<'a> = dyn Fn(&Path) -> Result<(), String> + 'a;
 
 /// `<dest>.part` staging path: downloads land here and are renamed into
@@ -300,16 +305,17 @@ fn part_path(dest: &Path) -> PathBuf {
 
 /// Idempotent cache rule shared by the ISO and the Houdini sfs: reuse
 /// `dest` when it already has `expected_size` bytes; `--force` or a size
-/// mismatch re-downloads. The new bytes go to `dest.part`; after the size
-/// check (and the optional `verify` checksum closure) pass, the part file
-/// is renamed over `dest`. The old file is kept on any failure. Returns
-/// `true` when the existing file was reused. The downloader and verifier
-/// are injected so unit tests never touch the network.
+/// mismatch re-downloads. The new bytes go to `dest.part`; after the
+/// exact-size check (and the optional `verify` checksum closure) pass,
+/// the part file is renamed over `dest`. A size mismatch — an empty
+/// download included — is always a hard error, never a warning. The old
+/// file is kept on any failure. Returns `true` when the existing file
+/// was reused. The downloader and verifier are injected so unit tests
+/// never touch the network.
 pub(crate) fn reuse_or_download<F>(
     dest: &Path,
     expected_size: u64,
     force: bool,
-    size_check: SizeCheck,
     mut download: F,
     verify: Option<&VerifyFn<'_>>,
 ) -> Result<bool, String>
@@ -339,17 +345,10 @@ where
         download(&part)?;
         let len = file_len(&part).unwrap_or(0);
         if len != expected_size {
-            match size_check {
-                SizeCheck::Strict => {
-                    return Err(format!(
-                        "downloaded size {len} != expected {expected_size} ({})",
-                        dest.display()
-                    ))
-                }
-                SizeCheck::Warn => println!(
-                    "WARNING: downloaded size {len} != expected {expected_size} (continuing; guest will tell us)"
-                ),
-            }
+            return Err(format!(
+                "downloaded size {len} != expected {expected_size} ({})",
+                dest.display()
+            ));
         }
         if let Some(v) = verify {
             v(&part)?;
@@ -1111,7 +1110,6 @@ fn ensure_iso(spec: &IsoSpec, force: bool) -> Result<PathBuf, String> {
         &paths.iso,
         spec.size,
         force,
-        SizeCheck::Strict,
         |dest| download(spec.url, dest, &paths.iso, "zero-sail-prep"),
         verify_ref,
     )?;
@@ -1171,8 +1169,28 @@ fn ensure_kernel_initrd(spec: &IsoSpec, iso: &Path) -> Result<GuestPaths, String
     Ok(paths)
 }
 
-/// Android prep: ISO by size, extract kernel/initrd, then
-/// fetch the Houdini 9 sfs (size-checked with a warning, not fatal).
+/// Pure hard integrity check for the Houdini sfs: the file must be
+/// non-empty and exactly the pinned size. Any mismatch — an empty
+/// download included — is a fatal error aborting prep, never a
+/// warning: this file is pushed into the guest and loaded as the ARM
+/// native-bridge translator, so accepting a substituted/truncated
+/// download would hand the guest to whoever served it. (No SHA-256 is
+/// pinned for this artifact yet; see `HOUDINI_URL`.)
+fn verify_houdini_len(len: u64) -> Result<(), String> {
+    if len == 0 {
+        return Err("Houdini download is empty (0 bytes); refusing to continue".to_string());
+    }
+    if len != HOUDINI_SIZE {
+        return Err(format!(
+            "Houdini size {len} != expected {HOUDINI_SIZE}; refusing to continue"
+        ));
+    }
+    Ok(())
+}
+
+/// Android prep: ISO by size, extract kernel/initrd, then fetch the
+/// Houdini 9 sfs over HTTPS with a hard (fatal on mismatch/empty)
+/// exact-size check.
 pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
     println!("preparing Android-x86 9.0-r2 guest ...");
     let spec = android_spec();
@@ -1184,27 +1202,21 @@ pub(crate) fn prepare_android(force: bool) -> Result<(), String> {
         &houdini,
         HOUDINI_SIZE,
         false,
-        SizeCheck::Warn,
         |dest| download(HOUDINI_URL, dest, &houdini, "fgo-emu-prep"),
         None,
     )?;
     let len = file_len(&houdini).unwrap_or(0);
+    verify_houdini_len(len)?;
     if reused {
         println!("Houdini cached: {} ({len} bytes)", houdini.display());
     }
-    if len != HOUDINI_SIZE {
-        println!(
-            "WARNING: Houdini size {len} != expected {HOUDINI_SIZE} (continuing; guest will tell us)"
-        );
-    } else {
-        let sha =
-            sha256_file(&houdini).map_err(|e| format!("cannot hash {}: {e}", houdini.display()))?;
-        println!(
-            "Houdini ok: {} sha256:{}...",
-            houdini.display(),
-            short_sha(&sha)
-        );
-    }
+    let sha =
+        sha256_file(&houdini).map_err(|e| format!("cannot hash {}: {e}", houdini.display()))?;
+    println!(
+        "Houdini ok: {} sha256:{}...",
+        houdini.display(),
+        short_sha(&sha)
+    );
     println!("\nReady. Boot it with:  zero-sail boot-android");
     Ok(())
 }
@@ -1461,7 +1473,7 @@ mod tests {
         assert_eq!(a.iso_name, "android-x86_64-9.0-r2.iso");
         assert_eq!(a.size, 965_738_496);
         assert_eq!(a.sha256, None);
-        assert_eq!(HOUDINI_URL, "http://dl.android-x86.org/houdini.php?v=9_y");
+        assert_eq!(HOUDINI_URL, "https://dl.android-x86.org/houdini.php?v=9_y");
 
         let b15 = bliss_variant("15").unwrap();
         assert_eq!(b15.iso_name, "bliss-v15.9.2.iso");
@@ -1556,7 +1568,6 @@ mod tests {
             &dest,
             16,
             false,
-            SizeCheck::Strict,
             |_| {
                 calls += 1;
                 Ok(())
@@ -1582,7 +1593,6 @@ mod tests {
             &dest,
             8,
             false,
-            SizeCheck::Strict,
             |p| {
                 calls += 1;
                 assert_eq!(p, part_path(&dest), "download must stage in .part");
@@ -1602,7 +1612,6 @@ mod tests {
             &dest,
             8,
             true,
-            SizeCheck::Strict,
             |p| {
                 calls += 1;
                 fs::write(p, vec![3u8; 8]).unwrap();
@@ -1629,7 +1638,6 @@ mod tests {
             &dest,
             8,
             true,
-            SizeCheck::Strict,
             |p| {
                 fs::write(p, vec![1u8; 3]).unwrap();
                 Err("connection reset".to_string())
@@ -1646,7 +1654,6 @@ mod tests {
             &dest,
             8,
             true,
-            SizeCheck::Strict,
             |p| {
                 fs::write(p, vec![2u8; 4]).unwrap();
                 Ok(())
@@ -1667,7 +1674,6 @@ mod tests {
             &dest,
             8,
             true,
-            SizeCheck::Strict,
             |p| {
                 fs::write(p, vec![4u8; 8]).unwrap();
                 Ok(())
@@ -1682,41 +1688,61 @@ mod tests {
     }
 
     #[test]
-    fn warn_size_check_installs_short_file() {
-        // Houdini parity: a size mismatch warns but still lands the file
-        // (the next run re-downloads it).
-        let dir = scratch_dir("warn-size");
+    fn short_download_is_hard_error_and_installs_nothing() {
+        // Houdini parity: a size mismatch is fatal and the short file
+        // must not land in place (no warn-and-continue).
+        let dir = scratch_dir("short-size");
         let dest = dir.join("houdini.sfs");
-        let reused = reuse_or_download(
+        let err = reuse_or_download(
             &dest,
             8,
             false,
-            SizeCheck::Warn,
             |p| {
                 fs::write(p, vec![5u8; 4]).unwrap();
                 Ok(())
             },
             None,
         )
-        .unwrap();
-        assert!(!reused);
-        assert_eq!(fs::read(&dest).unwrap(), vec![5u8; 4]);
+        .unwrap_err();
+        assert!(err.contains("downloaded size 4 != expected 8"), "{err}");
+        assert!(!dest.exists());
+        assert!(!part_path(&dest).exists());
         remove_scratch(&dir);
+    }
+
+    #[test]
+    fn houdini_len_check_accepts_exact_size() {
+        assert!(verify_houdini_len(HOUDINI_SIZE).is_ok());
+    }
+
+    #[test]
+    fn houdini_len_check_rejects_size_mismatch() {
+        let err = verify_houdini_len(HOUDINI_SIZE - 1).unwrap_err();
+        assert!(
+            err.contains(&format!(
+                "Houdini size {} != expected {HOUDINI_SIZE}",
+                HOUDINI_SIZE - 1
+            )),
+            "{err}"
+        );
+        assert!(err.contains("refusing to continue"), "{err}");
+        let err = verify_houdini_len(HOUDINI_SIZE + 1).unwrap_err();
+        assert!(err.contains("Houdini size"), "{err}");
+    }
+
+    #[test]
+    fn houdini_len_check_rejects_empty() {
+        let err = verify_houdini_len(0).unwrap_err();
+        assert!(err.contains("empty"), "{err}");
+        assert!(err.contains("refusing to continue"), "{err}");
     }
 
     #[test]
     fn downloader_error_propagates() {
         let dir = scratch_dir("dl-err");
         let dest = dir.join("nope.bin");
-        let err = reuse_or_download(
-            &dest,
-            8,
-            false,
-            SizeCheck::Strict,
-            |_| Err("network down".to_string()),
-            None,
-        )
-        .unwrap_err();
+        let err = reuse_or_download(&dest, 8, false, |_| Err("network down".to_string()), None)
+            .unwrap_err();
         assert!(err.contains("network down"));
         assert!(!dest.exists());
         remove_scratch(&dir);

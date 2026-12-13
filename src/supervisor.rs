@@ -3105,6 +3105,41 @@ impl PresenceObs {
     }
 }
 
+/// Pure validator for guest-supplied `pidof` output. `adb_shell`
+/// merges stdout+stderr and ignores the exit status, so this text is
+/// fully guest-controlled (an adb error string reaches it verbatim)
+/// and must NEVER be interpolated into a root serial-shell command
+/// unvalidated. Accepts only a non-empty, whitespace-separated list
+/// of decimal `u32` pid tokens on a single line: leading/trailing
+/// whitespace (the trailing newline adb appends) is trimmed, but an
+/// internal newline/CR, any non-digit token (`123; reboot`, `abc`,
+/// `-1`, `+1`), or an overflowing token rejects the whole output.
+fn parse_pidof_pids(out: &str) -> Option<Vec<u32>> {
+    let trimmed = out.trim();
+    if trimmed.is_empty() || trimmed.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut pids = Vec::new();
+    for tok in trimmed.split_whitespace() {
+        if tok.is_empty() || !tok.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        pids.push(tok.parse::<u32>().ok()?);
+    }
+    if pids.is_empty() {
+        None
+    } else {
+        Some(pids)
+    }
+}
+
+/// First validated pid from `pidof` output, for the diagnostics that
+/// interpolate a single pid into a root serial command. `None` on
+/// empty or invalid guest output: callers must skip the command.
+fn first_pidof_pid(out: &str) -> Option<u32> {
+    parse_pidof_pids(out).and_then(|pids| pids.into_iter().next())
+}
+
 /// Pure parse of one `poll_game_presence` reply. A reply missing the
 /// ZS-PID-BEGIN marker is `unknown` (shell failure text); a reply with
 /// markers but empty sections is genuine no-pid/no-focus evidence.
@@ -4054,8 +4089,7 @@ pub fn run_fgo_test(
                 if let Some(pid_out) =
                     s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
                 {
-                    let pid = pid_out.trim().to_string();
-                    if !pid.is_empty() {
+                    if let Some(pid) = first_pidof_pid(&pid_out) {
                         // Push pcdump fresh every run (guest /data persists across
                         // runs; a stale binary would run instead).
                         let _ = s.adb_device(
@@ -4107,6 +4141,9 @@ pub fn run_fgo_test(
                                 );
                             }
                         }
+                    } else if !pid_out.trim().is_empty() {
+                        s.steps
+                            .push("skipping pc-dump: invalid pidof output from guest".to_string());
                     }
                 }
             }
@@ -4131,9 +4168,8 @@ pub fn run_fgo_test(
         if let Some(pid_out) =
             s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
         {
-            let pid = pid_out.trim().to_string();
-            s.steps.push(format!("game pid for stall snapshot: {pid}"));
-            if !pid.is_empty() {
+            if let Some(pid) = first_pidof_pid(&pid_out) {
+                s.steps.push(format!("game pid for stall snapshot: {pid}"));
                 // Sockets first (fd->inode->/proc/net/tcp state attributes the
                 // game's own connections), then one line per thread (STATE from
                 // /proc/<tid>/status — $3 of stat mis-parses when comm contains
@@ -4180,6 +4216,9 @@ pub fn run_fgo_test(
                         out.trim().replace('\n', " ")
                     ));
                 }
+            } else if !pid_out.trim().is_empty() {
+                s.steps
+                    .push("skipping stall snapshot: invalid pidof output from guest".to_string());
             }
         }
         // Reset unconditionally: the suppress above is set BEFORE the pid
@@ -4207,8 +4246,7 @@ pub fn run_fgo_test(
                 if let Some(pid_out) =
                     s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
                 {
-                    let pid = pid_out.trim().to_string();
-                    if !pid.is_empty() {
+                    if let Some(pid) = first_pidof_pid(&pid_out) {
                         let _ =
                             s.adb_shell("mkdir -p /data/local/tmp/stc", Duration::from_secs(10));
                         // Push every fetched tool file (strace binary + musl
@@ -4267,6 +4305,9 @@ pub fn run_fgo_test(
                                     .to_string(),
                             );
                         }
+                    } else if !pid_out.trim().is_empty() {
+                        s.steps
+                            .push("skipping strace: invalid pidof output from guest".to_string());
                     }
                 }
             } else {
@@ -4511,10 +4552,9 @@ pub fn run_fgo_test(
         if let Some(pid_out) =
             s.adb_shell("pidof com.aniplex.fategrandorder", Duration::from_secs(10))
         {
-            let pid2 = pid_out.trim().to_string();
-            if !pid2.is_empty() {
+            if let Some(pid) = first_pidof_pid(&pid_out) {
                 s.wait_serial_idle(Duration::from_secs(45));
-                s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid2} >/data/local/tmp/snap2.log 2>&1; chmod 644 /data/local/tmp/snap2.log; echo SNAP2-DONE"));
+                s.serial_send_line(&format!("sh /data/local/tmp/snap.sh {pid} >/data/local/tmp/snap2.log 2>&1; chmod 644 /data/local/tmp/snap2.log; echo SNAP2-DONE"));
                 s.wait_seconds(Duration::from_secs(25));
                 let snap2_dest = screendump_dir.join("fgo-stall-snapshot2.txt");
                 if let Some(out) = s.adb_device(
@@ -4531,6 +4571,9 @@ pub fn run_fgo_test(
                         out.trim().replace('\n', " ")
                     ));
                 }
+            } else if !pid_out.trim().is_empty() {
+                s.steps
+                    .push("skipping stall snapshot2: invalid pidof output from guest".to_string());
             }
         }
         // Unconditional reset (see first stall-snapshot block): an empty
@@ -5447,6 +5490,57 @@ mod tests {
         // Shell-failure text without markers is unknown, not evidence.
         assert!(parse_presence_poll("error: device offline").unknown);
         assert!(parse_presence_poll("").unknown);
+    }
+
+    #[test]
+    fn pidof_validator_accepts_single_and_multi_pids() {
+        use super::{first_pidof_pid, parse_pidof_pids};
+        // Single pid, with the trailing newline adb appends.
+        assert_eq!(parse_pidof_pids("1234\n"), Some(vec![1234]));
+        assert_eq!(first_pidof_pid("1234\n"), Some(1234));
+        // Multiple pids (pidof lists every matching process).
+        assert_eq!(parse_pidof_pids("123 456 789"), Some(vec![123, 456, 789]));
+        assert_eq!(first_pidof_pid("123 456 789"), Some(123));
+        // Surrounding whitespace and tab separation are fine.
+        assert_eq!(parse_pidof_pids("  42\t43 \n"), Some(vec![42, 43]));
+        // u32::MAX itself is in range.
+        assert_eq!(first_pidof_pid("4294967295"), Some(u32::MAX));
+    }
+
+    #[test]
+    fn pidof_validator_rejects_empty_output() {
+        use super::{first_pidof_pid, parse_pidof_pids};
+        for out in ["", "   ", "\n", " \t \n"] {
+            assert_eq!(parse_pidof_pids(out), None, "{out:?}");
+            assert_eq!(first_pidof_pid(out), None, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn pidof_validator_rejects_injection_payloads() {
+        use super::{first_pidof_pid, parse_pidof_pids};
+        for out in [
+            "123; reboot",
+            "123;reboot",
+            "123 $(reboot)",
+            "123 `reboot`",
+            "123\nreboot",
+            "123\n456",
+            "123\r456",
+            "abc",
+            "12a3",
+            "error: device offline",
+            "-1",
+            "-123",
+            "+123",
+            "4294967296",
+            "99999999999999999999999",
+            "123 456; rm -rf /",
+            "123,456",
+        ] {
+            assert_eq!(parse_pidof_pids(out), None, "{out:?}");
+            assert_eq!(first_pidof_pid(out), None, "{out:?}");
+        }
     }
 
     #[test]
