@@ -46,6 +46,11 @@ pub const SCROLL_MS_MAX: i64 = 600;
 /// Idle debounce after the last notch: a fast wheel burst coalesces into
 /// ONE fling instead of overlapping swipes.
 pub const SCROLL_IDLE_MS: i64 = 100;
+/// I-08: idle after which even sub-notch wheel residue flushes (with
+/// proportional distance) instead of stranding forever until topped up to
+/// a full notch. Longer than `SCROLL_IDLE_MS` so hi-res/trackpad deltas
+/// still coalesce into one small slide.
+pub const SCROLL_PARTIAL_IDLE_MS: i64 = 500;
 /// Heartbeat / hook-watchdog period.
 pub const HEARTBEAT_MS: i64 = 15000;
 /// I-03: cadence for re-querying the guest size off the pump thread.
@@ -140,23 +145,82 @@ pub fn classify_gesture(moved_guest_px: i32, dur_ms: i64) -> Option<Gesture> {
     }
 }
 
-/// Wheel-fling target and duration for `notches` (signed; wheel down is
-/// negative = finger up = `gy` decreases). `gy2` is clamped to the guest
-/// screen; duration truncates notches to an integer first, exactly like the
-/// shipped PowerShell (`[int][Math]::Abs($notches) * 250`, clamped 250..600).
-pub fn scroll_fling(notches: f64, gy: i32, guest_h: i32) -> (i32, i64) {
-    let dy = (notches * SCROLL_PX_PER_NOTCH).round() as i32;
-    let max_y = guest_h.saturating_sub(1).max(0);
-    let gy2 = (gy + dy).clamp(0, max_y);
-    let whole = notches.abs() as i64;
-    let dur = (whole * SCROLL_MS_PER_NOTCH).clamp(SCROLL_MS_MIN, SCROLL_MS_MAX);
-    (gy2, dur)
+/// What to do with one `WM_LBUTTONUP` at the hook (I-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseDecision {
+    /// Swallow the release and queue it for the pump: an inside release
+    /// (legacy behaviour, preserved) or an outside release while a press
+    /// is outstanding (recovered; the pump's mapper clamps the outside
+    /// point to the nearest guest edge instead of dangling the press).
+    Queue,
+    /// Let the release pass down the hook chain untouched: an outside
+    /// release with no swallowed press outstanding belongs to whatever
+    /// window actually owns the click.
+    Pass,
 }
 
-/// Whether the accumulated wheel batch should flush now: at least one full
-/// notch and >= 100 ms since the last notch (idle debounce).
+/// Pure hook-side release decision (I-04): queue inside releases as
+/// before; queue an outside release only while a press is outstanding,
+/// otherwise pass it through.
+pub fn release_decision(press_outstanding: bool, inside: bool) -> ReleaseDecision {
+    if inside || press_outstanding {
+        ReleaseDecision::Queue
+    } else {
+        ReleaseDecision::Pass
+    }
+}
+
+/// Whether the heartbeat must cancel a dangling pump press (I-04
+/// backstop): a press is still stored but the left button is physically
+/// up, so its release was seen by neither the inside path nor the
+/// outside-release queue (e.g. a silently removed hook, Alt-Tab or a
+/// secure-desktop transition mid-press). A legitimately long hold
+/// (button still down) is never cancelled here.
+pub fn dangling_press_cancelled(has_press: bool, physically_down: bool) -> bool {
+    has_press && !physically_down
+}
+
+/// Shared axis math for [`scroll_fling`] / [`scroll_fling_x`]: target =
+/// start + round(notches * px-per-notch), clamped to the guest axis;
+/// duration truncates notches to an integer first, exactly like the
+/// shipped PowerShell (`[int][Math]::Abs($notches) * 250`, clamped
+/// 250..600). A sub-notch batch therefore slides proportionally over the
+/// 250 ms floor (I-08 partial flush: a slow small slide, by design).
+fn fling_axis(notches: f64, start: i32, guest_len: i32) -> (i32, i64) {
+    let d = (notches * SCROLL_PX_PER_NOTCH).round() as i32;
+    let max = guest_len.saturating_sub(1).max(0);
+    let end = (start + d).clamp(0, max);
+    let whole = notches.abs() as i64;
+    let dur = (whole * SCROLL_MS_PER_NOTCH).clamp(SCROLL_MS_MIN, SCROLL_MS_MAX);
+    (end, dur)
+}
+
+/// Wheel-fling target and duration for `notches` (signed; wheel down is
+/// negative = finger up = `gy` decreases).
+pub fn scroll_fling(notches: f64, gy: i32, guest_h: i32) -> (i32, i64) {
+    fling_axis(notches, gy, guest_h)
+}
+
+/// Horizontal wheel-fling mirror of [`scroll_fling`] for
+/// `WM_MOUSEHWHEEL` (I-08): tilt right is positive and increases `gx`
+/// (finger swipes right), tilt left decreases it; distance, guest-edge
+/// clamp and duration are identical to the vertical axis.
+pub fn scroll_fling_x(notches: f64, gx: i32, guest_w: i32) -> (i32, i64) {
+    fling_axis(notches, gx, guest_w)
+}
+
+/// Whether the accumulated wheel batch should flush now (I-08): a full
+/// notch flushes after the `SCROLL_IDLE_MS` debounce; sub-notch residue
+/// (hi-res / precision-wheel deltas below one notch, which previously
+/// stranded forever until topped up) flushes after the longer
+/// `SCROLL_PARTIAL_IDLE_MS` idle. A zero accumulation (opposite nudges
+/// cancelling) never flushes.
 pub fn scroll_ready(accum: i32, dirty: bool, last_tick: i64, now: i64) -> bool {
-    dirty && accum.abs() >= SCROLL_UNIT && since_ms(now, last_tick) >= SCROLL_IDLE_MS
+    if !dirty || accum == 0 {
+        return false;
+    }
+    let idle = since_ms(now, last_tick);
+    (accum.abs() >= SCROLL_UNIT && idle >= SCROLL_IDLE_MS) || idle >= SCROLL_PARTIAL_IDLE_MS
 }
 
 /// One step's decisions for the patient guest-size wait (I-01). The hook
@@ -485,15 +549,15 @@ mod win {
         GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+        keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, EnumWindows, GetClientRect, GetCursorPos,
         GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
         PeekMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowsHookExW, TranslateMessage,
         UnhookWindowsHookEx, HHOOK, MSG, MSLLHOOKSTRUCT, PM_REMOVE, WH_MOUSE_LL, WM_LBUTTONDBLCLK,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_QUIT,
-        WM_RBUTTONDOWN, WM_RBUTTONUP,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+        WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -505,9 +569,10 @@ mod win {
     struct HookEvent {
         x: i32,
         y: i32,
-        /// Wheel delta for kind 2, hook tick time for kinds 0/1.
+        /// Wheel delta for kinds 2/3, hook tick time for kinds 0/1.
         data: i32,
-        /// 0 = left press, 1 = left release, 2 = wheel notch.
+        /// 0 = left press, 1 = left release, 2 = vertical wheel notch,
+        /// 3 = horizontal wheel notch (I-08).
         kind: u8,
     }
 
@@ -518,6 +583,10 @@ mod win {
         hook: AtomicIsize,
         /// Every mouse event the hook received (liveness probe).
         events_seen: AtomicU64,
+        /// I-04: true between a swallowed inside press and its release, so
+        /// an outside release is recognised (queued + swallowed, clamped
+        /// at the pump) instead of stranding the pump's press.
+        press_outstanding: AtomicBool,
         queue: Mutex<VecDeque<HookEvent>>,
     }
 
@@ -528,6 +597,7 @@ mod win {
             hwnd: AtomicIsize::new(0),
             hook: AtomicIsize::new(0),
             events_seen: AtomicU64::new(0),
+            press_outstanding: AtomicBool::new(false),
             queue: Mutex::new(VecDeque::new()),
         })
     }
@@ -567,28 +637,42 @@ mod win {
                 h.events_seen.fetch_add(1, Ordering::SeqCst);
                 let msg = wparam.0 as u32;
                 let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-                if inside_client(get_hwnd(), info.pt.x, info.pt.y) {
-                    let push = |ev: HookEvent| {
-                        if let Ok(mut q) = h.queue.lock() {
-                            q.push_back(ev);
-                        }
-                    };
+                let inside = inside_client(get_hwnd(), info.pt.x, info.pt.y);
+                let push = |ev: HookEvent| {
+                    if let Ok(mut q) = h.queue.lock() {
+                        q.push_back(ev);
+                    }
+                };
+                // I-04: a release OUTSIDE the client rect while a press is
+                // outstanding is queued + swallowed too (the pump's mapper
+                // clamps it to the nearest guest edge), instead of passing
+                // through unseen and leaving the pump's press dangling to
+                // pair with a later unrelated release. An outside release
+                // with nothing outstanding passes through to its owner.
+                if msg == WM_LBUTTONUP
+                    && release_decision(h.press_outstanding.load(Ordering::SeqCst), inside)
+                        == ReleaseDecision::Queue
+                {
+                    h.press_outstanding.store(false, Ordering::SeqCst);
+                    push(HookEvent {
+                        x: info.pt.x,
+                        y: info.pt.y,
+                        data: info.time as i32,
+                        kind: 1,
+                    });
+                    return LRESULT(1);
+                }
+                if inside {
                     match msg {
                         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                            // I-04: remember the swallowed press so its
+                            // (possibly outside) release is recovered above.
+                            h.press_outstanding.store(true, Ordering::SeqCst);
                             push(HookEvent {
                                 x: info.pt.x,
                                 y: info.pt.y,
                                 data: info.time as i32,
                                 kind: 0,
-                            });
-                            return LRESULT(1);
-                        }
-                        WM_LBUTTONUP => {
-                            push(HookEvent {
-                                x: info.pt.x,
-                                y: info.pt.y,
-                                data: info.time as i32,
-                                kind: 1,
                             });
                             return LRESULT(1);
                         }
@@ -607,6 +691,18 @@ mod win {
                                 y: info.pt.y,
                                 data: delta,
                                 kind: 2,
+                            });
+                            return LRESULT(1);
+                        }
+                        WM_MOUSEHWHEEL => {
+                            // I-08: horizontal wheel, same HIGH-word delta
+                            // encoding as the vertical wheel.
+                            let delta = wheel_delta(info.mouseData);
+                            push(HookEvent {
+                                x: info.pt.x,
+                                y: info.pt.y,
+                                data: delta,
+                                kind: 3,
                             });
                             return LRESULT(1);
                         }
@@ -791,6 +887,15 @@ mod win {
 
     unsafe fn is_grabbed(hwnd: HWND) -> bool {
         hwnd.0 != 0 && window_title(hwnd).contains("Press Ctrl-Alt-G")
+    }
+
+    /// I-04 backstop probe: is the left button physically down right now?
+    /// `GetAsyncKeyState`'s high bit is the current state (the low bit -
+    /// pressed since the last call - is ignored). Checked on the pump
+    /// thread at heartbeat cadence, never on the hook path.
+    unsafe fn left_button_down() -> bool {
+        // VK_LBUTTON == 0x01.
+        (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0
     }
 
     /// Release a grab that predates (or slipped past) the bridge: only
@@ -1110,6 +1215,16 @@ mod win {
         /// Guest point mapped at the last notch (I-05); `None` falls back
         /// to the live rect at flush time.
         scroll_guest: Option<(i32, i32)>,
+        /// I-08: horizontal-wheel mirror of the vertical batch above
+        /// (separate accumulation/origin so interleaved axes flush at
+        /// their own positions).
+        scroll_h_accum: i32,
+        scroll_h_dirty: bool,
+        scroll_h_last_tick: i64,
+        scroll_h_pos: (i32, i32),
+        /// Guest point mapped at the last horizontal notch (I-05-style
+        /// capture); `None` falls back to the live rect at flush time.
+        scroll_h_guest: Option<(i32, i32)>,
         last_find_tick: i64,
         last_hb: i64,
         last_events: u64,
@@ -1174,6 +1289,10 @@ mod win {
                 set_hwnd(p.hwnd);
                 if p.hwnd.0 == 0 {
                     p.press = None;
+                    // I-04: keep the hook-side mirror in sync with the
+                    // discarded press, or the next outside release would
+                    // queue a phantom clamped gesture.
+                    hook().press_outstanding.store(false, Ordering::SeqCst);
                     return;
                 }
             }
@@ -1196,6 +1315,15 @@ mod win {
                     p.scroll_guest = screen_to_guest(p, ev.x, ev.y);
                     p.scroll_dirty = true;
                     p.scroll_last_tick = now;
+                }
+                3 => {
+                    // I-08: horizontal notch; capture the guest origin
+                    // now, exactly like the vertical axis (I-05).
+                    p.scroll_h_accum += ev.data;
+                    p.scroll_h_pos = (ev.x, ev.y);
+                    p.scroll_h_guest = screen_to_guest(p, ev.x, ev.y);
+                    p.scroll_h_dirty = true;
+                    p.scroll_h_last_tick = now;
                 }
                 _ => {
                     let Some(press) = p.press.take() else { return };
@@ -1475,6 +1603,10 @@ mod win {
                     "mouse-bridge: discarded {discarded} mouse event(s) captured before guest size was known"
                 );
             }
+            // I-04: a press swallowed during the wait was discarded with
+            // the queue above; do not let its mirror pair a post-wait
+            // outside release with a press the pump never stored.
+            hook().press_outstanding.store(false, Ordering::SeqCst);
             // Refresh the window if it was lost during the wait (the
             // periodic recheck normally keeps it current).
             if hwnd.0 == 0 || !IsWindowVisible(hwnd).as_bool() {
@@ -1512,6 +1644,11 @@ mod win {
                 scroll_last_tick: 0,
                 scroll_pos: (0, 0),
                 scroll_guest: None,
+                scroll_h_accum: 0,
+                scroll_h_dirty: false,
+                scroll_h_last_tick: 0,
+                scroll_h_pos: (0, 0),
+                scroll_h_guest: None,
                 last_find_tick: -WINDOW_REFIND_MS,
                 last_hb: 0,
                 last_events: 0,
@@ -1600,6 +1737,40 @@ mod win {
                     }
                 }
 
+                // I-08: horizontal wheel flush, mirroring the vertical
+                // batch (same partial-residue readiness, ordered executor
+                // via `adb.swipe`).
+                if scroll_ready(
+                    p.scroll_h_accum,
+                    p.scroll_h_dirty,
+                    p.scroll_h_last_tick,
+                    now,
+                ) {
+                    let notches = f64::from(p.scroll_h_accum) / f64::from(SCROLL_UNIT);
+                    p.scroll_h_accum = 0;
+                    p.scroll_h_dirty = false;
+                    let origin = p
+                        .scroll_h_guest
+                        .take()
+                        .or_else(|| screen_to_guest(&p, p.scroll_h_pos.0, p.scroll_h_pos.1));
+                    if let Some((gx, gy)) = origin {
+                        let (gx2, dur) = scroll_fling_x(notches, gx, p.guest.0);
+                        p.counters.scroll += 1;
+                        if opts.dry_run {
+                            println!(
+                                "[dry] scroll-h #{} guest({},{})->({},{}) {}ms",
+                                p.counters.scroll, gx, gy, gx2, gy, dur
+                            );
+                        } else {
+                            adb.swipe(gx, gy, gx2, gy, dur);
+                            println!(
+                                "scroll-h #{} guest({},{})->({},{}) {}ms",
+                                p.counters.scroll, gx, gy, gx2, gy, dur
+                            );
+                        }
+                    }
+                }
+
                 // Keep the hook's window reference fresh independent of
                 // clicks (throttled to 1/s: an unthrottled EnumWindows scan
                 // every 5 ms tick starves the hook callbacks on this thread).
@@ -1630,6 +1801,20 @@ mod win {
                         }
                     }
                     maybe_release_grab(p.hwnd);
+                    // I-04 backstop: a press still stored at heartbeat
+                    // cadence (queued releases drain every pump tick, so
+                    // a live release would already have consumed it) with
+                    // the button physically up means the release was
+                    // missed entirely - cancel it instead of letting it
+                    // pair with a later unrelated release, and clear the
+                    // hook-side mirror to match.
+                    if dangling_press_cancelled(p.press.is_some(), left_button_down()) {
+                        p.press = None;
+                        hook().press_outstanding.store(false, Ordering::SeqCst);
+                        println!(
+                            "mouse-bridge: dangling press cancelled (left button physically up, no release seen)"
+                        );
+                    }
                     let events = hook().events_seen.load(Ordering::SeqCst);
                     let mut cur = POINT::default();
                     let cur_ok = GetCursorPos(&mut cur).is_ok();
@@ -1733,10 +1918,76 @@ mod tests {
     fn wheel_check_07_idle_debounce_100ms() {
         assert!(!scroll_ready(120, true, 1000, 1099));
         assert!(scroll_ready(120, true, 1000, 1100));
-        // Below one full notch never flushes.
-        assert!(!scroll_ready(60, true, 1000, 2000));
+        // I-08: below one full notch used to never flush (residue stranded
+        // until topped up); it now flushes after the partial idle.
+        assert!(!scroll_ready(60, true, 1000, 1499));
+        assert!(scroll_ready(60, true, 1000, 1500));
+        assert!(scroll_ready(60, true, 1000, 2000));
         // Not dirty (already flushed) never flushes.
         assert!(!scroll_ready(120, false, 1000, 2000));
+        // Zero accumulation (opposite nudges cancelling) never flushes.
+        assert!(!scroll_ready(0, true, 1000, 2000));
+        assert_eq!(SCROLL_PARTIAL_IDLE_MS, 500);
+    }
+
+    #[test]
+    fn wheel_partial_residue_flushes_proportionally() {
+        // I-08: sub-notch residue flushes only at the partial idle, and
+        // its distance is proportional (half a notch = 120 px) over the
+        // 250 ms duration floor - a slow small slide, not a full fling.
+        assert!(!scroll_ready(119, true, 0, 499));
+        assert!(scroll_ready(119, true, 0, 500));
+        assert!(!scroll_ready(-1, true, 0, 499));
+        assert!(scroll_ready(-1, true, 0, 500));
+        assert_eq!(scroll_fling(0.5, 500, 1000), (620, 250));
+        assert_eq!(scroll_fling(-0.5, 500, 1000), (380, 250));
+        assert_eq!(scroll_fling(0.25, 500, 1000).0, 560);
+    }
+
+    #[test]
+    fn scroll_fling_x_mirrors_vertical() {
+        // I-08: horizontal axis uses the identical distance/clamp/duration
+        // math as the vertical axis (tilt right +, tilt left -).
+        for n in [1.0, 2.0, -1.0, 0.5, -0.5] {
+            assert_eq!(scroll_fling_x(n, 500, 2000), scroll_fling(n, 500, 2000));
+        }
+        assert_eq!(scroll_fling_x(1.0, 500, 1000).0, 740);
+        assert_eq!(scroll_fling_x(-10.0, 100, 1000).0, 0);
+        assert_eq!(scroll_fling_x(10.0, 100, 1000).0, 999);
+        assert_eq!(scroll_fling_x(3.0, 0, 1000).1, 600);
+    }
+
+    #[test]
+    fn release_decision_recovers_outside_release_only_when_outstanding() {
+        // I-04 table: inside releases queue as before; an outside release
+        // queues (swallowed, clamped by the pump's mapper) only while a
+        // press is outstanding, otherwise it passes through to its owner.
+        assert_eq!(release_decision(true, true), ReleaseDecision::Queue);
+        assert_eq!(release_decision(true, false), ReleaseDecision::Queue);
+        assert_eq!(release_decision(false, true), ReleaseDecision::Queue);
+        assert_eq!(release_decision(false, false), ReleaseDecision::Pass);
+        // The recovered outside release point really does clamp to the
+        // nearest guest edge through the existing mapper (the clamp the
+        // old inside-only gate made unreachable).
+        assert_eq!(
+            map_client_to_guest(-50, 99_999, 1280, 720, 1080, 1920),
+            Some((0, 1917))
+        );
+        assert_eq!(
+            map_client_to_guest(99_999, -50, 1280, 720, 1080, 1920),
+            Some((1079, 0))
+        );
+    }
+
+    #[test]
+    fn dangling_press_cancelled_only_when_button_physically_up() {
+        // I-04 heartbeat backstop: cancel only a stored press whose
+        // button is physically up; a long hold (still down) and the
+        // no-press case are left alone.
+        assert!(dangling_press_cancelled(true, false));
+        assert!(!dangling_press_cancelled(true, true));
+        assert!(!dangling_press_cancelled(false, false));
+        assert!(!dangling_press_cancelled(false, true));
     }
 
     #[test]
