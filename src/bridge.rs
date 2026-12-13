@@ -16,6 +16,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 // ---------------------------------------------------------------- constants
 //
@@ -58,6 +59,14 @@ pub const ADB_SIZE_POLL_S: u64 = 2;
 pub const STARTUP_GRAB_RECHECK_MS: i64 = 1000;
 /// Single-instance guard (per-session, no admin rights needed).
 pub const MUTEX_NAME: &str = "Local\\zero-sail-mouse-bridge";
+/// P2-13: a detached adb child still running this long after spawn is
+/// presumed hung against a dead/slow guest (`adb input` settles in ~1 s)
+/// and is killed + reaped instead of accumulating until the bridge exits.
+pub const ADB_DETACH_TIMEOUT: Duration = Duration::from_secs(10);
+/// P2-13: hard cap on tracked detached adb children; spawning past it
+/// kills + reaps the oldest, so a scroll burst can never grow the set
+/// (or the host process table) without bound.
+pub const ADB_DETACH_MAX_CHILDREN: usize = 64;
 
 // ------------------------------------------------- pure math (unit-tested)
 
@@ -179,6 +188,53 @@ pub fn startup_decision(
         install_hook: !hook_installed,
         recheck_grab: since_ms(now_ms, last_grab_recheck_ms) >= STARTUP_GRAB_RECHECK_MS,
         abort: false,
+    }
+}
+
+/// One `try_wait` outcome for a detached adb child, abstracted from
+/// `std::io::Result<Option<ExitStatus>>` (which tests cannot fabricate)
+/// so the P2-13 purge decision is a pure, platform-independent function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetachPoll {
+    /// `Ok(Some(_))`: the child exited and has been reaped by `try_wait`.
+    Finished,
+    /// `Ok(None)`: the child is still running.
+    Running,
+    /// `Err(_)`: the wait itself failed; the child may still be running.
+    Failed,
+}
+
+/// What the reaper must do with one detached child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetachPurge {
+    /// Leave it tracked (still running, within the timeout).
+    Keep,
+    /// Drop it without killing (already finished/reaped).
+    Drop,
+    /// Kill it, wait for it, then drop it (expired, or wait failed).
+    KillAndDrop,
+}
+
+/// P2-13 purge decision for one detached child that has been running
+/// for `elapsed`: finished children are simply dropped, a still-running
+/// child is kept only until `timeout`, and a failed wait is treated as
+/// kill-worthy at any age (the old `retain_mut` silently dropped `Err`
+/// children unkilled, orphaning a possibly-running adb).
+pub fn detach_purge_decision(
+    poll: DetachPoll,
+    elapsed: Duration,
+    timeout: Duration,
+) -> DetachPurge {
+    match poll {
+        DetachPoll::Finished => DetachPurge::Drop,
+        DetachPoll::Failed => DetachPurge::KillAndDrop,
+        DetachPoll::Running => {
+            if elapsed >= timeout {
+                DetachPurge::KillAndDrop
+            } else {
+                DetachPurge::Keep
+            }
+        }
     }
 }
 
@@ -694,31 +750,71 @@ mod win {
 
     // ------------------------------------------------------------- adb sink
 
+    /// Kill `child` and reap it (mirrors `supervisor::kill_and_wait`,
+    /// P2-04). Dropping a `Child` does NOT kill it, so every path that
+    /// discards a still-possibly-running child goes through here first.
+    /// Best-effort: errors are ignored (the child may already have exited;
+    /// `wait` on an already-reaped child returns its cached status).
+    fn kill_and_wait(child: &mut Child) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// RAII owner of the persistent tap shell inside the writer thread:
+    /// replacing or dropping it kills + waits the old shell, so the shell
+    /// process is reaped on write failure, on respawn, on channel close,
+    /// and even if the writer thread unwinds.
+    struct TapShell(Option<Child>);
+
+    impl TapShell {
+        fn child_mut(&mut self) -> Option<&mut Child> {
+            self.0.as_mut()
+        }
+
+        fn replace(&mut self, new: Option<Child>) {
+            if let Some(mut old) = std::mem::replace(&mut self.0, new) {
+                kill_and_wait(&mut old);
+            }
+        }
+    }
+
+    impl Drop for TapShell {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                kill_and_wait(&mut child);
+            }
+        }
+    }
+
     /// adb command sink: a persistent `adb shell` for taps (one long-lived
     /// shell avoids the per-tap CreateProcess cost) plus fire-and-forget
     /// child processes for swipes (the pump must never stall on adb).
+    ///
+    /// P2-13: detached children are timestamped and reaped by
+    /// `reap_expired` (finished → drop, running past
+    /// `ADB_DETACH_TIMEOUT` → kill+wait+drop, wait `Err` → kill+wait+drop),
+    /// the set is capped at `ADB_DETACH_MAX_CHILDREN` (oldest killed), and
+    /// `Drop` kills + waits every remaining child and joins the tap-shell
+    /// writer thread — so no helper process or thread outlives `Adb` on
+    /// any exit path, early return or unwind included. The persistent tap
+    /// shell itself has no timeout (it is meant to stay open).
     struct Adb {
         path: PathBuf,
         serial: String,
         tap_tx: Option<SyncSender<String>>,
-        children: Vec<Child>,
+        tap_thread: Option<std::thread::JoinHandle<()>>,
+        children: Vec<(Child, Instant)>,
     }
 
     impl Adb {
         fn new(path: PathBuf, serial: String) -> Self {
-            let tap_tx = start_tap_shell(&path, &serial);
-            println!(
-                "mouse-bridge: persistent adb shell {}",
-                if tap_tx.is_some() {
-                    "started"
-                } else {
-                    "unavailable - per-tap fallback"
-                }
-            );
+            let (tap_tx, tap_thread) = start_tap_shell(&path, &serial);
+            println!("mouse-bridge: persistent adb shell started");
             Self {
                 path,
                 serial,
-                tap_tx,
+                tap_tx: Some(tap_tx),
+                tap_thread: Some(tap_thread),
                 children: Vec::new(),
             }
         }
@@ -738,7 +834,40 @@ mod win {
             self.detached(&adb_shell_args(&swipe_command(x1, y1, x2, y2, dur_ms)));
         }
 
+        /// P2-13 reaper: drop finished children, kill+wait children that
+        /// outlived `ADB_DETACH_TIMEOUT` or whose `try_wait` failed.
+        fn reap_expired(&mut self) {
+            let now = Instant::now();
+            self.children.retain_mut(|(child, started)| {
+                let poll = match child.try_wait() {
+                    Ok(Some(_)) => DetachPoll::Finished,
+                    Ok(None) => DetachPoll::Running,
+                    Err(_) => DetachPoll::Failed,
+                };
+                match detach_purge_decision(poll, now.duration_since(*started), ADB_DETACH_TIMEOUT)
+                {
+                    DetachPurge::Keep => true,
+                    DetachPurge::Drop => false,
+                    DetachPurge::KillAndDrop => {
+                        kill_and_wait(child);
+                        false
+                    }
+                }
+            });
+        }
+
+        /// P2-13 cap: at `ADB_DETACH_MAX_CHILDREN` tracked children, kill +
+        /// reap the oldest (front of the vec) to make room for the next.
+        fn enforce_detach_cap(&mut self) {
+            while self.children.len() >= ADB_DETACH_MAX_CHILDREN {
+                let (mut oldest, _started) = self.children.remove(0);
+                kill_and_wait(&mut oldest);
+            }
+        }
+
         fn detached(&mut self, args: &[String]) {
+            // Reap first so expired/finished children never crowd the cap.
+            self.reap_expired();
             let mut cmd = Command::new(&self.path);
             cmd.arg("-s")
                 .arg(&self.serial)
@@ -748,11 +877,25 @@ mod win {
                 .stderr(Stdio::null());
             cmd.creation_flags(CREATE_NO_WINDOW);
             if let Ok(child) = cmd.spawn() {
-                self.children.push(child);
+                self.enforce_detach_cap();
+                self.children.push((child, Instant::now()));
             }
-            // Reap finished children opportunistically (no zombies/handles).
-            self.children
-                .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        }
+    }
+
+    impl Drop for Adb {
+        fn drop(&mut self) {
+            // Persistent shell first: closing the channel ends the writer
+            // thread, whose TapShell guard kills + waits the shell; join
+            // so neither the thread nor the shell outlives `Adb`. Then
+            // kill + wait every remaining detached child.
+            self.tap_tx.take();
+            if let Some(thread) = self.tap_thread.take() {
+                let _ = thread.join();
+            }
+            for (mut child, _started) in self.children.drain(..) {
+                kill_and_wait(&mut child);
+            }
         }
     }
 
@@ -769,22 +912,35 @@ mod win {
     /// Writer thread owning the persistent shell's stdin. Bounded channel:
     /// `try_send` never blocks the pump; a dead or stalled shell is
     /// respawned lazily on the next line, and a full queue falls back to a
-    /// detached adb process.
-    fn start_tap_shell(adb: &std::path::Path, serial: &str) -> Option<SyncSender<String>> {
+    /// detached adb process. Returns the sender plus the thread handle so
+    /// `Adb`'s Drop can close the channel and join (P2-13); the thread's
+    /// `TapShell` guard reaps the shell on every exit, unwind included.
+    fn start_tap_shell(
+        adb: &std::path::Path,
+        serial: &str,
+    ) -> (SyncSender<String>, std::thread::JoinHandle<()>) {
         let adb = adb.to_path_buf();
         let serial = serial.to_string();
         let (tx, rx) = mpsc::sync_channel::<String>(8);
-        std::thread::spawn(move || {
-            let mut shell: Option<Child> = None;
+        let thread = std::thread::spawn(move || {
+            let mut shell = TapShell(None);
             for line in rx {
                 loop {
-                    if shell
-                        .as_mut()
-                        .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
-                    {
-                        shell = spawn_shell(&adb, &serial);
+                    let stale = match shell.child_mut() {
+                        None => true,
+                        Some(child) => !matches!(child.try_wait(), Ok(None)),
+                    };
+                    if stale {
+                        // Reap the old shell before replacing it: a
+                        // finished shell was already reaped by try_wait
+                        // (the kill attempt is harmless), and a failed
+                        // wait is killed here instead of orphaned by a
+                        // plain drop of the old `Child`.
+                        shell.replace(spawn_shell(&adb, &serial));
                     }
-                    let Some(child) = shell.as_mut() else { break };
+                    let Some(child) = shell.child_mut() else {
+                        break;
+                    };
                     let ok = child.stdin.as_mut().is_some_and(|stdin| {
                         stdin
                             .write_all(line.as_bytes())
@@ -795,17 +951,12 @@ mod win {
                     if ok {
                         break;
                     }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    shell = None;
+                    shell.replace(None);
                 }
             }
-            if let Some(mut c) = shell {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
+            // Channel closed: TapShell's Drop kills + waits the shell.
         });
-        Some(tx)
+        (tx, thread)
     }
 
     // --------------------------------------------------------- guest / adb
@@ -1266,6 +1417,10 @@ mod win {
                     handle_event(&mut p, &mut adb, ev, opts.dry_run, &opts.title_pattern, now);
                 }
 
+                // P2-13: age out detached adb children on every pump tick,
+                // not only on spawn, so they are reaped even when input stops.
+                adb.reap_expired();
+
                 // Flush wheel accumulation: one touch fling per notch batch.
                 if scroll_ready(p.scroll_accum, p.scroll_dirty, p.scroll_last_tick, now) {
                     let notches = f64::from(p.scroll_accum) / f64::from(SCROLL_UNIT);
@@ -1653,6 +1808,48 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    #[test]
+    fn detach_running_child_expires_at_timeout() {
+        // P2-13: a still-running detached adb child is kept only within
+        // the timeout (10 s; `adb input` settles in ~1 s) and killed +
+        // reaped at/after it. The tracked set is hard-capped.
+        use std::time::Duration;
+        assert_eq!(ADB_DETACH_TIMEOUT, Duration::from_secs(10));
+        assert_eq!(ADB_DETACH_MAX_CHILDREN, 64);
+        for (elapsed, want) in [
+            (Duration::ZERO, DetachPurge::Keep),
+            (Duration::from_millis(9_999), DetachPurge::Keep),
+            (Duration::from_secs(10), DetachPurge::KillAndDrop),
+            (Duration::from_secs(60), DetachPurge::KillAndDrop),
+        ] {
+            assert_eq!(
+                detach_purge_decision(DetachPoll::Running, elapsed, ADB_DETACH_TIMEOUT),
+                want,
+                "elapsed={elapsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detach_finished_drops_and_failed_kills_at_any_age() {
+        // P2-13: finished children are dropped without a kill at any age;
+        // a failed wait is kill-worthy even when young (the pre-fix
+        // `retain_mut` silently dropped `Err` children unkilled).
+        use std::time::Duration;
+        for elapsed in [Duration::ZERO, Duration::from_secs(60)] {
+            assert_eq!(
+                detach_purge_decision(DetachPoll::Finished, elapsed, ADB_DETACH_TIMEOUT),
+                DetachPurge::Drop,
+                "elapsed={elapsed:?}"
+            );
+            assert_eq!(
+                detach_purge_decision(DetachPoll::Failed, elapsed, ADB_DETACH_TIMEOUT),
+                DetachPurge::KillAndDrop,
+                "elapsed={elapsed:?}"
+            );
         }
     }
 
