@@ -4,8 +4,11 @@
 [![Rust](https://img.shields.io/badge/rust-2021-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-**Run Fate/Grand Order's Android APK under QEMU on a PC, and record exactly how far it
-gets.**
+**Goal: Fate/Grand Order playable at a stable 30 FPS under QEMU/WHPX on Windows — with
+working audio and seamless input, and emulator-class performance.**
+
+Zero Sail aims at LDPlayer-class performance, clean-room: our own launcher and emulator
+work, your own FGO files, no game modification.
 
 Zero Sail (`zero-sail`) is a Rust supervisor and launcher that boots Android *guests* —
 virtual Android PCs inside QEMU, the emulator program — drives them over QMP, a serial
@@ -29,11 +32,13 @@ shares the same settings file.*
 
 ## TL;DR
 
-Zero Sail runs your own FGO APK in an Android guest under QEMU/WHPX and records where the
-game blocks and why. You need QEMU, adb, and your own FGO splits and guest images (see [Try
-it](#try-it) below). It plays FGO — on Bliss 15 arm64/WHPX the tutorial battle is fought and
-resolved — but battle presentation (median 33.0 FPS, mean 27.3 FPS in the recorded capture)
-is not yet stable at 30 FPS.
+Goal: Fate/Grand Order playable at a stable 30 FPS under QEMU/WHPX on Windows — with
+working audio and seamless input, and emulator-class performance. Zero Sail runs your own
+FGO APK in an Android guest under QEMU/WHPX and records where the game blocks and why. You
+need QEMU, adb, and your own FGO splits and guest images (see [Try it](#try-it) below). It
+plays FGO — on Bliss 15 arm64/WHPX the tutorial battle is fought and resolved — but battle
+presentation in the recorded capture (median 33.0 FPS, mean 27.3 FPS) is not yet stable at
+30 FPS.
 
 ## Try it
 
@@ -91,8 +96,8 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 
 | Area | Status | Recorded state |
 |---|---|---|
-| Battle presentation | Partial (not yet stable) | Median 33.0 FPS, mean 27.3 FPS in the recorded battle capture (SF ring p50 30.3 ms); menus 30–34 FPS; ~9.5% of frames >50 ms (stutter tail) — the median sits at ~30 FPS (~33 ms), stability does not, so 30 FPS stable is not yet achieved |
-| FPS unlock / 60 FPS | Not done | Presentation route closed by E1/E3/E5: production ≈ presents (~34-35 ms in E1/E5 title/map tests, invariant at 144 Hz), no high-FPS option exposed, 144 Hz gave 28.7 FPS. >34 FPS needs faster frame production (translator/engine), not display pacing. No 144 FPS battle claim for any emulator (see "doesn't do" above) |
+| Battle presentation | Partial (not yet stable) | Production-bound, not display-bound: battle frame production is ~34 ms median against the 33.3 ms budget for a stable 30 FPS, and animation p90 is 60–73 ms (~2× that budget). In the dated recorded capture: median 33.0 FPS, mean 27.3 FPS (SF ring p50 30.3 ms); menus 30–34 FPS; ~9.5% of frames >50 ms (stutter tail) — the median sits near 30 FPS, stability does not, so stable 30 FPS is not yet achieved |
+| FPS unlock / 60 FPS | Not done | Display/presentation route is closed: the game produces frames at ~34–35 ms (title/map tests), essentially unchanged at a 144 Hz refresh — at 144 Hz it still gave 28.7 FPS — and no in-game high-FPS option is exposed. Getting past ~34 FPS needs faster frame production (translator/engine), not display pacing, and editing the game itself is a non-goal (see [Non-goals](#non-goals)). No 144 FPS battle claim for any emulator (see "doesn't do" above) |
 | Game progress | Partial | Bliss 15 arm64/WHPX: Rank EX (tutorial battle fought and resolved). Bliss 16/TCG: Rank B + D (title + login, tutorial to `BattleScene` setup). Bliss 15 ARM32: Rank C+ (download done, title-load crash). Android-x86 9: Rank A (disclaimer, then stall). Details: [Phase 4 results](#phase-4-results-so-far) below |
 | FGO runs under QEMU/WHPX | Done | Boots on all three guest profiles (Rank S), reaches gameplay in the Android guest. Bliss 16 arm64 needs TCG on the tested host |
 | Audio | Working | Host audio by default (`intel-hda`/`hda-duplex`, `dsound` on Windows); mutes/stutters only while dragging the QEMU window |
@@ -103,9 +108,11 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 | Hardware probe & CI | Done | Probe: native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; failures leave sysinfo's value untouched. CI: Windows runs `cargo fmt --check`, then cargo test + release build; Linux/macOS run `cargo test` in CI (runtime still untested); `actions/checkout` v5 (Node 24); no clippy step |
 | Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and `zero-sail update` (checksum-verified, plus a minisign gate over `SHA256SUMS.txt` whose pins are empty placeholders today — it warns `not-configured` and proceeds checksum-only, fail-closed once real keys are pinned) from GitHub releases exist — see [Packaging](#packaging) |
 
-Overall: ~70/100 toward the playable milestone (30 FPS stable + audio + seamless input) — an
-informal tracker estimate, not a product claim. Audio and seamless input are in; 30 FPS
-*stable* is the remaining gap.
+Overall: 45/100 toward the goal (December 2026 synthesis judgment: audio and seamless input
+are done; battle frame production is ~34 ms median against the 33.3 ms budget for a stable
+30 FPS, and animation p90 is 60–73 ms — those are the remaining gap. The score moves only
+on a >15% bench win confirmed on a repeat boot and shown in a battle-window test.) Best
+current evidence: [results.md](docs/results.md) and [optimization.md](docs/optimization.md).
 
 Local workspace note (2026-12-12): ~14 GiB of stale guest images was deleted from the
 development machine during the storage cleanup. Local-machine cleanup only — no code change,
