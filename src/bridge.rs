@@ -98,7 +98,7 @@ pub enum Gesture {
 /// distance between press and release in SCREEN pixels; `dur_ms` the
 /// (wrap-corrected) hold time. Returns `None` for a stale press (>5 s).
 pub fn classify_gesture(moved_host_px: i32, dur_ms: i64) -> Option<Gesture> {
-    if dur_ms < 0 || dur_ms > STALE_PRESS_MS {
+    if !(0..=STALE_PRESS_MS).contains(&dur_ms) {
         return None;
     }
     if moved_host_px >= TAP_MOVE_THRESHOLD {
@@ -704,12 +704,12 @@ mod win {
                 loop {
                     if shell
                         .as_mut()
-                        .map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
+                        .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
                     {
                         shell = spawn_shell(&adb, &serial);
                     }
                     let Some(child) = shell.as_mut() else { break };
-                    let ok = child.stdin.as_mut().map_or(false, |stdin| {
+                    let ok = child.stdin.as_mut().is_some_and(|stdin| {
                         stdin
                             .write_all(line.as_bytes())
                             .and_then(|_| stdin.write_all(b"\n"))
@@ -1118,12 +1118,12 @@ mod win {
                 // Keep the hook's window reference fresh independent of
                 // clicks (throttled to 1/s: an unthrottled EnumWindows scan
                 // every 5 ms tick starves the hook callbacks on this thread).
-                if p.hwnd.0 == 0 || !IsWindowVisible(p.hwnd).as_bool() {
-                    if since_ms(now, p.last_find_tick) >= WINDOW_REFIND_MS {
-                        p.last_find_tick = now;
-                        p.hwnd = find_qemu_window(&opts.title_pattern);
-                        set_hwnd(p.hwnd);
-                    }
+                if (p.hwnd.0 == 0 || !IsWindowVisible(p.hwnd).as_bool())
+                    && since_ms(now, p.last_find_tick) >= WINDOW_REFIND_MS
+                {
+                    p.last_find_tick = now;
+                    p.hwnd = find_qemu_window(&opts.title_pattern);
+                    set_hwnd(p.hwnd);
                 }
 
                 // Heartbeat + hook watchdog: a silently removed WH_MOUSE_LL
@@ -1314,7 +1314,7 @@ mod tests {
         // clamp(n*250, 250, 600) ms.
         for n in 1..=3 {
             let (gy2, dur) = scroll_fling(f64::from(n), 1000, 2000);
-            assert_eq!(gy2 - 1000, n as i32 * 240, "n={n}");
+            assert_eq!(gy2 - 1000, n * 240, "n={n}");
             assert_eq!(dur, i64::from(n * 250).min(600), "n={n}");
         }
     }

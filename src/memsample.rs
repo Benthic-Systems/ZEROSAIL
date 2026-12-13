@@ -297,10 +297,7 @@ impl Default for CommandAdbRunner {
 
 impl AdbRunner for CommandAdbRunner {
     fn shell(&self, addr: &str, command: &str) -> Option<String> {
-        let adb = match self.adb.clone().or_else(supervisor::locate_adb) {
-            Some(a) => a,
-            None => return None,
-        };
+        let adb = self.adb.clone().or_else(supervisor::locate_adb)?;
         let mut cmd = std::process::Command::new(&adb);
         cmd.args(["-s", addr, "shell", command]);
         supervisor::run_with_timeout_split(&mut cmd, self.timeout).and_then(|(status, out, _)| {

@@ -287,6 +287,8 @@ pub(crate) enum SizeCheck {
     Warn,
 }
 
+type VerifyFn<'a> = dyn Fn(&Path) -> Result<(), String> + 'a;
+
 /// `<dest>.part` staging path: downloads land here and are renamed into
 /// place only after size/checksum verification, so a failed transfer can
 /// never clobber an existing good file.
@@ -309,7 +311,7 @@ pub(crate) fn reuse_or_download<F>(
     force: bool,
     size_check: SizeCheck,
     mut download: F,
-    verify: Option<&dyn Fn(&Path) -> Result<(), String>>,
+    verify: Option<&VerifyFn<'_>>,
 ) -> Result<bool, String>
 where
     F: FnMut(&Path) -> Result<(), String>,
@@ -1015,9 +1017,7 @@ pub fn collect_members(members: &[TarMember], prefixes: &[&str]) -> BTreeMap<Str
         if m.symlink {
             let target = String::from_utf8_lossy(&m.data).into_owned();
             let parent = m.name.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
-            let target = if target.starts_with('/') {
-                target
-            } else if parent.is_empty() {
+            let target = if target.starts_with('/') || parent.is_empty() {
                 target
             } else {
                 format!("{parent}/{target}")
@@ -1102,7 +1102,7 @@ fn ensure_iso(spec: &IsoSpec, force: bool) -> Result<PathBuf, String> {
         }
         Ok(())
     };
-    let verify_ref: Option<&dyn Fn(&Path) -> Result<(), String>> = if spec.sha256.is_some() {
+    let verify_ref: Option<&VerifyFn<'_>> = if spec.sha256.is_some() {
         Some(&verify)
     } else {
         None
@@ -2086,7 +2086,7 @@ S:99
         // namesize is field 12 (0-based 11) after the 6-byte magic.
         let namesize = std::str::from_utf8(&entry[6 + 11 * 8..6 + 12 * 8]).unwrap();
         assert_eq!(namesize, "00000005"); // "init" + NUL
-        let mode = std::str::from_utf8(&entry[6 + 1 * 8..6 + 2 * 8]).unwrap();
+        let mode = std::str::from_utf8(&entry[6 + 8..6 + 2 * 8]).unwrap();
         assert_eq!(mode, "000081ed"); // 0o100755
                                       // 110-byte header + 5 name bytes padded to 116, then data + pad = 120.
         assert_eq!(entry.len(), 120);

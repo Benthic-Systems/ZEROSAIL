@@ -336,7 +336,7 @@ impl QemuConfig {
             && self
                 .vga_device
                 .as_deref()
-                .map_or(false, |dev| dev.contains("gl"))
+                .is_some_and(|dev| dev.contains("gl"))
     }
 
     /// Loopback VNC port for supervisor screendumps, if this config
@@ -376,7 +376,7 @@ impl QemuConfig {
         let gl_display = self
             .vga_device
             .as_deref()
-            .map_or(false, |dev| dev.contains("gl"));
+            .is_some_and(|dev| dev.contains("gl"));
         if self.headless_gl() {
             // QEMU 11.1 egl-headless defaults GL on
             // (early_egl_headless_init uses DISPLAY_GL_MODE_ON
@@ -3414,7 +3414,7 @@ fn park_hold_open(
             }
             Err(_) => {}
         }
-        if pass % 6 == 0 {
+        if pass.is_multiple_of(6) {
             let obs = poll_game_presence(s, presence.main_pid);
             let gone = presence.observe(&obs);
             if gone && !gone_logged {
@@ -3930,7 +3930,7 @@ pub fn run_fgo_test(
         let valid: Vec<&String> = cfg
             .setprops
             .iter()
-            .filter(|p| p.split_once('=').map_or(false, |(k, _)| !k.is_empty()))
+            .filter(|p| p.split_once('=').is_some_and(|(k, _)| !k.is_empty()))
             .collect();
         if !valid.is_empty() {
             let batch = valid
@@ -4294,7 +4294,7 @@ pub fn run_fgo_test(
     if let Some(sz) = s.adb_shell("wm size", Duration::from_secs(10)) {
         s.steps
             .push(format!("wm size: {}", sz.trim().replace('\n', " ")));
-        if let Some(dims) = sz.split('x').last() {
+        if let Some(dims) = sz.split('x').next_back() {
             // "Physical size: 1024x768" — width was before the 'x'.
             let nums: Vec<u32> = sz
                 .split(|c: char| !c.is_ascii_digit())
@@ -4703,8 +4703,10 @@ mod tests {
     #[test]
     fn bridge_wanted_defaults_and_overrides() {
         // Default (None): auto — windowed on, headless off.
-        let mut cfg = QemuConfig::default();
-        cfg.headless = false;
+        let mut cfg = QemuConfig {
+            headless: false,
+            ..Default::default()
+        };
         assert!(super::bridge_wanted(&cfg), "windowed default => on");
         cfg.headless = true;
         assert!(!super::bridge_wanted(&cfg), "headless default => off");

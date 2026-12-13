@@ -264,8 +264,8 @@ impl MapIndex {
             let (orig, m) = &self.entries[i as usize];
             if m.lo <= rip
                 && rip < m.hi
-                && mod_suffix.map_or(true, |suffix| m.name.ends_with(suffix))
-                && best.map_or(true, |(b, _)| *orig < b)
+                && mod_suffix.is_none_or(|suffix| m.name.ends_with(suffix))
+                && best.is_none_or(|(b, _)| *orig < b)
             {
                 best = Some((*orig, m));
             }
@@ -359,18 +359,16 @@ impl<K: Eq + Hash + Clone> Counter<K> {
             .iter()
             .map(|k| (k.clone(), self.counts[k]))
             .collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1)); // stable: ties keep first-seen order
+        v.sort_by_key(|a| std::cmp::Reverse(a.1)); // stable: ties keep first-seen order
         v
     }
 }
 
+type HistRow = (u64, usize, f64, f64);
+
 /// `(rows, total, counter)`: rows = `(range_start, n, pct, cum_pct)`,
 /// descending count.
-fn hist_table(
-    offsets: &[u64],
-    size: u64,
-    top: usize,
-) -> (Vec<(u64, usize, f64, f64)>, usize, Counter<u64>) {
+fn hist_table(offsets: &[u64], size: u64, top: usize) -> (Vec<HistRow>, usize, Counter<u64>) {
     let mut h = Counter::default();
     for o in offsets {
         h.add(o / size);
