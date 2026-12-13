@@ -278,7 +278,7 @@ version/date filled in by the user at release time (none invented
 here).
 
 1. **Version hygiene:** decide the version; bump `version` in
-   `Cargo.toml` (currently `0.1.0-pre.2`, the source of truth) to match; move CHANGELOG
+   `Cargo.toml` (currently `0.1.0-pre.3`, the source of truth) to match; move CHANGELOG
    `Unreleased` entries under a new version heading (user supplies
    the date); confirm the README status/packaging notes still match.
 2. **Tests + build:** `cargo test`, then `cargo build --release`
