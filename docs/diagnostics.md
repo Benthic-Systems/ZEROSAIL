@@ -146,6 +146,38 @@ disclaimer is likewise a static screen (identical frames over
 rate there says nothing about in-game performance either. 60 fps
 is not a target on this stack; see the FAQ for the slow-TCG context.
 
+### RAM sampling (`zero-sail memsample`)
+
+`zero-sail memsample` is a read-only measurement harness for the
+RAM audit (host QEMU footprint + guest pressure over a bounded
+window). It never boots, stops, or reconfigures QEMU and changes no
+launch argument; run it in a second terminal concurrently with the
+run being measured (e.g. beside a running battle):
+
+```powershell
+cargo run -- memsample --secs 1800 --interval 10 --out target/memsample-battle.jsonl
+```
+
+Each tick appends one JSONL line (`--out`, default
+`target/memsample.jsonl`) with a timestamp and: host
+`qemu-system-x86_64` working set / private / peak bytes (sysinfo,
+summed over matching processes; peak is the kernel
+`PeakWorkingSetSize` on Windows, else the sampler's observed max),
+and guest values over adb (`127.0.0.1:5555`, `--addr`/`--adb-port`
+override the target, `--adb` pins the binary): `/proc/meminfo`
+MemTotal/MemFree/MemAvailable/SwapTotal/SwapFree (KiB), `/proc/vmstat`
+pswpin/pswpout, and `/sys/block/zram0/mm_stat` orig/compressed/used
+when present. `--dumpsys` (off by default) also captures
+`dumpsys meminfo` per tick. adb or guest failures degrade that
+tick's fields to null — start it before boot if you want the
+boot window too. At exit it prints the summary that gates the
+memory A/Bs: minimum MemAvailable, maximum host working
+set/private/peak, and pswpin/pswpout deltas over the window.
+Decision use: a sustained min MemAvailable well above the 2 GiB a
+`-m 6144` A/B would remove, with zero swap-out at 8192 MiB,
+green-lights trying 6144; sustained large MemFree during battle
+with zero swap pressure green-lights a small balloon A/B.
+
 ## Building the in-guest diagnostics
 
 Two pieces: `zero-sail prep strace-guest` (Rust) fetches the

@@ -375,6 +375,15 @@ release packaging (icon, installer) is planned but undecided; see
     asset selection, checksum mismatch abort, and the swap plan on
     fake exes in a temp directory (never the real exe, never GitHub).
 
+- **RAM measurement harness (`zero-sail memsample`, `src/memsample.rs`):**
+  read-only sampler for the RAM audit — host QEMU working set/private/
+  peak via sysinfo (kernel peak on Windows) plus guest `/proc/meminfo`,
+  `/proc/vmstat` pswpin/pswpout and zram `mm_stat` over adb, one JSONL
+  line per tick (`--secs`/`--interval`/`--out`, `--dumpsys` off by
+  default), failures degrade to null fields, exit summary gives min
+  MemAvailable, max host WS/private and swap deltas. No launch-arg
+  changes; the `-m 6144`/balloon A/B decisions come from its data.
+
 ### Removed
 
 - **Superseded host scripts (Rust ports are the only path):** the
