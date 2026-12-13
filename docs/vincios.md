@@ -7,16 +7,20 @@ not a from-scratch AOSP fork. The v0 stage name is **Proto Border**: a
 spare-body, low-cost first build, explicitly not a finished product.
 
 Status: **M0 passed 2026-12-12; build automation still in progress;
-M1/M2 pending.** M0 evidence (labelled stock ISO copy, fresh scratch
-disk): `sys.boot_completed=1`, `/sdcard/Android/data` present, 0
+M1 pending; M2 smp1 FAIL frozen branch (d2) 2026-12-13** (VP exit 4,
+kernel RIP `ffffffff81865022`, QMP captured; SMP theory falsified;
+bare-`qemu64` hedge next arm specced; debloat gate closed). M0
+evidence (labelled stock ISO copy, fresh scratch disk):
+`sys.boot_completed=1`, `/sdcard/Android/data` present, 0
 `Invalid volume name` logcat hits, `/mnt/media_rw/VINCI_OS` mounted.
 The image pipeline is proven as a container round-tripper (ISO →
 SquashFS → ext4, repacked tree-identical on the real ISO). It is not
 yet proven as a bootable-image builder: booting a rebuilt (packed)
-image remains unproven, the rebuild path loses SELinux xattrs, and a
-pipeline-packed ISO carries no Joliet descriptor, so its volume label
-is unverified. No bootability is claimed for a rebuilt image until M2
-passes.
+image remains unproven, the rebuild path loses SELinux xattrs (fact,
+not a blocker — measured A/B 2026-12-13 acquitted SELinux: enforcing
+vs baseline +0.74%), and a pipeline-packed ISO carries no Joliet
+descriptor, so its volume label is unverified. No bootability is
+claimed for a rebuilt image until M2 passes.
 
 ## Naming
 
@@ -81,9 +85,11 @@ manual cross-build + `adb push` to `/data/local/tmp/`.
 This needs the rebuild path (`apply` → `pack`): the in-place mode
 cannot add files. The accepted consequence is that a rebuild drops
 SELinux xattrs (see [image-tools.md](image-tools.md)). Stock Bliss 15
-runs permissive, which is a reasonable prior that this boots — but a
-prior is not proof; M2 is the proof. P2 is not boot-critical: if M2
-fails, v0 ships as P1-only and guest-tools stay adb-pushed, as today.
+runs permissive, and a measured A/B on 2026-12-13 acquitted SELinux
+(enforcing vs baseline +0.74%): the xattr loss is noted as a fact, not
+a pending blocker or verdict. P2 is not boot-critical: M2 smp1 failed
+(see Gates), so v0 ships as P1-only and guest-tools stay adb-pushed,
+as today.
 No other executables are baked, and nothing is taken from `images/`.
 
 ### P3 — Scripted build + provenance
@@ -146,16 +152,17 @@ limits for `inspect`/`unpack`/`apply`/`pack`/`tree-diff` are in
 
 ## Gates and status
 
-Sequencing rule: v0 work follows the playable goal (stable 30 FPS)
-rather than gating or replacing it. M0 has passed; M1/M2 (and M3,
-blocked on M2) remain pending. An honest fallback at each rung beats
-forcing the next one.
+Sequencing rule: v0 work follows the playable goal — FGO playable at
+a stable 30 FPS (the README goal; not yet achieved) — rather than
+gating or replacing it. M0 has passed; M1 remains pending; M2 smp1
+FAIL frozen branch (d2) 2026-12-13; M3 remains blocked on M2. An
+honest fallback at each rung beats forcing the next one.
 
 | Gate | Work | Exit criteria / status |
 |---|---|---|
 | M0 — label rung | Stock ISO copy + `iso-label --set VINCI_OS` (fallback `BLISSOS_15`; not needed), booted on a fresh scratch disk (`images/vinci-scratch-data.qcow2`, never `images/bliss-data.qcow2`) | `sys.boot_completed=1`; `/sdcard/Android/data` exists; logcat free of `Invalid volume name`; mount shows the new label. **Passed 2026-12-12:** `boot_completed=1`, `/sdcard` OK, 0 `Invalid volume name` hits, `/mnt/media_rw/VINCI_OS` mounted. |
 | M1 — prep-init proof | Boot the `boot-linux` marker and run the formatter with the Rust `/init` against a scratch disk only | `ZERO-SAIL-GUEST-MARKER-OK` and `ZERO-SAIL-DATA-FORMATTED` sentinels. Only then may the embedded shell fallback be retired, by a separate change. **Pending.** |
-| M2 — full v0 image | P3 sequence end to end (rebuild + baked guest-tools + packed ISO), scratch disk only | Boots to `boot_completed`; packed-ISO label accepted (no MediaProvider loop — the P1 route question answered); baked `census-cap`/`dso-attr` run in-guest; SELinux mode recorded. **Fallback:** if the rebuilt image or packed label fails, v0 = the M0 label-only stock ISO and guest-tools stay adb-pushed. **Pending.** |
+| M2 — full v0 image | P3 sequence end to end (rebuild + baked guest-tools + packed ISO), scratch disk only | Boots to `boot_completed`; packed-ISO label accepted (no MediaProvider loop — the P1 route question answered); baked `census-cap`/`dso-attr` run in-guest; SELinux mode recorded (acquitted — measured enforcing vs baseline +0.74%, 2026-12-13). **2026-12-13: smp1 FAIL frozen branch (d2)** — VP exit 4 at kernel RIP `ffffffff81865022` (QMP captured), `-smp 1` did not cure, SMP/AP-entry theory falsified; bare-`qemu64` hedge (`--smp 4 --cpu qemu64`, zero feature flags) is the next arm specced; debloat gate closed. **Fallback:** v0 = the M0 label-only stock ISO and guest-tools stay adb-pushed. |
 | M3 — reproducibility | Two clean M2 builds, compared | Identical `.img`/`.sfs`/`.iso` sha256, or a diff confined to enumerated, understood fields; `tree-diff` clean both times. Published artifacts must come from the rebuild path, not in-place. **Pending (blocked on M2).** |
 | v1 — published artifact | Checksummed `zero-sail-vinci-v0.iso` + `SHA256SUMS.txt` + provenance | **Blocked** on recorded licensing decisions (Gapps variant, inherited stock Houdini, Apache-2.0 notices for a redistributed image) and on the signing posture inherited from the parallel updater-signing research. Checksums detect corruption, not publisher forgery, until signing lands. |
 

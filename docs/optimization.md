@@ -473,9 +473,10 @@ were commissioned 2026-12-12 (research handoff Task 3).
   <https://docs.blissos.org/installation/install-in-a-virtual-machine/install-in-qemu/>
 - **BlissOS 17 as an alternative guest** — the SourceForge
   `BlissOS17/` folders are empty placeholders (0 downloads), so
-  there is no image to boot. (BlissOS 20 exists only as a tablet
-  OTA zip, not this harness's ISO/direct-kernel layout — watch
-  item only.)
+  there is no image to boot. (BlissOS 20.2 substitute: X8 extraction
+  PASS 2026-12-13 — substitute `system` bit-verified, SHA-256
+  `db44845aa95b109c44d29f8c823dae31fe3a2d9f61ceea0976a4ef670aa97c3d`;
+  boot cell unflown/next, no boot claim.)
 - **More F16C feature-subset permutations on QEMU 11.1.0** —
   locally proven SIGILL with `+f16c,+xsave` (no AVX) and with AVX;
   retesting subsets on the old binary is confounded. Change the
