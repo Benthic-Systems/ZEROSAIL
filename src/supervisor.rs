@@ -36,6 +36,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -1336,6 +1337,126 @@ pub(crate) fn read_text_tail(path: &Path, max_bytes: u64) -> String {
     text
 }
 
+/// Incremental serial-log scanner (P2-05): each poll reads only the
+/// bytes appended since the last one (≤256 KiB per read) instead of
+/// re-reading the whole log every 250 ms, so polling stays linear in
+/// the log's growth rather than quadratic. `carry` retains the last
+/// `marker.len() - 1` scanned bytes so a marker split across two
+/// chunks (or two polls) is still found. `lines` counts `\n` over the
+/// whole scanned stream for the final step summary. A file that
+/// shrank below `offset` (truncated/replaced) resets the scan.
+struct LogScanner {
+    marker: Vec<u8>,
+    offset: u64,
+    carry: Vec<u8>,
+    lines: usize,
+    marker_seen: bool,
+}
+
+const LOG_SCAN_CHUNK_BYTES: usize = 256 * 1024;
+
+impl LogScanner {
+    fn new(marker: &str) -> Self {
+        Self {
+            marker: marker.as_bytes().to_vec(),
+            offset: 0,
+            carry: Vec::new(),
+            lines: 0,
+            marker_seen: false,
+        }
+    }
+
+    /// Fold one chunk of newly-read bytes into the scan state.
+    fn scan_chunk(&mut self, chunk: &[u8]) {
+        self.lines += chunk.iter().filter(|&&b| b == b'\n').count();
+        if self.marker.is_empty() {
+            self.marker_seen = true;
+            return;
+        }
+        if !self.marker_seen {
+            // Search the chunk alone, plus the short `carry + head`
+            // window where a marker straddling the chunk boundary
+            // would start (it can begin at most `marker.len() - 1`
+            // bytes before the chunk).
+            if contains_bytes(chunk, &self.marker) {
+                self.marker_seen = true;
+            } else if !self.carry.is_empty() {
+                let head_len = (self.marker.len() - 1).min(chunk.len());
+                let mut window = Vec::with_capacity(self.carry.len() + head_len);
+                window.extend_from_slice(&self.carry);
+                window.extend_from_slice(&chunk[..head_len]);
+                if contains_bytes(&window, &self.marker) {
+                    self.marker_seen = true;
+                }
+            }
+        }
+        if self.marker_seen {
+            self.carry.clear();
+            return;
+        }
+        // Retain the last marker.len()-1 bytes of the combined stream
+        // as the carry for the next chunk. Invariant: `carry` holds
+        // the tail of everything scanned so far (all of it while the
+        // stream is still shorter than `keep`).
+        let keep = self.marker.len() - 1;
+        if keep == 0 {
+            self.carry.clear();
+        } else if chunk.len() >= keep {
+            self.carry = chunk[chunk.len() - keep..].to_vec();
+        } else {
+            let need = keep - chunk.len();
+            let start = self.carry.len().saturating_sub(need);
+            let mut next = Vec::with_capacity(keep);
+            next.extend_from_slice(&self.carry[start..]);
+            next.extend_from_slice(chunk);
+            self.carry = next;
+        }
+    }
+
+    /// Read and scan every byte appended since the last poll, then
+    /// return whether the marker has been seen anywhere so far.
+    /// Missing/unreadable file = no new bytes.
+    fn poll(&mut self, path: &Path) -> bool {
+        let Ok(mut f) = std::fs::File::open(path) else {
+            return self.marker_seen;
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.offset {
+            self.offset = 0;
+            self.carry.clear();
+            self.lines = 0;
+            self.marker_seen = self.marker.is_empty();
+        }
+        if len == self.offset {
+            return self.marker_seen;
+        }
+        if f.seek(SeekFrom::Start(self.offset)).is_err() {
+            return self.marker_seen;
+        }
+        let mut buf = vec![0u8; LOG_SCAN_CHUNK_BYTES];
+        loop {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    self.scan_chunk(&buf[..n]);
+                    self.offset += n as u64;
+                }
+                Err(_) => break,
+            }
+        }
+        self.marker_seen
+    }
+}
+
+/// Whether `haystack` contains `needle` (both raw bytes; needles here
+/// are short ASCII markers).
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
 fn log_tail(log: &str, n: usize) -> String {
     let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
     let start = lines.len().saturating_sub(n);
@@ -1356,6 +1477,16 @@ fn try_qmp_quit(cfg: &QemuConfig, child: &mut Child) -> bool {
         Ok(())
     })();
     attempt.is_ok()
+}
+
+/// Kill `child` and reap it (P2-04). Dropping a `Child` does not kill
+/// it, so every error exit from a wait loop must go through here
+/// first — otherwise a still-running QEMU is orphaned holding the
+/// data disk and ports. Best-effort: both calls ignore errors (the
+/// child may already have exited).
+fn kill_and_wait(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Wait up to `wait` for `child` to exit; returns its status if it did.
@@ -1431,11 +1562,14 @@ pub fn run_linux_boot(
     let mut child = spawn_qemu(&info.path, &cfg)?;
 
     // Poll: marker seen, guest exited on its own (poweroff/panic), or timeout.
+    // Incremental scan (P2-05): only bytes appended since the last poll
+    // are read, instead of the whole log every 250 ms.
     let deadline = Instant::now() + timeout;
+    let mut scanner = LogScanner::new(GUEST_MARKER);
     let mut marker_seen = false;
     let mut exited: Option<std::process::ExitStatus> = None;
     loop {
-        if read_log(&serial_log).contains(GUEST_MARKER) {
+        if scanner.poll(&serial_log) {
             marker_seen = true;
             break;
         }
@@ -1450,7 +1584,10 @@ pub fn run_linux_boot(
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            Err(e) => return Err(format!("waiting on QEMU failed: {e}").into()),
+            Err(e) => {
+                kill_and_wait(&mut child);
+                return Err(format!("waiting on QEMU failed: {e}").into());
+            }
         }
     }
 
@@ -1470,12 +1607,14 @@ pub fn run_linux_boot(
         steps.push("QMP quit failed; killed QEMU".to_string());
     }
 
-    let log = read_log(&serial_log);
-    let line_count = log.lines().count();
-    // One last check: the marker may have landed just as the guest powered off.
-    if !marker_seen && log.contains(GUEST_MARKER) {
+    // One last drain: the marker may have landed just as the guest
+    // powered off, after the final poll. The tail read below is for
+    // display only; the count comes from the scanner's `\n` tally.
+    if scanner.poll(&serial_log) {
         marker_seen = true;
     }
+    let log = read_text_tail(&serial_log, SERIAL_LOG_TAIL_BYTES);
+    let line_count = scanner.lines;
     steps.push(format!(
         "serial log: {} ({} lines)",
         serial_log.display(),
@@ -1514,6 +1653,93 @@ pub(crate) fn run_with_timeout(
     run_with_timeout_split(cmd, timeout).map(|(status, out, err)| (status, out + &err))
 }
 
+/// How much captured output `run_with_timeout_split` keeps per stream
+/// (P2-03): the line-aligned tail instead of a whole-file slurp, so a
+/// chatty child cannot exhaust RAM. Host-side outputs on this path
+/// are `adb`/`qemu-img` answers (small); the few large ones
+/// (`logcat`/`dumpsys`) are already bounded guest-side.
+const CAPTURE_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
+/// RAII guard for one `run_with_timeout_split` capture pair (P2-03).
+/// Constructed before the files are opened, so every exit path —
+/// open failure, spawn failure, timeout, wait error, success, even
+/// unwind — removes both files. Only files this guard actually
+/// created (`create_new`, never truncate) are removed, so a
+/// pre-planted file at a guessed path is never touched.
+struct TempCapture {
+    out_path: PathBuf,
+    err_path: PathBuf,
+    out_created: bool,
+    err_created: bool,
+}
+
+static CAPTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl TempCapture {
+    /// Create both capture files in `dir` under a pid+nanos+counter
+    /// name, retrying once on `AlreadyExists`. Returns the guard plus
+    /// the open stdout/stderr files.
+    fn create_in(dir: &Path) -> Option<(TempCapture, std::fs::File, std::fs::File)> {
+        for _ in 0..2 {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let n = CAPTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let out_path = dir.join(format!(
+                "zero-sail-cmd-{}-{stamp}-{n}.out",
+                std::process::id()
+            ));
+            let err_path = out_path.with_extension("err");
+            let mut guard = TempCapture {
+                out_path,
+                err_path,
+                out_created: false,
+                err_created: false,
+            };
+            let out_file = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&guard.out_path)
+            {
+                Ok(f) => {
+                    guard.out_created = true;
+                    f
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            };
+            let err_file = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&guard.err_path)
+            {
+                Ok(f) => {
+                    guard.err_created = true;
+                    f
+                }
+                // Guard drops here, removing the just-created stdout
+                // file; the pre-existing stderr path is untouched.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            };
+            return Some((guard, out_file, err_file));
+        }
+        None
+    }
+}
+
+impl Drop for TempCapture {
+    fn drop(&mut self) {
+        if self.out_created {
+            let _ = std::fs::remove_file(&self.out_path);
+        }
+        if self.err_created {
+            let _ = std::fs::remove_file(&self.err_path);
+        }
+    }
+}
+
 /// `run_with_timeout` with stdout and stderr kept separate: the adb
 /// helpers must tell an adbd shell answer from adb's own stderr errors
 /// (the Python tools capture the two streams separately).
@@ -1521,25 +1747,18 @@ pub(crate) fn run_with_timeout_split(
     cmd: &mut Command,
     timeout: Duration,
 ) -> Option<(std::process::ExitStatus, String, String)> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let out_path =
-        std::env::temp_dir().join(format!("zero-sail-cmd-{}-{stamp}.out", std::process::id()));
-    let err_path = out_path.with_extension("err");
-    let out_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&out_path)
-        .ok()?;
-    let err_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&err_path)
-        .ok()?;
+    run_with_timeout_split_in(cmd, timeout, &std::env::temp_dir())
+}
+
+/// Inner capture run with an injectable temp dir (repo pattern:
+/// injected deps at `disk.rs`/`prep.rs`) so tests can assert the
+/// RAII cleanup without touching the real `%TEMP%`.
+fn run_with_timeout_split_in(
+    cmd: &mut Command,
+    timeout: Duration,
+    dir: &Path,
+) -> Option<(std::process::ExitStatus, String, String)> {
+    let (capture, out_file, err_file) = TempCapture::create_in(dir)?;
     cmd.stdout(out_file).stderr(err_file);
     // adb/qemu-img are console-subsystem binaries whose output already
     // goes to the temp files above; CREATE_NO_WINDOW (Windows) keeps
@@ -1552,10 +1771,7 @@ pub(crate) fn run_with_timeout_split(
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = std::fs::remove_file(&out_path);
-                    let _ = std::fs::remove_file(&err_path);
+                    kill_and_wait(&mut child);
                     return None;
                 }
                 // 15 ms poll: ~200 spawns/run means the old 100 ms
@@ -1563,21 +1779,16 @@ pub(crate) fn run_with_timeout_split(
                 std::thread::sleep(Duration::from_millis(15));
             }
             Err(_) => {
-                let _ = std::fs::remove_file(&out_path);
-                let _ = std::fs::remove_file(&err_path);
+                // P2-03/P2-04: never leave the child running (or the
+                // temp files behind — the guard drops on return).
+                kill_and_wait(&mut child);
                 return None;
             }
         }
     };
     let _ = child.wait();
-    let out = std::fs::read(&out_path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    let err = std::fs::read(&err_path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    let _ = std::fs::remove_file(&out_path);
-    let _ = std::fs::remove_file(&err_path);
+    let out = read_text_tail(&capture.out_path, CAPTURE_TAIL_BYTES);
+    let err = read_text_tail(&capture.err_path, CAPTURE_TAIL_BYTES);
     Some((status, out, err))
 }
 
@@ -1840,9 +2051,12 @@ fn format_data_disk(
         let _ = std::fs::remove_file(&serial_log);
         let mut child = spawn_qemu(qemu_binary, &cfg)?;
         let deadline = Instant::now() + Duration::from_secs(150);
+        // Incremental scan (P2-05), fresh per boot: the log file is
+        // removed above before each spawn.
+        let mut scanner = LogScanner::new(DATA_FORMAT_MARKER);
         let mut exited: Option<std::process::ExitStatus> = None;
         loop {
-            if read_log(&serial_log).contains(DATA_FORMAT_MARKER) {
+            if scanner.poll(&serial_log) {
                 break;
             }
             match child.try_wait() {
@@ -1856,7 +2070,10 @@ fn format_data_disk(
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                Err(e) => return Err(format!("waiting on QEMU failed: {e}").into()),
+                Err(e) => {
+                    kill_and_wait(&mut child);
+                    return Err(format!("waiting on QEMU failed: {e}").into());
+                }
             }
         }
         if exited.is_none() {
@@ -1870,8 +2087,12 @@ fn format_data_disk(
             let _ = child.kill();
             let _ = child.wait();
         }
-        let log = read_log(&serial_log);
-        if log.contains(DATA_FORMAT_MARKER) {
+        // Final drain (P2-05): the marker may have landed just before
+        // poweroff, after the last poll; the tail read is for the
+        // MBR-WRITTEN check and the error display only.
+        let formatted = scanner.poll(&serial_log);
+        let log = read_text_tail(&serial_log, SERIAL_LOG_TAIL_BYTES);
+        if formatted {
             return Ok(format!(
                 "formatted blank data disk {} as ext4 DATA= partition after {boot} formatter boot(s) (guest sentinel {DATA_FORMAT_MARKER}; log {})",
                 disk.display(),
@@ -4936,6 +5157,270 @@ mod tests {
         // A file under the cap is returned whole; a missing file is "".
         assert_eq!(super::read_text_tail(&p, 10 * 1024 * 1024), body);
         assert_eq!(super::read_text_tail(&dir.join("missing.log"), 4096), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn b2_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zero-sail-b2-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn leftover_captures(dir: &std::path::Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with("zero-sail-cmd-"))
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn temp_capture_drop_removes_both_files() {
+        let dir = b2_test_dir("capture-drop");
+        let (guard, _out_file, _err_file) = super::TempCapture::create_in(&dir).unwrap();
+        let (out_path, err_path) = (guard.out_path.clone(), guard.err_path.clone());
+        assert!(out_path.exists() && err_path.exists());
+        drop(guard);
+        assert!(!out_path.exists(), "stdout capture leaked: {out_path:?}");
+        assert!(!err_path.exists(), "stderr capture leaked: {err_path:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_capture_cleanup_on_unwind() {
+        // Simulated panic/error path: the guard must clean up while
+        // unwinding, not only on the happy path.
+        let dir = b2_test_dir("capture-unwind");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_in_panic = seen.clone();
+        let panic_dir = dir.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let (guard, _out_file, _err_file) = super::TempCapture::create_in(&panic_dir).unwrap();
+            seen_in_panic
+                .lock()
+                .unwrap()
+                .push((guard.out_path.clone(), guard.err_path.clone()));
+            panic!("simulated capture failure");
+        }));
+        assert!(result.is_err(), "the simulated panic must be caught");
+        let paths = seen.lock().unwrap();
+        assert_eq!(paths.len(), 1);
+        for (out_path, err_path) in paths.iter() {
+            assert!(!out_path.exists(), "stdout capture leaked on unwind");
+            assert!(!err_path.exists(), "stderr capture leaked on unwind");
+        }
+        drop(paths);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_capture_names_never_collide() {
+        let dir = b2_test_dir("capture-names");
+        let (a, _ao, _ae) = super::TempCapture::create_in(&dir).unwrap();
+        let (b, _bo, _be) = super::TempCapture::create_in(&dir).unwrap();
+        assert_ne!(a.out_path, b.out_path);
+        assert_ne!(a.err_path, b.err_path);
+        assert!(a.out_path.exists() && b.out_path.exists());
+        drop(a);
+        drop(b);
+        assert!(leftover_captures(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_spawn_failure_leaves_no_temp_files() {
+        let dir = b2_test_dir("capture-spawn-fail");
+        {
+            let mut cmd = std::process::Command::new(dir.join("definitely-not-a-real-binary"));
+            let result =
+                super::run_with_timeout_split_in(&mut cmd, std::time::Duration::from_secs(5), &dir);
+            assert!(result.is_none());
+        }
+        assert!(
+            leftover_captures(&dir).is_empty(),
+            "spawn failure leaked captures: {:?}",
+            leftover_captures(&dir)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    fn trivial_command() -> std::process::Command {
+        let mut cmd = std::process::Command::new("ping");
+        cmd.args(["-n", "1", "127.0.0.1"]);
+        cmd
+    }
+
+    #[cfg(not(windows))]
+    fn trivial_command() -> std::process::Command {
+        std::process::Command::new("true")
+    }
+
+    #[test]
+    fn split_success_cleans_up_and_caps_output() {
+        let dir = b2_test_dir("capture-success");
+        let mut cmd = trivial_command();
+        let result =
+            super::run_with_timeout_split_in(&mut cmd, std::time::Duration::from_secs(15), &dir)
+                .expect("trivial command must succeed");
+        assert!(result.0.success(), "status: {}", result.0);
+        assert!(
+            leftover_captures(&dir).is_empty(),
+            "success path leaked captures"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_read_is_bounded_by_tail_cap() {
+        // The success path reads captures via read_text_tail with
+        // CAPTURE_TAIL_BYTES: an oversized capture yields only its
+        // line-aligned tail (pattern of the text_tail test above).
+        let dir = b2_test_dir("capture-cap");
+        let p = dir.join("zero-sail-cmd-big.out");
+        let mut body = String::new();
+        for i in 0..200_000 {
+            body.push_str(&format!("line {i:06} padding padding padding\n"));
+        }
+        assert!(body.len() as u64 > super::CAPTURE_TAIL_BYTES);
+        std::fs::write(&p, &body).unwrap();
+        let tail = super::read_text_tail(&p, super::CAPTURE_TAIL_BYTES);
+        assert!(
+            tail.len() as u64 <= super::CAPTURE_TAIL_BYTES + 64,
+            "tail grew to {} bytes",
+            tail.len()
+        );
+        assert!(tail.contains("line 199999"), "last line missing");
+        assert!(!tail.contains("line 000000"), "head should be dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kill_and_wait_terminates_running_child() {
+        // Kill-on-error ordering (P2-04): kill_and_wait must kill
+        // BEFORE waiting — a wait-first implementation would block
+        // for the child's full natural lifetime (~29 s here) and
+        // report success.
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = std::process::Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let mut child = cmd.spawn().expect("spawn sleeper");
+        let start = std::time::Instant::now();
+        super::kill_and_wait(&mut child);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "kill_and_wait took {elapsed:?}; kill must precede wait"
+        );
+        let status = child
+            .try_wait()
+            .expect("try_wait after kill_and_wait")
+            .expect("child must have been reaped");
+        assert!(!status.success(), "killed child reported success");
+        // Idempotent on an already-reaped child.
+        super::kill_and_wait(&mut child);
+    }
+
+    #[test]
+    fn log_scanner_matches_naive_on_shared_fixture() {
+        const MARKER: &str = "ZERO-SAIL-GUEST-MARKER-OK";
+        let mut fixture = String::new();
+        for i in 0..500 {
+            fixture.push_str(&format!("boot line {i} filler filler\n"));
+        }
+        fixture.push_str("prefix ");
+        fixture.push_str(MARKER);
+        fixture.push_str(" suffix\ntrailing line without newline");
+        let naive_seen = fixture.contains(MARKER);
+        let naive_lines = fixture.bytes().filter(|&b| b == b'\n').count();
+        for chunk_size in [1usize, 3, 7, 64, 4096, 256 * 1024] {
+            let mut scanner = super::LogScanner::new(MARKER);
+            for chunk in fixture.as_bytes().chunks(chunk_size) {
+                scanner.scan_chunk(chunk);
+            }
+            assert_eq!(scanner.marker_seen, naive_seen, "chunk_size {chunk_size}");
+            assert_eq!(scanner.lines, naive_lines, "chunk_size {chunk_size}");
+        }
+        // Same fixture without the marker: never seen, same tally.
+        let absent = fixture.replace(MARKER, "ZERO-SAIL-GUEST-MARKER-NO");
+        let mut scanner = super::LogScanner::new(MARKER);
+        for chunk in absent.as_bytes().chunks(7) {
+            scanner.scan_chunk(chunk);
+        }
+        assert!(!scanner.marker_seen);
+        assert_eq!(
+            scanner.lines,
+            absent.bytes().filter(|&b| b == b'\n').count()
+        );
+    }
+
+    #[test]
+    fn log_scanner_finds_marker_split_across_chunks() {
+        const MARKER: &str = "ZERO-SAIL-GUEST-MARKER-OK";
+        // Every split point inside the marker: a chunk boundary can
+        // fall anywhere, including mid-marker across two polls.
+        for split in 1..MARKER.len() {
+            let mut scanner = super::LogScanner::new(MARKER);
+            scanner.scan_chunk(b"hello ");
+            scanner.scan_chunk(&MARKER.as_bytes()[..split]);
+            assert!(!scanner.marker_seen, "premature at split {split}");
+            scanner.scan_chunk(&MARKER.as_bytes()[split..]);
+            assert!(scanner.marker_seen, "marker lost at split {split}");
+        }
+        // A partial marker prefix at EOF is not a match.
+        let mut scanner = super::LogScanner::new(MARKER);
+        scanner.scan_chunk(b"almost ZERO-SAIL-GUEST-MARKER-O");
+        assert!(!scanner.marker_seen);
+    }
+
+    #[test]
+    fn log_scanner_poll_append_truncate_and_extend() {
+        const MARKER: &str = "ZERO-SAIL-GUEST-MARKER-OK";
+        let dir = b2_test_dir("log-poll");
+        let p = dir.join("serial.log");
+        let mut scanner = super::LogScanner::new(MARKER);
+        // Missing file: no new bytes, no panic.
+        assert!(!scanner.poll(&p));
+        std::fs::write(&p, b"boot\nno marker yet\n").unwrap();
+        assert!(!scanner.poll(&p));
+        assert_eq!(scanner.lines, 2);
+        // Append in two pieces, marker split across the poll seam.
+        let half = MARKER.len() / 2;
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            use std::io::Write as _;
+            write!(f, "pre {}", &MARKER[..half]).unwrap();
+        }
+        assert!(!scanner.poll(&p));
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            use std::io::Write as _;
+            writeln!(f, "{} post", &MARKER[half..]).unwrap();
+        }
+        assert!(scanner.poll(&p), "split marker across polls must be found");
+        assert_eq!(scanner.lines, 3);
+        // Re-polling an unchanged file does not re-count.
+        assert!(scanner.poll(&p));
+        assert_eq!(scanner.lines, 3);
+        // Truncation below the offset resets the scan.
+        std::fs::write(&p, b"short\n").unwrap();
+        assert!(!scanner.poll(&p), "stale seen must reset on truncation");
+        assert_eq!(scanner.lines, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
