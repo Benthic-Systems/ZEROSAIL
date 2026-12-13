@@ -24,6 +24,7 @@
 #[path = "../../../src/host_tools/pcattr.rs"]
 mod pcattr;
 
+mod appliance;
 mod census_cap;
 mod dso_attr;
 
@@ -49,6 +50,9 @@ USAGE:
                               [--pcdump PATH] [--out FILE] [--input FILE]
                               [--no-attribute]
                               Sample RIPs with pcdump and attribute them to DSOs
+  zero-sail-guest-tools appliance <status|prepare|launch> [--unity-extra ARGS]
+                              Tier-1 appliance boot: status report,
+                              best-effort keyguard prepare, FGO launch
   zero-sail-guest-tools help  This text
 
 Defaults: census-cap prefix=e5 n=15 interval=6s out-dir=/data/local/tmp/sf-loop;
@@ -61,6 +65,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("census-cap") => census_cap::run(&args),
         Some("dso-attr") => dso_attr::run(&args),
+        Some("appliance") => appliance::run(&args),
         Some("help" | "-h" | "--help") | None => {
             println!("{USAGE}");
             ExitCode::SUCCESS
