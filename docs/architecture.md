@@ -84,9 +84,11 @@ GL-capable `--vga-device` is set (a GL device cannot realize under
   serial setup below (gateway 10.0.2.2, DNS 10.0.2.3 in that same code).
 - Audio: `-audiodev <backend>,id=snd0` plus `intel-hda` +
   `hda-duplex`, or `AC97`, or a named `--audio-device` value. The
-  backend defaults to the host platform's (`dsound` on Windows; real
-  host audio; 2026-12-12 probe: present in the local Windows build,
+  backend is probe-picked with the host platform's static default
+  preferred (`dsound` on Windows when present; real host audio;
+  2026-12-12 probe: present in the local Windows build,
   which offers `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`);
+  an explicit `--audio-backend` wins verbatim, and
   `--audio-backend none` restores the old silent backend.
 - Experimental touch path: `-device qemu-xhci` + `-device usb-tablet`
   when `usb_tablet` is set (`--usb-tablet`) and the display is

@@ -575,8 +575,8 @@ but undecided; see [README Packaging](README.md#packaging).
 - **CI / formatting hygiene (2026-12-12):** `actions/checkout` bumped
   to v5 (Node 24); `rustfmt` cleanup applied to `gui.rs`
   (fmt-cleanup merge). A `cargo fmt --check` gate for the Windows CI
-  job is prepared on the `ci-fmt` branch, not yet merged at this
-  revision.
+  job has since merged — the Windows job in `.github/workflows/ci.yml`
+  runs it, so it is no longer pending on a branch.
 - **Local workspace cleanup (2026-12-12):** ~14 GiB of stale guest
   images removed from the development machine (local cleanup only; no
   code change and no current profile data disk touched).

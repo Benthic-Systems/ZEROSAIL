@@ -114,6 +114,7 @@ prints the same install hints when QEMU is not found.
   `play` TUI), `eframe` (the `gui` launcher), `flate2` + `sha2` (prep
   archives and frame hashes), `backhand` + `fstool` (the `image`
   pipeline's SquashFS/ext4), `reqwest` (guest-image downloads),
+  `minisign` (updater signature verification, `src/signing.rs`),
   `serde` + `serde_json` (launcher settings), `sysinfo`
   (probe/RAM guard/`memsample`), and the Windows-only `windows` crate
   (mouse bridge, input probe, native probe IOCTLs).
