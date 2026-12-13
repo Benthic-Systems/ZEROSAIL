@@ -24,8 +24,9 @@ use eframe::egui;
 
 use crate::supervisor::{self, AndroidSession, QemuConfig};
 use crate::tui::{
-    apply_settings, profile_views, LauncherSettings, ProfileSettings, ProfileView, Renderer,
-    VideoMode, DEFAULT_CONFIG_PATH, SERIAL_LOG_PATH,
+    apply_settings, profile_views, LauncherSettings, ProfileSettings, ProfileView,
+    Renderer, VideoMode, DEFAULT_CONFIG_PATH, PROFILE_DEFAULT_AUDIO_DEVICE,
+    PROFILE_DEFAULT_MACHINE, SERIAL_LOG_PATH,
 };
 use crate::update::{self, CheckReport, GitHubReleases, UpdateResult, DEFAULT_REPO};
 use crate::{guest_profile, platform, profile_base_config};
@@ -52,8 +53,9 @@ USAGE:
   zero-sail gui [--guest NAME] [--config PATH]
 
 Opens a window: pick a guest profile (android-x86, bliss, bliss16),
-edit its QEMU settings (accelerator, audio backend, vCPUs, RAM, CPU
-model, kernel append override, window/headless, VirGL), start/stop
+edit its QEMU settings (accelerator, audio backend/device, vCPUs,
+RAM and RAM guard, CPU model, machine, kernel append override,
+VGA device, USB tablet, window/headless, VirGL), start/stop
 the VM, and watch the serial log.
 Shares images/launcher-settings.json with `zero-sail play`.
 
@@ -136,14 +138,57 @@ pub(crate) fn build_vm_config(profile: &str, settings: &ProfileSettings) -> Qemu
     cfg
 }
 
+/// The combo selection for a sentinel-backed stored option: `""`
+/// (the default sentinel, like the accel/audio combos) when unset
+/// or already equal to `sentinel_default`, else the stored value.
+/// An empty `sentinel_default` (VGA device) means "the
+/// renderer-derived default".
+pub(crate) fn sentinel_combo_value(value: Option<&str>, sentinel_default: &str) -> String {
+    match value {
+        Some(v) if !v.trim().is_empty() && v != sentinel_default => v.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Preset values offered by a sentinel combo, in the TUI cycle's
+/// terms: the `""` sentinel first, then the presets that differ
+/// from `sentinel_default` (so a default-valued preset is not
+/// listed twice), then any custom stored value (set via a free-text
+/// edit) so it round-trips.
+pub(crate) fn sentinel_preset_values(
+    presets: &[&str],
+    sentinel_default: &str,
+    value: Option<&str>,
+) -> Vec<String> {
+    let mut values = vec![String::new()];
+    for preset in presets {
+        if *preset != sentinel_default {
+            values.push(preset.to_string());
+        }
+    }
+    let current = sentinel_combo_value(value, sentinel_default);
+    if !current.is_empty() && !values.contains(&current) {
+        values.push(current);
+    }
+    values
+}
+
+/// Stored value for a combo pick: the sentinel (or an explicit pick
+/// of `sentinel_default` itself) canonicalizes to `None`, exactly
+/// like the TUI's cycle step back to the default.
+pub(crate) fn sentinel_from_combo(value: &str, sentinel_default: &str) -> Option<String> {
+    if value.is_empty() || value == sentinel_default {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
 /// The CPU combo's selection for a stored `cpu`: `""` (the
 /// profile-default sentinel, like the accel/audio combos) when unset
 /// or already equal to the profile default, else the stored model.
 pub(crate) fn cpu_combo_value(cpu: Option<&str>, cpu_default: &str) -> String {
-    match cpu {
-        Some(c) if !c.trim().is_empty() && c != cpu_default => c.to_string(),
-        _ => String::new(),
-    }
+    sentinel_combo_value(cpu, cpu_default)
 }
 
 /// Preset values offered by the CPU combo, in the TUI cycle's terms:
@@ -152,27 +197,22 @@ pub(crate) fn cpu_combo_value(cpu: Option<&str>, cpu_default: &str) -> String {
 /// profile does not list `qemu64` twice), then any custom stored
 /// model (set via the TUI's free-text edit) so it round-trips.
 pub(crate) fn cpu_preset_values(cpu_default: &str, cpu: Option<&str>) -> Vec<String> {
-    let mut values = vec![String::new()];
-    for preset in ["qemu64", "max"] {
-        if preset != cpu_default {
-            values.push(preset.to_string());
-        }
-    }
-    let current = cpu_combo_value(cpu, cpu_default);
-    if !current.is_empty() && !values.contains(&current) {
-        values.push(current);
-    }
-    values
+    sentinel_preset_values(&["qemu64", "max"], cpu_default, cpu)
 }
 
 /// Stored `cpu` for a combo pick: the sentinel (or an explicit pick of
 /// the profile default itself) canonicalizes to `None`, exactly like
 /// the TUI's cycle step back to the profile default.
 pub(crate) fn cpu_from_combo(value: &str, cpu_default: &str) -> Option<String> {
-    if value.is_empty() || value == cpu_default {
-        None
-    } else {
-        Some(value.to_string())
+    sentinel_from_combo(value, cpu_default)
+}
+
+/// Muted status label for the RAM-guard row: `None` is the
+/// supervisor's warn-only default (4 GiB margin, warn but proceed).
+pub(crate) fn ram_guard_label(guard: Option<u64>) -> String {
+    match guard {
+        Some(guard) => format!("strict (+{guard} GiB)"),
+        None => "warn-only (4 GiB margin)".to_string(),
     }
 }
 
@@ -939,6 +979,70 @@ fn setting_row(
     ui.add_space(2.0);
 }
 
+/// Combo + custom-text editor for a sentinel-backed `Option<String>`
+/// setting (CPU / machine / VGA device / audio device): the `""`
+/// sentinel stands for `sentinel_default` (stored as `None`),
+/// `presets` are the combo choices, and any custom stored value
+/// round-trips via the text field. Returns whether it changed.
+fn sentinel_option_widget(
+    ui: &mut egui::Ui,
+    combo_salt: &str,
+    text_salt: &str,
+    stored: &mut Option<String>,
+    sentinel_default: &str,
+    presets: &[&str],
+    sentinel_label: &str,
+    hint: &str,
+) -> bool {
+    let mut changed = false;
+    let mut value = sentinel_combo_value(stored.as_deref(), sentinel_default);
+    let picked_from = value.clone();
+    egui::ComboBox::from_id_salt(combo_salt)
+        .width(170.0)
+        .selected_text(if value.is_empty() {
+            sentinel_label.to_string()
+        } else {
+            value.clone()
+        })
+        .show_ui(ui, |ui| {
+            for preset in sentinel_preset_values(presets, sentinel_default, stored.as_deref()) {
+                let label = if preset.is_empty() {
+                    sentinel_label.to_string()
+                } else {
+                    preset.clone()
+                };
+                ui.selectable_value(&mut value, preset, label);
+            }
+        });
+    if value != picked_from {
+        let next = sentinel_from_combo(&value, sentinel_default);
+        if next != *stored {
+            *stored = next;
+            changed = true;
+        }
+    }
+    ui.label(muted_text("custom:"));
+    let mut draft = stored.clone().unwrap_or_default();
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut draft)
+            .id_salt(text_salt)
+            .hint_text(hint.to_string())
+            .desired_width(150.0),
+    );
+    if response.changed() || response.lost_focus() {
+        let next = if response.lost_focus() {
+            committed_option(&draft)
+        } else {
+            draft_to_option(&draft)
+        };
+        if next != *stored {
+            *stored = next;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Middle-ellipsis for paths that would overflow a narrow column.
 fn elide_middle(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
@@ -1264,6 +1368,50 @@ impl GuiApp {
                     }
                 },
             );
+            setting_row(
+                ui,
+                "Machine",
+                "Guest machine type (-M). Clear keeps the profile default q35; the accel/cpu/smp/memory/machine tuple must match any snapshot capture.",
+                |ui| {
+                    changed |= sentinel_option_widget(
+                        ui,
+                        "machine",
+                        "machine-custom",
+                        &mut s.machine,
+                        PROFILE_DEFAULT_MACHINE,
+                        &[PROFILE_DEFAULT_MACHINE, "pc"],
+                        "profile default (q35)",
+                        PROFILE_DEFAULT_MACHINE,
+                    );
+                },
+            );
+            setting_row(
+                ui,
+                "RAM guard",
+                "Strict host-RAM guard: refuse spawn below guest RAM plus this margin. Unchecked stays warn-only with a 4 GiB supervisor margin; 0 refuses only when the guest alone does not fit.",
+                |ui| {
+                    let mut enabled = s.ram_guard_gb.is_some();
+                    let mut guard = s.ram_guard_gb.unwrap_or(4).min(64);
+                    if ui.checkbox(&mut enabled, "strict").changed() {
+                        s.ram_guard_gb = if enabled { Some(guard) } else { None };
+                        changed = true;
+                    }
+                    let drag = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut guard)
+                                    .range(0..=64)
+                                    .suffix(" GiB"),
+                            )
+                        })
+                        .inner;
+                    if enabled && drag.changed() {
+                        s.ram_guard_gb = Some(guard);
+                        changed = true;
+                    }
+                    ui.label(muted_text(ram_guard_label(s.ram_guard_gb)));
+                },
+            );
         });
 
         ui.add_space(8.0);
@@ -1284,6 +1432,19 @@ impl GuiApp {
                         changed = true;
                     }
                     ui.label(muted_text(s.video.label()));
+                },
+            );
+            setting_row(
+                ui,
+                "USB tablet",
+                "Experimental absolute-pointer touch device (windowed only; ignored headless). Bliss maps it to a touch screen, which FGO's battle UI requires.",
+                |ui| {
+                    let mut tablet = s.usb_tablet;
+                    if ui.checkbox(&mut tablet, "usb-tablet").changed() {
+                        s.usb_tablet = tablet;
+                        changed = true;
+                    }
+                    ui.label(muted_text(if s.usb_tablet { "on" } else { "off" }));
                 },
             );
             setting_row(
@@ -1312,6 +1473,28 @@ impl GuiApp {
                         );
                     }
                     ui.label(muted_text(s.renderer.label()));
+                },
+            );
+            setting_row(
+                ui,
+                "VGA device",
+                "Direct display device (-device, replacing QEMU's default VGA). An explicit device wins over the Renderer row's device choice; Renderer still controls the append fragment. Clear uses the renderer default.",
+                |ui| {
+                    let sentinel_label = if s.renderer == Renderer::Virgl {
+                        "renderer default (virtio-vga-gl)"
+                    } else {
+                        "renderer default (QEMU default)"
+                    };
+                    changed |= sentinel_option_widget(
+                        ui,
+                        "vga-device",
+                        "vga-device-custom",
+                        &mut s.vga_device,
+                        "",
+                        &["virtio-vga-gl", "virtio-vga"],
+                        sentinel_label,
+                        "(renderer default)",
+                    );
                 },
             );
             setting_row(
@@ -1365,6 +1548,23 @@ impl GuiApp {
                     changed = true;
                 }
             });
+            setting_row(
+                ui,
+                "Device",
+                "Guest sound device. Clear keeps the profile default intel-hda; none emits no sound device (apps needing an audio HAL output may crash).",
+                |ui| {
+                    changed |= sentinel_option_widget(
+                        ui,
+                        "audio-device",
+                        "audio-device-custom",
+                        &mut s.audio_device,
+                        PROFILE_DEFAULT_AUDIO_DEVICE,
+                        &[PROFILE_DEFAULT_AUDIO_DEVICE, "ac97", "none"],
+                        "profile default (intel-hda)",
+                        PROFILE_DEFAULT_AUDIO_DEVICE,
+                    );
+                },
+            );
         });
 
         if changed {
@@ -1762,6 +1962,80 @@ mod tests {
         let cfg = build_vm_config("bliss", &settings);
         assert_eq!(cfg.cpu.as_deref(), Some("max"));
         assert_eq!(cfg.append.as_deref(), Some("root=/dev/ram0 custom1"));
+    }
+
+    #[test]
+    fn build_vm_config_applies_machine_vga_audio_tablet_and_ram_guard() {
+        // All five ride `apply_settings`; the explicit VGA device wins
+        // over the VirGL-derived one `test_settings` selects, while
+        // the renderer still owns the append fragment.
+        let settings = ProfileSettings {
+            machine: Some("pc".to_string()),
+            vga_device: Some("virtio-vga".to_string()),
+            audio_device: Some("ac97".to_string()),
+            usb_tablet: true,
+            ram_guard_gb: Some(8),
+            ..test_settings()
+        };
+        let cfg = build_vm_config("bliss", &settings);
+        assert_eq!(cfg.machine.as_deref(), Some("pc"));
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga"));
+        let append = cfg.append.clone().unwrap();
+        assert!(append.contains("HWC=drm_minigbm"), "{append}");
+        assert_eq!(cfg.audio_device.as_deref(), Some("ac97"));
+        assert!(cfg.usb_tablet);
+        assert_eq!(cfg.ram_guard_gb, Some(8));
+        // `none` clears the profile-base sound device (CLI parity).
+        let settings = ProfileSettings {
+            audio_device: Some("none".to_string()),
+            ..test_settings()
+        };
+        assert_eq!(build_vm_config("bliss", &settings).audio_device, None);
+        // Defaults keep the profile-base machine/audio device and the
+        // warn-only RAM guard.
+        let cfg = build_vm_config("android-x86", &ProfileSettings::default());
+        assert_eq!(cfg.machine.as_deref(), Some("q35"));
+        assert_eq!(cfg.audio_device.as_deref(), Some("intel-hda"));
+        assert_eq!(cfg.vga_device, None);
+        assert!(!cfg.usb_tablet);
+        assert_eq!(cfg.ram_guard_gb, None);
+    }
+
+    #[test]
+    fn sentinel_presets_match_tui_cycles_and_keep_custom() {
+        // Machine: q35 is the sentinel, pc the only other preset.
+        assert_eq!(
+            sentinel_preset_values(&["q35", "pc"], "q35", None),
+            ["", "pc"]
+        );
+        assert_eq!(
+            sentinel_preset_values(&["q35", "pc"], "q35", Some("microvm")),
+            ["", "pc", "microvm"]
+        );
+        assert_eq!(sentinel_combo_value(Some("q35"), "q35"), "");
+        assert_eq!(sentinel_from_combo("pc", "q35"), Some("pc".to_string()));
+        // VGA device: empty sentinel = renderer-derived default.
+        assert_eq!(
+            sentinel_preset_values(&["virtio-vga-gl", "virtio-vga"], "", None),
+            ["", "virtio-vga-gl", "virtio-vga"]
+        );
+        assert_eq!(sentinel_from_combo("", ""), None);
+        // Audio device: intel-hda is the sentinel; `none` stays a
+        // distinct explicit choice (no sound device).
+        assert_eq!(
+            sentinel_preset_values(
+                &["intel-hda", "ac97", "none"],
+                "intel-hda",
+                Some("intel-hda")
+            ),
+            ["", "ac97", "none"]
+        );
+        assert_eq!(
+            sentinel_from_combo("none", "intel-hda"),
+            Some("none".to_string())
+        );
+        assert_eq!(ram_guard_label(None), "warn-only (4 GiB margin)");
+        assert_eq!(ram_guard_label(Some(0)), "strict (+0 GiB)");
     }
 
     #[test]

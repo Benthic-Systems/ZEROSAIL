@@ -78,7 +78,7 @@ const ACTION_NAMES: [&str; 7] = [
     "Quit",
 ];
 
-const SETTINGS_FIELDS: [&str; 7] = [
+const SETTINGS_FIELDS: [&str; 12] = [
     "Memory (MB)",
     "SMP",
     "CPU",
@@ -86,6 +86,11 @@ const SETTINGS_FIELDS: [&str; 7] = [
     "Video",
     "Append override",
     "Audio backend",
+    "Machine",
+    "VGA device",
+    "Audio device",
+    "USB tablet",
+    "RAM guard (GiB)",
 ];
 
 const PLAY_USAGE: &str = "\
@@ -171,9 +176,36 @@ impl VideoMode {
     }
 }
 
+/// Machine type seeded by `profile_base_config` (see `main.rs`); the
+/// launcher sentinel (`None`) keeps it. Duplicated here because the
+/// TUI cycle/draw logic needs the default without building a config.
+pub(crate) const PROFILE_DEFAULT_MACHINE: &str = "q35";
+
+/// Sound device seeded by `profile_base_config`; the launcher sentinel
+/// (`None`) keeps it, `Some("none")` clears it (CLI `--audio-device
+/// none` parity).
+pub(crate) const PROFILE_DEFAULT_AUDIO_DEVICE: &str = "intel-hda";
+
 /// Per-profile launcher settings layered onto `profile_base_config`.
 /// `None` fields keep the launch-shape default (profile CPU, default
 /// append, host-platform audio backend).
+///
+/// Deferred `QemuConfig` knobs (supervisor-side only; deliberately NOT
+/// fields here): `loadvm` / `snapshot_after_boot` /
+/// `snapshot_before_shutdown` are per-launch actions, not persisted
+/// settings — they need a snapshot-tag picker (enumerate the data
+/// disk's internal snapshots), the accel/cpu/smp/memory/machine
+/// capture-tuple match warning, and one-shot capture/restore wiring at
+/// spawn time in the runtime (`execute_effect` / GUI `start_vm`),
+/// never `apply_settings` (a persisted tag would restore/capture on
+/// every launch). Ports (`qmp_port`, `adb_hostfwd_port`,
+/// `serial_socket_port`, `vnc_port`) are fixed launch-shape
+/// allocations (4444/5555/7777) the status UIs hardcode; exposing them
+/// needs per-profile allocation/conflict handling, not a field.
+/// `bridge` (`Option<bool>`: auto/on/off) is already honoured by the
+/// supervisor spawn (`bridge_wanted`); exposing it needs a tri-state
+/// editor in both launchers keyed to the Video mode, which neither
+/// existing toggle/cycle pattern provides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ProfileSettings {
@@ -188,6 +220,23 @@ pub(crate) struct ProfileSettings {
     pub(crate) video: VideoMode,
     pub(crate) append_override: Option<String>,
     pub(crate) audio_backend: Option<String>,
+    /// QEMU machine type (`-M`); `None` keeps the profile base (`q35`).
+    pub(crate) machine: Option<String>,
+    /// Direct VGA device override; `None` keeps the renderer-derived
+    /// device (VirGL -> `virtio-vga-gl`, software -> QEMU default). An
+    /// explicit value wins over the renderer for the device only; the
+    /// renderer still controls the append fragment.
+    pub(crate) vga_device: Option<String>,
+    /// Sound device model; `None` keeps the profile base
+    /// (`intel-hda`), `Some("none")` emits no sound device.
+    pub(crate) audio_device: Option<String>,
+    /// Experimental USB tablet (windowed only; ignored headless by the
+    /// supervisor). Default off.
+    pub(crate) usb_tablet: bool,
+    /// Strict host-RAM guard margin in GiB; `None` stays warn-only
+    /// (supervisor default 4 GiB margin), `Some(n)` refuses spawn below
+    /// guest RAM + n GiB. `Some(0)` is meaningful (guest alone must fit).
+    pub(crate) ram_guard_gb: Option<u64>,
 }
 
 impl Default for ProfileSettings {
@@ -201,6 +250,11 @@ impl Default for ProfileSettings {
             video: VideoMode::default(),
             append_override: None,
             audio_backend: None,
+            machine: None,
+            vga_device: None,
+            audio_device: None,
+            usb_tablet: false,
+            ram_guard_gb: None,
         }
     }
 }
@@ -225,6 +279,9 @@ impl LauncherSettings {
         let mut s = self.profiles.get(name).cloned().unwrap_or_default();
         s.memory_mb = s.memory_mb.clamp(1024, 65536);
         s.smp = s.smp.clamp(1, 32);
+        if let Some(guard) = s.ram_guard_gb {
+            s.ram_guard_gb = Some(guard.min(64));
+        }
         if name == "android-x86" && s.renderer == Renderer::Virgl {
             s.renderer = Renderer::Software;
         }
@@ -264,6 +321,43 @@ impl LauncherSettings {
     }
 }
 
+/// Cycle a sentinel-backed option setting (machine / VGA / audio
+/// device): `options[0]` is the sentinel's display value, which maps
+/// back to `None`; a stored value outside `options` (a custom text
+/// edit) restarts from the sentinel on the next step, like the CPU
+/// cycle. Pure so the wrap is unit-testable.
+fn cycle_setting_option(
+    current: Option<&str>,
+    options: &[&str],
+    sentinel: &str,
+    delta: i32,
+) -> Option<String> {
+    let shown = current.filter(|v| !v.trim().is_empty()).unwrap_or(sentinel);
+    let len = options.len() as i32;
+    let idx = options.iter().position(|o| *o == shown).unwrap_or(0) as i32;
+    let next = options[((idx + delta).rem_euclid(len)) as usize];
+    if next == sentinel {
+        None
+    } else {
+        Some(next.to_string())
+    }
+}
+
+/// One Left/Right step on the RAM-guard setting: right from `None`
+/// enters the strict margin at the warn-only default (4 GiB), left
+/// from `Some(0)` returns to warn-only, and the strict margin is
+/// capped at 64 GiB (mirroring the GUI slider and the `for_profile`
+/// clamp). Pure so the boundary crossings are unit-testable.
+fn adjust_ram_guard(current: Option<u64>, delta: i32) -> Option<u64> {
+    match (current, delta) {
+        (None, d) if d > 0 => Some(4),
+        (None, _) => None,
+        (Some(0), d) if d < 0 => None,
+        (Some(g), d) if d > 0 => Some((g + 1).min(64)),
+        (Some(g), _) => Some(g.saturating_sub(1)),
+    }
+}
+
 /// Layer persisted settings onto a base `QemuConfig` (the profile
 /// launch shape). Renderer virgl swaps the software-rendering append
 /// fragment for the verified VirGL one and selects `virtio-vga-gl`;
@@ -297,6 +391,34 @@ pub(crate) fn apply_settings(cfg: &mut QemuConfig, s: &ProfileSettings) {
         }
     }
     cfg.audio_backend = s.audio_backend.clone();
+    // Deferred knobs, now plumbed: blank explicit values are ignored
+    // (base/renderer default survives), mirroring accel/cpu above.
+    if let Some(machine) = &s.machine {
+        let machine = machine.trim();
+        if !machine.is_empty() {
+            cfg.machine = Some(machine.to_string());
+        }
+    }
+    // An explicit VGA device wins over the renderer-derived device
+    // above (the renderer still owns the append fragment).
+    if let Some(dev) = &s.vga_device {
+        let dev = dev.trim();
+        if !dev.is_empty() {
+            cfg.vga_device = Some(dev.to_string());
+        }
+    }
+    // `none` clears the profile-base sound device (CLI parity);
+    // blank/`None` keeps it.
+    if let Some(dev) = &s.audio_device {
+        let dev = dev.trim();
+        if dev == "none" {
+            cfg.audio_device = None;
+        } else if !dev.is_empty() {
+            cfg.audio_device = Some(dev.to_string());
+        }
+    }
+    cfg.usb_tablet = s.usb_tablet;
+    cfg.ram_guard_gb = s.ram_guard_gb;
 }
 
 // ---------------------------------------------------------------------
@@ -432,7 +554,8 @@ fn due_fgo_launch(running: bool, busy: bool, due: Option<Instant>, now: Instant)
     }
 }
 
-/// A pending text edit on a Settings field (CPU / append override).
+/// A pending text edit on a Settings field (CPU / append override /
+/// machine / VGA device / audio device).
 struct EditBuf {
     field: usize,
     value: String,
@@ -814,7 +937,7 @@ impl App {
             }
             KeyCode::Enter => {
                 match self.settings_field {
-                    2 | 5 => self.start_edit(),
+                    2 | 5 | 7 | 8 | 9 => self.start_edit(),
                     _ => self.adjust_setting(1),
                 }
                 Vec::new()
@@ -871,6 +994,37 @@ impl App {
                     _ => None,
                 };
             }
+            7 => {
+                // Cycle profile default (q35) -> pc; Enter text-edits.
+                s.machine = cycle_setting_option(
+                    s.machine.as_deref(),
+                    &[PROFILE_DEFAULT_MACHINE, "pc"],
+                    PROFILE_DEFAULT_MACHINE,
+                    delta,
+                );
+            }
+            8 => {
+                // Cycle renderer default -> virtio-vga-gl -> virtio-vga;
+                // Enter text-edits a custom device.
+                s.vga_device = cycle_setting_option(
+                    s.vga_device.as_deref(),
+                    &["", "virtio-vga-gl", "virtio-vga"],
+                    "",
+                    delta,
+                );
+            }
+            9 => {
+                // Cycle profile default (intel-hda) -> ac97 -> none;
+                // Enter text-edits a custom device.
+                s.audio_device = cycle_setting_option(
+                    s.audio_device.as_deref(),
+                    &["", "ac97", "none"],
+                    "",
+                    delta,
+                );
+            }
+            10 => s.usb_tablet = !s.usb_tablet,
+            11 => s.ram_guard_gb = adjust_ram_guard(s.ram_guard_gb, delta),
             _ => {}
         }
     }
@@ -880,6 +1034,9 @@ impl App {
         let value = match self.settings_field {
             2 => s.cpu.clone().unwrap_or_default(),
             5 => s.append_override.clone().unwrap_or_default(),
+            7 => s.machine.clone().unwrap_or_default(),
+            8 => s.vga_device.clone().unwrap_or_default(),
+            9 => s.audio_device.clone().unwrap_or_default(),
             _ => return,
         };
         self.edit = Some(EditBuf {
@@ -901,6 +1058,9 @@ impl App {
                 match edit.field {
                     2 => s.cpu = if value.is_empty() { None } else { Some(value) },
                     5 => s.append_override = if value.is_empty() { None } else { Some(value) },
+                    7 => s.machine = if value.is_empty() { None } else { Some(value) },
+                    8 => s.vga_device = if value.is_empty() { None } else { Some(value) },
+                    9 => s.audio_device = if value.is_empty() { None } else { Some(value) },
                     _ => {}
                 }
             }
@@ -1373,6 +1533,26 @@ impl App {
             s.audio_backend.clone().unwrap_or_else(|| {
                 format!("default ({})", crate::platform::default_audio_backend())
             }),
+            s.machine
+                .clone()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| format!("{PROFILE_DEFAULT_MACHINE} (profile default)")),
+            s.vga_device
+                .clone()
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or_else(|| match s.renderer {
+                    Renderer::Virgl => "virtio-vga-gl (renderer default)".to_string(),
+                    Renderer::Software => "(QEMU default)".to_string(),
+                }),
+            s.audio_device
+                .clone()
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or_else(|| format!("{PROFILE_DEFAULT_AUDIO_DEVICE} (profile default)")),
+            if s.usb_tablet { "on" } else { "off" }.to_string(),
+            match s.ram_guard_gb {
+                Some(guard) => format!("strict (+{guard} GiB)"),
+                None => "warn-only".to_string(),
+            },
         ];
         let items: Vec<ListItem> = SETTINGS_FIELDS
             .iter()
@@ -2369,6 +2549,172 @@ mod tests {
     }
 
     #[test]
+    fn apply_settings_maps_machine_vga_audio_tablet_and_ram_guard() {
+        let prof = guest_profile(&[
+            "play".to_string(),
+            "--guest".to_string(),
+            "bliss".to_string(),
+        ]);
+        let mut cfg = profile_base_config(&prof, 8192);
+        // Profile base seeds machine/audio_device that `None` keeps.
+        assert_eq!(cfg.machine.as_deref(), Some("q35"));
+        assert_eq!(cfg.audio_device.as_deref(), Some("intel-hda"));
+        assert!(!cfg.usb_tablet);
+        assert_eq!(cfg.ram_guard_gb, None);
+        let settings = ProfileSettings {
+            renderer: Renderer::Virgl,
+            machine: Some("pc".to_string()),
+            vga_device: Some("virtio-vga".to_string()),
+            audio_device: Some("ac97".to_string()),
+            usb_tablet: true,
+            ram_guard_gb: Some(0),
+            ..ProfileSettings::default()
+        };
+        apply_settings(&mut cfg, &settings);
+        assert_eq!(cfg.machine.as_deref(), Some("pc"));
+        // Explicit VGA wins over the VirGL-derived device, but the
+        // renderer still owns the append fragment.
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga"));
+        assert!(cfg.append.clone().unwrap().contains("HWC=drm_minigbm"));
+        assert_eq!(cfg.audio_device.as_deref(), Some("ac97"));
+        assert!(cfg.usb_tablet);
+        // `Some(0)` is meaningful and distinct from warn-only `None`.
+        assert_eq!(cfg.ram_guard_gb, Some(0));
+        // `none` clears the sound device (CLI parity); blanks and
+        // `None` keep the profile base / renderer-derived defaults.
+        let settings = ProfileSettings {
+            renderer: Renderer::Virgl,
+            machine: Some("  ".to_string()),
+            vga_device: Some("".to_string()),
+            audio_device: Some("none".to_string()),
+            ..ProfileSettings::default()
+        };
+        apply_settings(&mut cfg, &settings);
+        assert_eq!(cfg.machine.as_deref(), Some("pc")); // blank ignored
+        assert_eq!(cfg.vga_device.as_deref(), Some("virtio-vga-gl")); // VirGL default
+        assert_eq!(cfg.audio_device, None);
+        assert!(!cfg.usb_tablet);
+        assert_eq!(cfg.ram_guard_gb, None);
+    }
+
+    #[test]
+    fn old_json_without_new_fields_loads_with_defaults() {
+        // Pre-plumbing launcher-settings.json shape (no machine /
+        // vga_device / audio_device / usb_tablet / ram_guard_gb).
+        let json = r#"{"version":1,"profiles":{"bliss":{
+            "memory_mb":12288,"smp":6,"accel":null,"cpu":"max",
+            "renderer":"virgl","video":"window",
+            "append_override":null,"audio_backend":"none"}}}"#;
+        let loaded: LauncherSettings = serde_json::from_str(json).unwrap();
+        let s = loaded.for_profile("bliss");
+        assert_eq!(s.memory_mb, 12288);
+        assert_eq!(s.cpu.as_deref(), Some("max"));
+        assert_eq!(s.machine, None);
+        assert_eq!(s.vga_device, None);
+        assert_eq!(s.audio_device, None);
+        assert!(!s.usb_tablet);
+        assert_eq!(s.ram_guard_gb, None);
+        // And applying those defaults leaves the profile base intact.
+        let prof = guest_profile(&[
+            "play".to_string(),
+            "--guest".to_string(),
+            "bliss".to_string(),
+        ]);
+        let mut cfg = profile_base_config(&prof, s.memory_mb);
+        apply_settings(&mut cfg, &s);
+        assert_eq!(cfg.machine.as_deref(), Some("q35"));
+        assert_eq!(cfg.audio_device.as_deref(), Some("intel-hda"));
+        assert_eq!(cfg.ram_guard_gb, None);
+    }
+
+    #[test]
+    fn ram_guard_adjust_crosses_warn_only_boundary() {
+        assert_eq!(adjust_ram_guard(None, 1), Some(4));
+        assert_eq!(adjust_ram_guard(None, -1), None);
+        assert_eq!(adjust_ram_guard(Some(4), 1), Some(5));
+        assert_eq!(adjust_ram_guard(Some(1), -1), Some(0));
+        assert_eq!(adjust_ram_guard(Some(0), -1), None);
+        assert_eq!(adjust_ram_guard(Some(64), 1), Some(64));
+        assert_eq!(
+            cycle_setting_option(None, &["q35", "pc"], "q35", 1),
+            Some("pc".to_string())
+        );
+        assert_eq!(
+            cycle_setting_option(Some("pc"), &["q35", "pc"], "q35", 1),
+            None
+        );
+        assert_eq!(
+            cycle_setting_option(Some("custom"), &["", "ac97", "none"], "", 1),
+            Some("ac97".to_string())
+        );
+    }
+
+    #[test]
+    fn settings_new_fields_cycle_edit_and_toggle() {
+        let mut app = test_app();
+        press(&mut app, KeyCode::Down); // bliss
+        press(&mut app, KeyCode::Char('g'));
+        for _ in 0..7 {
+            press(&mut app, KeyCode::Down); // Machine (field 7)
+        }
+        assert_eq!(app.settings_field, 7);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(
+            app.settings.for_profile("bliss").machine.as_deref(),
+            Some("pc")
+        );
+        press(&mut app, KeyCode::Right); // wraps to the q35 sentinel
+        assert_eq!(app.settings.for_profile("bliss").machine, None);
+        press(&mut app, KeyCode::Enter); // text edit
+        for c in "microvm".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.settings.for_profile("bliss").machine.as_deref(),
+            Some("microvm")
+        );
+        press(&mut app, KeyCode::Down); // VGA device
+        press(&mut app, KeyCode::Right);
+        assert_eq!(
+            app.settings.for_profile("bliss").vga_device.as_deref(),
+            Some("virtio-vga-gl")
+        );
+        press(&mut app, KeyCode::Down); // Audio device
+        press(&mut app, KeyCode::Right);
+        assert_eq!(
+            app.settings.for_profile("bliss").audio_device.as_deref(),
+            Some("ac97")
+        );
+        press(&mut app, KeyCode::Right);
+        assert_eq!(
+            app.settings.for_profile("bliss").audio_device.as_deref(),
+            Some("none")
+        );
+        press(&mut app, KeyCode::Down); // USB tablet
+        press(&mut app, KeyCode::Right);
+        assert!(app.settings.for_profile("bliss").usb_tablet);
+        press(&mut app, KeyCode::Enter); // Enter toggles non-text fields
+        assert!(!app.settings.for_profile("bliss").usb_tablet);
+        press(&mut app, KeyCode::Down); // RAM guard
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.settings.for_profile("bliss").ram_guard_gb, Some(4));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.settings.for_profile("bliss").ram_guard_gb, Some(5));
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Left);
+        }
+        assert_eq!(app.settings.for_profile("bliss").ram_guard_gb, Some(0));
+        press(&mut app, KeyCode::Left); // back to warn-only
+        assert_eq!(app.settings.for_profile("bliss").ram_guard_gb, None);
+        press(&mut app, KeyCode::Down); // wraps to Memory
+        assert_eq!(app.settings_field, 0);
+        let text = render(&app, 100, 30);
+        assert!(text.contains("RAM guard"), "{text}");
+        assert!(text.contains("warn-only"), "{text}");
+    }
+
+    #[test]
     fn checkpoints_screen_restore_and_delete_confirm_flow() {
         let mut app = test_app();
         press(&mut app, KeyCode::Char('c'));
@@ -2577,6 +2923,10 @@ mod tests {
         let s = settings.for_profile("bliss");
         assert_eq!(s.memory_mb, 65536);
         assert_eq!(s.smp, 32);
+        settings.entry_mut("bliss").ram_guard_gb = Some(999);
+        assert_eq!(settings.for_profile("bliss").ram_guard_gb, Some(64));
+        settings.entry_mut("bliss").ram_guard_gb = Some(0);
+        assert_eq!(settings.for_profile("bliss").ram_guard_gb, Some(0));
     }
 
     #[test]
