@@ -75,7 +75,7 @@ pub(crate) const ANDROID_ISO_SIZE: u64 = 965_738_496;
 /// the integrity controls.
 pub(crate) const HOUDINI_URL: &str = "https://dl.android-x86.org/houdini.php?v=9_y";
 pub(crate) const HOUDINI_NAME: &str = "houdini9_y.sfs";
-pub(crate) const HOUDINI_SIZE: u64 = 42_778_624;
+pub(crate) const HOUDINI_SIZE: u64 = 48_119_808;
 
 /// One ISO variant: where it downloads from, what it is called, its
 /// pinned size/sha256, and the `images/<subdir>/` the kernel+initrd land
