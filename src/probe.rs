@@ -106,48 +106,286 @@ fn cpu_virtualization() -> (bool, Option<bool>, Option<bool>) {
     (false, None, None)
 }
 
-/// sysinfo's disk kind is often "Unknown" on Windows. Enrich it by joining,
-/// via CIM: drive letter -> partition -> physical disk -> PhysicalDisk
-/// media type (authoritative SSD/HDD). Best-effort: any failure leaves the
-/// sysinfo values untouched.
+/// Drive letter from a sysinfo mount point (`C:\`, `c:`, `D:/data`, an
+/// extended-length `\\?\E:\`): the uppercase ASCII letter, or `None` when
+/// the mount does not start with `<letter>:`. Pure — unit-tested.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drive_letter_from_mount(mount: &str) -> Option<char> {
+    let s = mount.trim();
+    let s = s
+        .strip_prefix("\\\\?\\")
+        .or_else(|| s.strip_prefix("//?/"))
+        .unwrap_or(s);
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        Some((b[0] as char).to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+/// Parse a `DEVICE_SEEK_PENALTY_DESCRIPTOR` (the reply to
+/// `IOCTL_STORAGE_QUERY_PROPERTY` / `StorageDeviceSeekPenaltyProperty`):
+/// `Version` u32 @0 (ignored — observed values are not assumed to be 1),
+/// `Size` u32 @4, `IncursSeekPenalty` BOOLEAN @8. Returns `"HDD"` when the
+/// seek-penalty byte is non-zero (a spinning disk seeks), else `"SSD"`.
+/// The size field must lie in `9..=bytes.len()`; anything else is `None`.
+/// Pure — unit-tested.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_seek_penalty(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 9 {
+        return None;
+    }
+    let size = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
+    if !(9..=bytes.len()).contains(&size) {
+        return None;
+    }
+    Some(if bytes[8] != 0 { "HDD" } else { "SSD" })
+}
+
+/// Parse a `VOLUME_DISK_EXTENTS` reply
+/// (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`): `NumberOfDiskExtents` u32 @0,
+/// then `DISK_EXTENT`s of 24 bytes each starting at offset 8 (header
+/// padding + `DiskNumber` u32 at the head of each extent). Bounds-checked
+/// with checked arithmetic before any allocation; a count of 0 or a
+/// buffer too short for the claimed extents is `None`. Disk numbers are
+/// returned in extent order, duplicates retained (callers dedupe). Pure —
+/// unit-tested.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_volume_disk_extents(bytes: &[u8]) -> Option<Vec<u32>> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    let count = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    if count == 0 {
+        return None;
+    }
+    let need = 8usize.checked_add(count.checked_mul(24)?)?;
+    if need > bytes.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = 8 + i * 24;
+        out.push(u32::from_le_bytes(bytes[off..off + 4].try_into().ok()?));
+    }
+    Some(out)
+}
+
+/// The one kind every entry agrees on: `Some` only for a non-empty list of
+/// identical `Some`s. A spanned volume over mixed media, or any disk that
+/// failed to answer, yields `None` (caller leaves sysinfo's kind
+/// untouched rather than guessing). Pure — unit-tested.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unanimous_kind(kinds: &[Option<&'static str>]) -> Option<&'static str> {
+    let first = kinds.first().copied().flatten()?;
+    if kinds.iter().all(|k| *k == Some(first)) {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// sysinfo's disk kind is often "Unknown" on Windows. Enrich it natively:
+/// drive letter -> `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` -> distinct
+/// `\\.\PhysicalDriveN` seek-penalty per physical disk (all must agree),
+/// falling back to the seek-penalty query on the volume handle itself
+/// when the extents path is unavailable. The whole lookup runs on a
+/// worker thread bounded by a 10 s `recv_timeout` (the bound the old
+/// PowerShell/CIM enrichment used via `run_with_timeout`), and **every**
+/// failure — open, ioctl, parse, disagreement, timeout — leaves the
+/// sysinfo value untouched. On this host the spike verified this agrees
+/// with the `Get-PhysicalDisk` CIM ground truth (PD0=HDD, PD1/PD2=SSD)
+/// from a non-admin access-0 open.
 #[cfg(windows)]
 fn enrich_disk_kinds(disks: &mut [DiskInfo]) {
-    const SCRIPT: &str = r##"$media = @{}; Get-PhysicalDisk | ForEach-Object { $media[$_.FriendlyName.Trim()] = $_.MediaType }; $modelByIndex = @{}; Get-CimInstance Win32_DiskDrive | ForEach-Object { $modelByIndex[[int]$_.Index] = $_.Model.Trim() }; Get-CimInstance Win32_LogicalDiskToPartition | ForEach-Object { $part = $_.Antecedent.DeviceID; $drive = $_.Dependent.DeviceID; if ($part -match 'Disk #(\d+),') { $model = $modelByIndex[[int]$Matches[1]]; $kind = $media[$model]; if ($kind) { "$drive`t$kind" } } }"##;
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT]);
-    // Bounded (10 s) via the supervisor's timeout runner, which also
-    // applies CREATE_NO_WINDOW on Windows: a hung CIM query must not
-    // stall every subcommand's startup (the old unbounded `.output()`
-    // could hang forever). Best-effort as before: any failure or
-    // non-zero exit leaves the disk kinds untouched.
-    let Some((status, text)) =
-        crate::supervisor::run_with_timeout(&mut cmd, std::time::Duration::from_secs(10))
-    else {
+    use std::collections::HashMap;
+    let mounts: Vec<String> = disks.iter().map(|d| d.mount.clone()).collect();
+    let (tx, rx) = std::sync::mpsc::channel::<HashMap<char, &'static str>>();
+    std::thread::spawn(move || {
+        let _ = tx.send(native_disk_kinds(&mounts));
+    });
+    let Ok(by_letter) = rx.recv_timeout(std::time::Duration::from_secs(10)) else {
         return;
     };
-    if !status.success() {
-        return;
-    }
-    let mut by_mount: std::collections::HashMap<String, String> = Default::default();
-    for line in text.lines() {
-        let mut fields = line.split('\t');
-        if let (Some(drive), Some(kind)) = (fields.next(), fields.next()) {
-            let kind = kind.trim().to_uppercase();
-            if kind == "SSD" || kind == "HDD" {
-                by_mount.insert(drive.trim().to_uppercase(), kind);
-            }
-        }
-    }
     for d in disks.iter_mut() {
-        let key = d.mount.trim_end_matches('\\').to_ascii_uppercase();
-        if let Some(kind) = by_mount.get(&key) {
-            d.kind = kind.clone();
+        if let Some(letter) = drive_letter_from_mount(&d.mount) {
+            if let Some(kind) = by_letter.get(&letter) {
+                d.kind = (*kind).to_string();
+            }
         }
     }
 }
 
 #[cfg(not(windows))]
 fn enrich_disk_kinds(_disks: &mut [DiskInfo]) {}
+
+/// RAII wrapper for a raw Win32 handle: closed on drop, so every early
+/// return in the IOCTL path releases it.
+#[cfg(windows)]
+struct ClosedHandle(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for ClosedHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// Open a device path (`\\.\C:`, `\\.\PhysicalDriveN`) with access 0 —
+/// enough for the storage/volume IOCTLs below and usable non-admin (the
+/// seek-penalty spike opened physical drives this way). Shared read/write
+/// so an in-use volume/disk does not refuse the open.
+#[cfg(windows)]
+fn open_device(path: &str) -> Option<ClosedHandle> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide: Vec<u16> = path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        CreateFileW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            HANDLE(0),
+        )
+    }
+    .ok()?;
+    Some(ClosedHandle(handle))
+}
+
+/// One synchronous `DeviceIoControl`; returns the byte count reported in
+/// `lpBytesReturned` (validated against the output buffer), `None` on any
+/// failure.
+#[cfg(windows)]
+fn device_ioctl(
+    handle: windows::Win32::Foundation::HANDLE,
+    code: u32,
+    input: Option<&[u8]>,
+    out: &mut [u8],
+) -> Option<usize> {
+    use std::ffi::c_void;
+    let mut returned: u32 = 0;
+    let (in_ptr, in_len): (Option<*const c_void>, u32) = match input {
+        Some(bytes) if !bytes.is_empty() => {
+            (Some(bytes.as_ptr().cast::<c_void>()), bytes.len() as u32)
+        }
+        _ => (None, 0),
+    };
+    unsafe {
+        windows::Win32::System::IO::DeviceIoControl(
+            handle,
+            code,
+            in_ptr,
+            in_len,
+            Some(out.as_mut_ptr().cast::<c_void>()),
+            out.len() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .ok()?;
+    let n = returned as usize;
+    if n > out.len() {
+        return None;
+    }
+    Some(n)
+}
+
+/// Seek-penalty kind for an open volume/physical-drive handle, via
+/// `IOCTL_STORAGE_QUERY_PROPERTY` with `StorageDeviceSeekPenaltyProperty`.
+#[cfg(windows)]
+fn seek_penalty_kind(handle: windows::Win32::Foundation::HANDLE) -> Option<&'static str> {
+    use windows::Win32::System::Ioctl::{
+        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, StorageDeviceSeekPenaltyProperty,
+        STORAGE_PROPERTY_QUERY,
+    };
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let input = unsafe {
+        std::slice::from_raw_parts(
+            std::ptr::addr_of!(query).cast::<u8>(),
+            std::mem::size_of::<STORAGE_PROPERTY_QUERY>(),
+        )
+    };
+    let mut out = [0u8; 64];
+    let n = device_ioctl(handle, IOCTL_STORAGE_QUERY_PROPERTY, Some(input), &mut out)?;
+    parse_seek_penalty(&out[..n])
+}
+
+/// Seek-penalty kind for `\\.\PhysicalDrive{index}`.
+#[cfg(windows)]
+fn physical_drive_kind(index: u32) -> Option<&'static str> {
+    let handle = open_device(&format!(r"\\.\PhysicalDrive{index}"))?;
+    seek_penalty_kind(handle.0)
+}
+
+/// Kind for one drive letter: volume extents -> distinct physical drives
+/// (unanimous agreement required; a spanned/mixed or unanswerable extent
+/// set yields `None`, never a guess), else the volume-handle fallback
+/// seek-penalty query (on the spike host this answered reliably only for
+/// `C:`, hence fallback-only).
+#[cfg(windows)]
+fn disk_kind_for_letter(letter: char) -> Option<&'static str> {
+    use windows::Win32::Storage::FileSystem::IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS;
+    let volume = open_device(&format!(r"\\.\{letter}:"))?;
+    let mut buf = [0u8; 1024];
+    if let Some(n) = device_ioctl(
+        volume.0,
+        IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+        None,
+        &mut buf,
+    ) {
+        if let Some(extents) = parse_volume_disk_extents(&buf[..n]) {
+            // Distinct physical disks, first-seen order.
+            let mut distinct: Vec<u32> = Vec::new();
+            for disk in extents {
+                if !distinct.contains(&disk) {
+                    distinct.push(disk);
+                }
+            }
+            let kinds: Vec<Option<&'static str>> =
+                distinct.iter().map(|&d| physical_drive_kind(d)).collect();
+            return unanimous_kind(&kinds);
+        }
+    }
+    seek_penalty_kind(volume.0)
+}
+
+/// Letter -> kind for every mount that carries a drive letter and
+/// answers. Runs on the bounded worker thread (see `enrich_disk_kinds`).
+#[cfg(windows)]
+fn native_disk_kinds(
+    mounts: &[String],
+) -> std::collections::HashMap<char, &'static str> {
+    let mut letters: Vec<char> = Vec::new();
+    for mount in mounts {
+        if let Some(letter) = drive_letter_from_mount(mount) {
+            if !letters.contains(&letter) {
+                letters.push(letter);
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for letter in letters {
+        if let Some(kind) = disk_kind_for_letter(letter) {
+            out.insert(letter, kind);
+        }
+    }
+    out
+}
 
 /// Pick the QEMU accelerator for this host. Pure function — unit-tested.
 ///
@@ -357,7 +595,10 @@ pub fn print_human(r: &ProbeReport) {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_hardware_virt, recommend_accel};
+    use super::{
+        drive_letter_from_mount, has_hardware_virt, parse_seek_penalty,
+        parse_volume_disk_extents, recommend_accel, unanimous_kind,
+    };
 
     #[test]
     fn accel_selection() {
@@ -380,5 +621,99 @@ mod tests {
         assert!(has_hardware_virt(false, Some(true)));
         assert!(!has_hardware_virt(false, Some(false)));
         assert!(!has_hardware_virt(false, None));
+    }
+
+    #[test]
+    fn drive_letter_from_mount_cases() {
+        assert_eq!(drive_letter_from_mount("C:\\"), Some('C'));
+        assert_eq!(drive_letter_from_mount("c:"), Some('C'));
+        assert_eq!(drive_letter_from_mount("D:/data"), Some('D'));
+        assert_eq!(drive_letter_from_mount("  E:\\"), Some('E'));
+        assert_eq!(drive_letter_from_mount("\\\\?\\F:\\"), Some('F'));
+        assert_eq!(drive_letter_from_mount("//?/G:/"), Some('G'));
+        assert_eq!(drive_letter_from_mount(""), None);
+        assert_eq!(drive_letter_from_mount("CC:\\"), None);
+        assert_eq!(drive_letter_from_mount("1:\\"), None);
+        assert_eq!(drive_letter_from_mount("\\\\server\\share"), None);
+        assert_eq!(drive_letter_from_mount("/"), None);
+    }
+
+    #[test]
+    fn seek_penalty_parser_cases() {
+        // DEVICE_SEEK_PENALTY_DESCRIPTOR: Version u32 @0, Size u32 @4,
+        // IncursSeekPenalty @8; rest reserved.
+        let buf = |version: u32, size: u32, penalty: u8, len: usize| {
+            let mut b = vec![0u8; len];
+            if len >= 4 {
+                b[0..4].copy_from_slice(&version.to_le_bytes());
+            }
+            if len >= 8 {
+                b[4..8].copy_from_slice(&size.to_le_bytes());
+            }
+            if len > 8 {
+                b[8] = penalty;
+            }
+            b
+        };
+        assert_eq!(parse_seek_penalty(&buf(1, 12, 0, 12)), Some("SSD"));
+        assert_eq!(parse_seek_penalty(&buf(1, 12, 1, 12)), Some("HDD"));
+        assert_eq!(parse_seek_penalty(&buf(1, 12, 0xFF, 12)), Some("HDD"));
+        // Version is NOT assumed to be 1.
+        assert_eq!(parse_seek_penalty(&buf(999, 9, 0, 9)), Some("SSD"));
+        assert_eq!(parse_seek_penalty(&buf(0, 12, 1, 64)), Some("HDD"));
+        // Size must lie in 9..=len.
+        assert_eq!(parse_seek_penalty(&buf(1, 8, 0, 12)), None);
+        assert_eq!(parse_seek_penalty(&buf(1, 0, 0, 12)), None);
+        assert_eq!(parse_seek_penalty(&buf(1, 13, 0, 12)), None);
+        // Too short to even hold the penalty byte.
+        assert_eq!(parse_seek_penalty(&buf(1, 12, 0, 8)), None);
+        assert_eq!(parse_seek_penalty(&[]), None);
+    }
+
+    #[test]
+    fn volume_disk_extents_parser_cases() {
+        // VOLUME_DISK_EXTENTS: count u32 @0, extents of 24 B from offset 8,
+        // DiskNumber u32 at the head of each extent (padding/other fields
+        // after it are intentionally junk here to prove we only read @8+24i).
+        let buf = |disks: &[u32], claimed: u32, len: usize| {
+            let mut b = vec![0xAAu8; len];
+            if len >= 4 {
+                b[0..4].copy_from_slice(&claimed.to_le_bytes());
+            }
+            for (i, d) in disks.iter().enumerate() {
+                let off = 8 + i * 24;
+                if off + 4 <= len {
+                    b[off..off + 4].copy_from_slice(&d.to_le_bytes());
+                }
+            }
+            b
+        };
+        assert_eq!(parse_volume_disk_extents(&buf(&[1], 1, 1024)), Some(vec![1]));
+        assert_eq!(
+            parse_volume_disk_extents(&buf(&[2, 0], 2, 1024)),
+            Some(vec![2, 0])
+        );
+        // Exactly-sized buffer: 8 + 2*24.
+        assert_eq!(
+            parse_volume_disk_extents(&buf(&[5, 5], 2, 56)),
+            Some(vec![5, 5])
+        );
+        // Count 0, truncated header, count beyond the buffer, absurd count.
+        assert_eq!(parse_volume_disk_extents(&buf(&[], 0, 1024)), None);
+        assert_eq!(parse_volume_disk_extents(&buf(&[1], 1, 4)), None);
+        assert_eq!(parse_volume_disk_extents(&buf(&[1], 2, 32)), None);
+        assert_eq!(parse_volume_disk_extents(&buf(&[], u32::MAX, 1024)), None);
+        assert_eq!(parse_volume_disk_extents(&[]), None);
+    }
+
+    #[test]
+    fn unanimous_kind_cases() {
+        assert_eq!(unanimous_kind(&[]), None);
+        assert_eq!(unanimous_kind(&[Some("SSD")]), Some("SSD"));
+        assert_eq!(unanimous_kind(&[Some("SSD"), Some("SSD")]), Some("SSD"));
+        assert_eq!(unanimous_kind(&[Some("HDD"), Some("HDD")]), Some("HDD"));
+        assert_eq!(unanimous_kind(&[Some("SSD"), Some("HDD")]), None);
+        assert_eq!(unanimous_kind(&[Some("SSD"), None]), None);
+        assert_eq!(unanimous_kind(&[None]), None);
     }
 }
