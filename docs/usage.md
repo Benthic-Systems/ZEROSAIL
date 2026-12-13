@@ -48,6 +48,9 @@ cargo run -- attribute-pcdump images/fgo-test/fgo-pc.txt --hist libhoudini.so
 #   attribute pcdump RIP samples to DSOs; optional hot-region histograms + CSV
 cargo run -- fps-overlay --interval 0.5
 #   live sampled frame-change estimate for a running guest (console only)
+cargo run -- memsample --secs 1800 --interval 10 --out target/memsample-battle.jsonl
+#   read-only RAM sampler beside a run: host QEMU WS/private/peak + guest
+#   meminfo/vmstat/zram, one JSONL line per tick (see diagnostics.md)
 ```
 
 `measure-fps` and `fps-overlay` attach to a running guest's QMP
@@ -176,6 +179,18 @@ temp file it created is removed; the original image is never touched.
 `qemu-img` is taken from `$ZERO_SAIL_QEMU_IMG`, else from the QEMU
 binary's directory, else from `PATH`.
 
+## Guest-image pipeline
+
+`zero-sail image` unpacks/modifies/repacks the Bliss ISO ->
+`system.sfs` -> `system.img` stack in pure Rust (see
+[image-tools.md](image-tools.md) for the full command/flag list):
+
+```bash
+cargo run -- image inspect --iso images/bliss-v15.9.2.iso
+cargo run -- image unpack --iso images/bliss-v15.9.2.iso --out work1
+cargo run -- image tree-diff --a work1/system --b work2/system
+```
+
 ## First-run wizard, checkpoints, launcher
 
 ```bash
@@ -199,10 +214,23 @@ cargo run -- play
 # interactive TUI: pick a profile, start/stop the VM, launch FGO, edit
 # per-profile settings, manage checkpoints, tail the serial log
 # (see launcher.md)
+
+cargo run -- gui
+# graphical launcher (egui): same profiles/settings/start-stop path as
+# play, plus a live serial-log tail and a background update check.
+# Shares images/launcher-settings.json with play (--config overrides).
+
+cargo run -- update --check
+# print current/latest release + assets; exit 0 = up to date,
+# exit 1 = update available. Without --check: download, verify the
+# SHA-256 against SHA256SUMS.txt, and swap zero-sail.exe in place
+# (Windows; relaunch after). Pre-releases included unless
+# --skip-prerelease (see packaging.md §6).
 ```
 
 `setup` is non-interactive with `--guest`/`--apk-dir`/`--yes` (or a
-non-terminal stdin). `play` needs an interactive terminal.
+non-terminal stdin). `play` needs an interactive terminal; `gui`
+opens a window and shares `play`'s settings file.
 
 ## Input bridge and probe
 
@@ -240,5 +268,6 @@ exact per-command list.
 | `--ram-guard-gb N` | Strict host-RAM guard: refuse below guest RAM + N GiB |
 | `--qmp-port`, `--vnc-port`, `--serial-port`, `--adb-port`, `--net-device` | Ports and NIC |
 | `--kernel`, `--initrd`, `--cdrom`, `--disk`, `--append`, `--serial-log` | Guest paths and kernel cmdline overrides |
+| `--screendump P` | Boot screendump path (`boot-android` only; default `images/android-boot.png`) |
 | `--timeout SECS` | Boot/run timeout (default 180 s on the Android paths, 60 s for `boot-linux`) |
 | `--loadvm TAG`, `--snapshot-after-boot TAG`, `--snapshot-before-shutdown TAG` | Snapshot restore/capture |

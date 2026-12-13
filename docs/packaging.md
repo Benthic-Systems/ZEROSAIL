@@ -3,9 +3,11 @@
 Decision-ready analysis for packaging the release build. The user
 decides; recommendations are marked **(recommended)**. **Status
 2026-12-12:** the first-run UX half is implemented — `zero-sail
-setup` (the §3 wizard proposal, console form) and `zero-sail
+setup` (the §3 wizard proposal, console form), `zero-sail
 checkpoint save/list/restore/delete` (the disk-file checkpoint
-convention) shipped in `src/launcher.rs`; see the
+convention) in `src/launcher.rs`, the `play` TUI and `gui` window
+over the shared settings file, and `zero-sail update` self-update
+(§6); see the
 [README Packaging section](../README.md#packaging). The
 release-packaging analysis below (zip layout, release checklist,
 open decisions) is still not implemented, and the release-process-TBD
@@ -274,7 +276,7 @@ version/date filled in by the user at release time (none invented
 here).
 
 1. **Version hygiene:** decide the version; bump `version` in
-   `Cargo.toml` (currently `0.1.0`) to match; move CHANGELOG
+   `Cargo.toml` (currently `0.1.0-pre.2`, the source of truth) to match; move CHANGELOG
    `Unreleased` entries under a new version heading (user supplies
    the date); confirm the README status/packaging notes still match.
 2. **Tests + build:** `cargo test`, then `cargo build --release`
@@ -334,7 +336,10 @@ document.
   is part of this decision ([README Packaging](../README.md#packaging)).
   *Status: the console wizard (§3) has shipped — `zero-sail setup`
   prompts for profile/splits on a terminal and takes `--guest`/
-  `--apk-dir` flags otherwise; no GUI shell exists.*
+  `--apk-dir` flags otherwise; GUI shells now exist too (`play` TUI
+  and the egui `gui` window, sharing one settings file — see
+  [launcher.md](launcher.md)), though neither replaces the wizard's
+  first-run checks.*
 - **App icon** — **(recommended) defer**; a console zip works without
   one. If wanted later, embedding an icon is a build-time change, not
   a zip-layout change.

@@ -25,9 +25,10 @@ CLI (src/main.rs)
 
 With no subcommand, `probe` runs. Subcommands: `probe [--json]`,
 `check-qemu`, `plan`, `smoke`, `boot-linux`, `boot-android`, `fgo-test`,
-`prep`, `setup`, `checkpoint`, `play`, `bridge`, `input-probe`,
-`fps-overlay`, `measure-fps`, `watch-boot`, `parse-anim`,
-`attribute-pcdump`, `help`. Shared flags parsed by
+`prep`, `setup`, `checkpoint`, `disk`, `play`, `gui`, `update`,
+`bridge`, `input-probe`, `fps-overlay`, `measure-fps`, `watch-boot`,
+`parse-anim`, `attribute-pcdump`, `memsample`, `image`, `help`.
+Shared flags parsed by
 `parse_config_args` include `--accel`, `--memory`, `--smp`, `--cpu`,
 `--machine`, `--audio-device`, `--audio-backend`, `--window`,
 `--no-grab` (deprecated no-op), `--bridge`/`--no-bridge`,
@@ -234,18 +235,23 @@ blocked on the WHPX path). `list` shows the recorded sha256 state
 of the current disk and re-checks. See [packaging.md](packaging.md) and
 [user-guide.md](user-guide.md).
 
-## Interactive launcher (`src/tui.rs`)
+## Interactive launchers (`src/tui.rs`, `src/gui.rs`)
 
-`zero-sail play` is a ratatui/crossterm TUI that fronts the same code
+`zero-sail play` is a ratatui/crossterm TUI and `zero-sail gui` an
+egui/eframe window; both front the same code
 paths: `AndroidSession::spawn`/`shutdown` for the VM (run on worker
-threads so the UI keeps rendering) and the `launcher` checkpoint
-functions. The state machine keeps key handling pure (`App::handle_key`
+threads so the UI keeps rendering) and — in the TUI — the `launcher`
+checkpoint functions (the GUI has no checkpoint or FGO-launch action
+yet). The TUI state machine keeps key handling pure (`App::handle_key`
 returns `Effect` values) and receives background results over channels
 (`VmEvent`/`JobEvent`); the runtime half executes the effects. Per-profile
 settings (memory, SMP, CPU, renderer, video mode, append override, audio
-backend) persist in `images/launcher-settings.json` and are layered onto
-the shared `profile_base_config` launch shape. `QemuConfig::quiet_stdio`
-keeps QEMU's own output off the TUI's terminal. Screens, keys and the
+backend, machine, VGA device, audio device, USB tablet, RAM guard —
+plus an accelerator override the GUI edits and the TUI round-trips)
+persist in the shared `images/launcher-settings.json` and are layered onto
+the shared `profile_base_config` launch shape by `tui::apply_settings`.
+`QemuConfig::quiet_stdio` keeps QEMU's own output off the TUI's terminal
+(the GUI captures it to `target/qemu-gui.log`). Screens, keys and the
 config format: [launcher.md](launcher.md).
 
 ## Screendumps under headless GL (`src/vnc_client.rs`)

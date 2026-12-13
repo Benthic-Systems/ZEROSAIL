@@ -20,7 +20,8 @@ cargo run -- help             # full CLI usage text
 The release build is `zero-sail.exe` (recorded as ~1.2 MB, measured
 2026-12-12, in [packaging.md](packaging.md)). That page covers what is
 implemented (first-run UX: `zero-sail setup` + `zero-sail checkpoint` +
-the `play` TUI, in `src/launcher.rs`/`src/tui.rs`) and what is *not* built
+the `play` TUI and `gui` window, in
+`src/launcher.rs`/`src/tui.rs`/`src/gui.rs`) and what is *not* built
 yet (icon, installer, release process; still planned).
 
 Guest runs follow the prep-then-run pattern; the full command cookbook
@@ -43,7 +44,12 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 | `src/probe.rs` | Phase 0 hardware/OS probe and the pure, unit-tested `recommend_accel()`. |
 | `src/supervisor.rs` | QEMU location/args (`QemuConfig::build_args`), QMP client, serial socket, adb driving (`AndroidSession`), `boot-linux`/`boot-android`/`fgo-test` flows, data-disk formatter trigger, snapshot hooks, in-harness diagnostics. |
 | `src/launcher.rs` | Phase 5 first-run UX: the `setup` prereq/guest-prep/splits wizard and `checkpoint save/list/restore/delete` (disk-file checkpoints with sha256 records; see [packaging.md](packaging.md)). |
-| `src/tui.rs` | The `play` interactive launcher: ratatui/crossterm screens, pure `Effect`-returning key handling, worker-thread VM/checkpoint jobs (see [launcher.md](launcher.md)). |
+| `src/tui.rs` | The `play` interactive launcher: ratatui/crossterm screens, pure `Effect`-returning key handling, worker-thread VM/checkpoint jobs (see [launcher.md](launcher.md)). Also owns the shared `ProfileSettings`/`LauncherSettings` model both launchers use. |
+| `src/gui.rs` | The `gui` egui launcher: window over the same settings/launch path as `play`, serial-log tail, background update check/banner. No checkpoint/FGO-launch screens (see [launcher.md](launcher.md)). |
+| `src/disk.rs` | `zero-sail disk info\|snapshots\|compact`: qemu-img inspection and offline compaction of qcow2 images (see [usage.md](usage.md#storage-discard-and-compaction)). |
+| `src/memsample.rs` | `zero-sail memsample`: read-only host+guest RAM sampler (JSONL) for the RAM audit (see [diagnostics.md](diagnostics.md#ram-sampling-zero-sail-memsample)). |
+| `src/update.rs` | `zero-sail update`: checksum-verified self-update from GitHub releases (see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)). |
+| `src/image.rs` + `src/image/` | `zero-sail image`: pure-Rust Bliss ISO/SquashFS/ext4 inspect/unpack/apply/pack/tree-diff pipeline (see [image-tools.md](image-tools.md)). |
 | `src/host_tools/` | Host-side analysis tools (all Rust): `measure-fps` (QMP screendump burst → SHA-256 frame hashes → sampled-FPS summary), `watch-boot` (adb `sys.boot_completed` poller), `parse-anim` (SurfaceFlinger `--latency` → frame-interval/FPS stats), `attribute-pcdump` (RIP → DSO attribution + hot-region histograms). |
 | `src/bridge.rs` | Rust mouse→touch bridge (`zero-sail bridge`): `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), client→guest mapping via `wm size` (override-aware), adb tap/swipe injection (tap, drag, hold ≥400 ms, wheel fling), click-to-focus, heartbeat/hook watchdog, patient startup. Auto-spawned for `--window` runs. Pure gesture/wheel/mapping math is unit-tested; the Win32 hook/pump is `cfg(windows)`. |
 | `src/input_probe.rs` | Rust window-input probe (`zero-sail input-probe`): finds/focuses the QEMU window, synthesizes `click`/`drag`/`key` via `SendInput` at fractional or `px:` client coordinates, captures client-area BMPs and reports full-frame pixel diffs. Pure coordinate/diff/VK helpers are unit-tested; Win32 capture/injection is `cfg(windows)`. |
@@ -101,11 +107,13 @@ prints the same install hints when QEMU is not found.
 ## Code-style notes (evident from the tree)
 
 - Rust edition 2021. The host binary's direct dependencies
-  (`Cargo.toml`): `crossterm` + `ratatui` (the `play` TUI), `flate2` +
-  `sha2` (prep archives and frame hashes), `reqwest` (guest-image
-  downloads), `serde` + `serde_json` (launcher settings), `sysinfo`
-  (probe/RAM guard), and the Windows-only `windows` crate (mouse bridge
-  and input probe).
+  (`Cargo.toml`, version `0.1.0-pre.2`): `crossterm` + `ratatui` (the
+  `play` TUI), `eframe` (the `gui` launcher), `flate2` + `sha2` (prep
+  archives and frame hashes), `backhand` + `fstool` (the `image`
+  pipeline's SquashFS/ext4), `reqwest` (guest-image downloads),
+  `serde` + `serde_json` (launcher settings), `sysinfo`
+  (probe/RAM guard/`memsample`), and the Windows-only `windows` crate
+  (mouse bridge, input probe, native probe IOCTLs).
 - Pure-function cores with inline `#[cfg(test)]` unit tests beside
   them: `recommend_accel` in `probe.rs`, and `build_args` substring
   assertions (accel/memory/QMP, guest boot args, Android devices,

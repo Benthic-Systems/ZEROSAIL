@@ -25,7 +25,7 @@ in `src` (from `rg -n "whpx|dsound|cfg\(windows\)|cfg\(target_os|powershell|cmd\
 
 | Location | Assumption | Non-Windows behavior |
 |---|---|---|
-| `src/probe.rs` | Disk-kind enrichment shells out to `powershell` + CIM (`Win32_DiskDrive`, `Get-PhysicalDisk`) | `enrich_disk_kinds` is a no-op; sysinfo's disk kind is used as-is (ranking may be weaker). |
+| `src/probe.rs` | Disk-kind enrichment is native Windows IOCTL (volume extents -> per-disk seek-penalty query; no PowerShell/CIM) | `enrich_disk_kinds` is a no-op; sysinfo's disk kind is used as-is (ranking may be weaker). |
 | `src/probe.rs` | CPUID virtualization probing is x86_64-only; `recommend_accel` maps Windows->`whpx`, Linux->`kvm`, macOS->`hvf`, else `tcg` | Non-x86_64 returns `None` virt flags; macOS aarch64 still selects `hvf`. |
 | `src/supervisor.rs` | `QemuConfig::default()` seeded `accel: "whpx"`; `build_args` defaulted audio to `"dsound"` | Now routed through `src/platform.rs`; overrides unchanged. |
 | `src/supervisor.rs` | `CREATE_NO_WINDOW` (`apply_no_window`), QEMU stdio plumbing (`configure_qemu_stdio`), commit-charge RAM guard (`commit_available_mb`) | No-ops / `None`; process creation and stdio stay inherited. |
