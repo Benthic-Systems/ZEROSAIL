@@ -480,7 +480,7 @@ impl Ext4Reader {
                 "extent tree depth {depth} exceeds {MAX_EXTENT_DEPTH}"
             ));
         }
-        let cap = if depth == 0 { 12 } else { 12 };
+        let cap = 12;
         if entries > max || 12 + entries.saturating_mul(cap) > node.len() {
             return Err(format!(
                 "malformed extent node (entries {entries}, max {max}, depth {depth}, {} bytes)",
@@ -534,7 +534,7 @@ impl Ext4Reader {
                 });
             }
         }
-        let per_block = self.block_size() as u64 / 4;
+        let per_block = self.block_size() / 4;
         let mut base = 12u64;
         for (idx, level) in [(12usize, 1u8), (13, 2), (14, 3)] {
             if ptrs[idx] != 0 {
@@ -1215,7 +1215,7 @@ impl Ext4Reader {
         }
         // Zero the tail of the final block so stale bytes cannot leak
         // past EOF within the last allocated block.
-        if new_size % bs != 0 && new_size > 0 {
+        if !new_size.is_multiple_of(bs) && new_size > 0 {
             let last_block = new_size / bs;
             if let Some(e) = extents.iter().filter(|e| e.initialized).find(|e| {
                 (e.logical as u64) <= last_block && last_block < e.logical as u64 + e.len as u64

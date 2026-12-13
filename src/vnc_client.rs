@@ -312,7 +312,7 @@ pub fn encode_png_rgb(width: u16, height: u16, rgb: &[u8]) -> Result<Vec<u8>, St
             .copy_from_slice(&rgb[y * w * 3..y * w * 3 + w * 3]);
     }
     // zlib stream: 0x78 0x01 + stored blocks (<= 65535 B) + Adler-32.
-    let nblocks = (filtered.len() + 65534) / 65535;
+    let nblocks = filtered.len().div_ceil(65535);
     let mut zlib = Vec::with_capacity(filtered.len() + 6 + nblocks * 5);
     zlib.extend_from_slice(&[0x78, 0x01]);
     for (i, chunk) in filtered.chunks(65535).enumerate() {
@@ -615,7 +615,7 @@ mod tests {
             0, 0, // h
             0xFF, 0xFF, 0xFF, 0x20, // encoding -224 (LastRect)
         ]);
-        let mut fb = vec![0u8; 1 * 1 * 3];
+        let mut fb = vec![0u8; 3];
         assemble_update(
             &mut stream,
             &mut fb,

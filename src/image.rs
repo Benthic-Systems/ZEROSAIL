@@ -231,13 +231,13 @@ fn parse_size_arg(args: &[String]) -> Result<Option<u64>, String> {
     if n == 0 {
         return Err("--size must be greater than zero".to_string());
     }
-    if n % 4096 != 0 {
+    if !n.is_multiple_of(4096) {
         return Err(format!(
             "--size {n} is not a multiple of 4096 (ext4 block size)"
         ));
     }
     let blocks = n / 4096;
-    if blocks % 8 != 0 {
+    if !blocks.is_multiple_of(8) {
         return Err(format!(
             "--size {n} is not a multiple of 32768 bytes (8 ext4 blocks; {} blocks)",
             blocks
@@ -606,15 +606,13 @@ fn build_ext4(
     let mut ext =
         Ext::format_with(&mut dev, &opts).map_err(|e| format!("ext4 format failed: {e}"))?;
 
-    let meta_for = |e: &TreeEntry| {
-        let mut meta = FileMeta::default();
-        meta.mode = (e.mode & 0o7777) as u16;
-        meta.uid = e.uid;
-        meta.gid = e.gid;
-        meta.mtime = 0;
-        meta.atime = 0;
-        meta.ctime = 0;
-        meta
+    let meta_for = |e: &TreeEntry| FileMeta {
+        mode: (e.mode & 0o7777) as u16,
+        uid: e.uid,
+        gid: e.gid,
+        mtime: 0,
+        atime: 0,
+        ctime: 0,
     };
 
     let root = entries.iter().find(|e| e.path.is_empty());
