@@ -10,6 +10,11 @@
 //! - refuses images outside the repo `images/` dir unless `--force`;
 //! - refuses images with internal snapshots unless `--force`, because
 //!   convert only carries the active layer (snapshots are dropped);
+//! - re-scans for qemu-system immediately before the atomic replace and
+//!   aborts (temp removed, original untouched) if one started during
+//!   the ≤6 h convert — Phase A TOCTOU mitigation; the residual race
+//!   between that re-scan and the replace awaits a deny-write handle
+//!   (Phase B, decision D5);
 //! - on any error removes only the temp file it generated, never the
 //!   original image.
 //!
@@ -409,12 +414,16 @@ fn remove_own_temp(temp: &Path) {
 /// `qemu-img convert -O qcow2` to a temp beside it, atomic replace.
 /// `running_qemu` and `images_dir` are injected so the policy is
 /// unit-testable without spawning QEMU or touching the real images dir.
+/// `rescan` (Phase A, P2-08) re-checks for running QEMU immediately
+/// before the replace — a guest started during the long convert must
+/// not be clobbered; dry runs return before it is ever called.
 pub(crate) fn compact_image(
     img: &Path,
     runner: &dyn QemuImgRunner,
     images_dir: &Path,
     force: bool,
     running_qemu: &[String],
+    rescan: &dyn Fn() -> Vec<String>,
     dry_run: bool,
 ) -> Result<CompactOutcome, String> {
     if !img.is_file() {
@@ -479,6 +488,23 @@ pub(crate) fn compact_image(
         return Err(format!(
             "qemu-img convert reported success but produced no {}",
             temp.display()
+        ));
+    }
+    // Phase A re-validation (P2-08): the convert above can run for up
+    // to CONVERT_TIMEOUT, so the entry scan alone is stale by now.
+    // Re-scan immediately before replacing; abort with the original
+    // untouched (and our temp removed) if a guest started meanwhile.
+    // Dry runs returned earlier, so this never rescans for them. The
+    // residual window between this scan and the replace is Phase B
+    // (deny-write handle, decision D5) — deliberately not closed here.
+    let now_running = rescan();
+    if !now_running.is_empty() {
+        remove_own_temp(&temp);
+        return Err(format!(
+            "QEMU started during convert; image untouched — refusing to replace {} \
+             while QEMU is running ({})",
+            img.display(),
+            now_running.join(", ")
         ));
     }
     if let Err(e) = replace_file(&temp, img) {
@@ -626,7 +652,15 @@ fn cmd_compact(args: &[String]) -> ExitCode {
     let runner = QemuImg {
         path: locate_qemu_img(),
     };
-    match compact_image(img, &runner, &images_dir(), force, &running, dry_run) {
+    match compact_image(
+        img,
+        &runner,
+        &images_dir(),
+        force,
+        &running,
+        &running_qemu_processes,
+        dry_run,
+    ) {
         Ok(outcome) => {
             println!(
                 "{} {}",
@@ -963,8 +997,16 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
     fn compact_refuses_missing_image() {
         let dir = scratch_dir("missing");
         let fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
-        let err =
-            compact_image(&dir.join("nope.qcow2"), &fake, &dir, false, &[], false).unwrap_err();
+        let err = compact_image(
+            &dir.join("nope.qcow2"),
+            &fake,
+            &dir,
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("does not exist"), "{err}");
         assert!(fake.calls().is_empty());
         remove_scratch(&dir);
@@ -980,6 +1022,7 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
             &root.join("images"),
             false,
             &["qemu-system-x86_64.exe".to_string()],
+            &|| vec!["must not be consulted".to_string()],
             false,
         )
         .unwrap_err();
@@ -1000,11 +1043,11 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
         let img = root.join("elsewhere.qcow2");
         std::fs::write(&img, b"original").unwrap();
         let fake = FakeQemuImg::new(&[INFO_FIXTURE, INFO_FIXTURE], "");
-        let err = compact_image(&img, &fake, &images, false, &[], false).unwrap_err();
+        let err = compact_image(&img, &fake, &images, false, &[], &|| vec![], false).unwrap_err();
         assert!(err.contains("outside the images dir"), "{err}");
         assert!(fake.calls().is_empty());
         // --force bypasses the location check (fake convert succeeds).
-        let outcome = compact_image(&img, &fake, &images, true, &[], false).unwrap();
+        let outcome = compact_image(&img, &fake, &images, true, &[], &|| vec![], false).unwrap();
         assert!(outcome.converted);
         assert_eq!(std::fs::read(&img).unwrap(), b"compacted");
         remove_scratch(&root);
@@ -1014,7 +1057,16 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
     fn compact_refuses_snapshots_without_force() {
         let (root, img) = scratch_image("snapshots", "disk.qcow2", b"original");
         let fake = FakeQemuImg::new(&[INFO_FIXTURE, INFO_FIXTURE], SNAPSHOT_L_FIXTURE);
-        let err = compact_image(&img, &fake, &root.join("images"), false, &[], false).unwrap_err();
+        let err = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("internal snapshot"), "{err}");
         assert!(err.contains("DROPS"), "{err}");
         // Only the snapshot listing ran; no convert, no info, no temp.
@@ -1023,7 +1075,16 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
         assert!(temp_leftovers(img.parent().unwrap()).is_empty());
 
         // --force proceeds and reports the dropped tags.
-        let outcome = compact_image(&img, &fake, &root.join("images"), true, &[], false).unwrap();
+        let outcome = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            true,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap();
         assert_eq!(outcome.snapshots_dropped, vec!["post-download", "login"]);
         assert_eq!(std::fs::read(&img).unwrap(), b"compacted");
         assert!(temp_leftovers(img.parent().unwrap()).is_empty());
@@ -1036,7 +1097,16 @@ ID        TAG                     VM_SIZE    DATE       VM_CLOCK     ICOUNT
         let mut fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
         fake.convert = Err("qemu-img convert failed (simulated)".to_string());
         fake.write_temp = true; // leaves a partial temp behind
-        let err = compact_image(&img, &fake, &root.join("images"), false, &[], false).unwrap_err();
+        let err = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("left untouched"), "{err}");
         assert_eq!(
             std::fs::read(&img).unwrap(),
@@ -1061,7 +1131,16 @@ virtual size: 16 GiB (17179869184 bytes)
 disk size: 128 MiB
 ";
         let fake = FakeQemuImg::new(&[INFO_FIXTURE, after], "");
-        let outcome = compact_image(&img, &fake, &root.join("images"), false, &[], false).unwrap();
+        let outcome = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap();
         assert!(outcome.converted);
         assert_eq!(outcome.before.disk_size, Some(512 * 1024 * 1024));
         assert_eq!(
@@ -1079,10 +1158,69 @@ disk size: 128 MiB
     }
 
     #[test]
+    fn compact_aborts_when_qemu_starts_during_convert() {
+        // P2-08 Phase A: the entry scan saw no QEMU (`&[]` below) but a
+        // guest started during the (fake) convert. The pre-replace
+        // rescan must abort, name the process, leave the original bytes
+        // intact, and clean the temp — modeled on the convert-failure
+        // cleanup test above. Stateful rescan: [] at entry (the injected
+        // running_qemu), ["qemu-system…"] when re-scanned after convert.
+        let (root, img) = scratch_image("rescan", "disk.qcow2", b"original");
+        let fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
+        let rescans = RefCell::new(0usize);
+        let rescan = || {
+            *rescans.borrow_mut() += 1;
+            vec!["qemu-system-x86_64.exe".to_string()]
+        };
+        let err = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &rescan,
+            false,
+        )
+        .unwrap_err();
+        assert!(err.contains("started during convert"), "{err}");
+        assert!(err.contains("qemu-system-x86_64.exe"), "{err}");
+        assert_eq!(*rescans.borrow(), 1, "rescanned exactly once, pre-replace");
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|c| c.starts_with("convert -O qcow2 ")),
+            "convert ran before the abort: {:?}",
+            fake.calls()
+        );
+        assert_eq!(
+            std::fs::read(&img).unwrap(),
+            b"original",
+            "original never touched"
+        );
+        assert!(
+            temp_leftovers(img.parent().unwrap()).is_empty(),
+            "temp cleaned up: {:?}",
+            temp_leftovers(img.parent().unwrap())
+        );
+        remove_scratch(&root);
+    }
+
+    #[test]
     fn compact_dry_run_writes_nothing() {
         let (root, img) = scratch_image("dry-run", "disk.qcow2", b"original");
         let fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
-        let outcome = compact_image(&img, &fake, &root.join("images"), false, &[], true).unwrap();
+        let rescans = RefCell::new(0usize);
+        let rescan = || {
+            *rescans.borrow_mut() += 1;
+            vec!["qemu-system-x86_64.exe".to_string()]
+        };
+        let outcome =
+            compact_image(&img, &fake, &root.join("images"), false, &[], &rescan, true).unwrap();
+        assert_eq!(
+            *rescans.borrow(),
+            0,
+            "dry run returns before convert, so it never rescans"
+        );
         assert!(!outcome.converted);
         assert!(outcome.after.is_none());
         assert!(

@@ -32,6 +32,7 @@
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::guest_profile;
@@ -968,6 +969,32 @@ pub(crate) struct SaveInfo {
     pub(crate) created: String,
 }
 
+/// RAII cleanup for one in-progress [`save_checkpoint`] (P2-10, modeled
+/// on supervisor's `TempCapture`): until `committed` is set (the staged
+/// copy renamed to its final name, both records already written), Drop
+/// removes the stage file and both record files this call may have
+/// created, so a failed save leaves nothing that would block a
+/// same-name retry. `remove_file` on a pre-existing directory simply
+/// fails, so a blocker planted at a record path is never deleted.
+struct CheckpointStageGuard {
+    stage: PathBuf,
+    sha_path: PathBuf,
+    txt_path: PathBuf,
+    committed: bool,
+}
+
+static CHECKPOINT_STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl Drop for CheckpointStageGuard {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.stage);
+            let _ = std::fs::remove_file(&self.sha_path);
+            let _ = std::fs::remove_file(&self.txt_path);
+        }
+    }
+}
+
 /// Copy `disk` to `<dir>/<name>.qcow2` (refusing to overwrite), verify
 /// the copy (sha256 against the source + `qemu-img check`), and write
 /// the `.sha256` + `.txt` records beside it. Pure path logic — the
@@ -1006,6 +1033,29 @@ pub(crate) fn save_checkpoint(
             dir.display()
         ));
     }
+    // Stage beside the destination (same dir, so the final rename is
+    // atomic) and commit by rename only after the copy is verified and
+    // both records are written (P2-10). The guard removes the stage and
+    // any records this call created on every error path, so no partial
+    // destination is left to block a same-name retry. Records keep
+    // referencing the final `dest` path — their contents are unchanged.
+    let sha_path = sha_record_path(&dest);
+    let txt_path = txt_record_path(&dest);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let n = CHECKPOINT_STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let stage = dir.join(format!(
+        ".{name}.qcow2.part-{}-{stamp}-{n}",
+        std::process::id()
+    ));
+    let mut guard = CheckpointStageGuard {
+        stage,
+        sha_path: sha_path.clone(),
+        txt_path: txt_path.clone(),
+        committed: false,
+    };
     // Hash the source before the copy and the copy itself: if a writer
     // touched the disk mid-copy, the two hashes disagree and the
     // checkpoint is dropped. The source is deliberately NOT re-hashed
@@ -1013,37 +1063,40 @@ pub(crate) fn save_checkpoint(
     // copy, and qemu-img check validates the qcow2 structure.
     let sha_src_before =
         sha256_file_upper(disk).map_err(|e| format!("cannot hash {}: {e}", disk.display()))?;
-    std::fs::copy(disk, &dest)
-        .map_err(|e| format!("copy {} -> {} failed: {e}", disk.display(), dest.display()))?;
-    let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-    let sha_cp =
-        sha256_file_upper(&dest).map_err(|e| format!("cannot hash {}: {e}", dest.display()))?;
+    std::fs::copy(disk, &guard.stage).map_err(|e| {
+        format!(
+            "copy {} -> {} failed: {e}",
+            disk.display(),
+            guard.stage.display()
+        )
+    })?;
+    let size = std::fs::metadata(&guard.stage)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let sha_cp = sha256_file_upper(&guard.stage)
+        .map_err(|e| format!("cannot hash {}: {e}", guard.stage.display()))?;
     if sha_src_before != sha_cp {
-        let _ = std::fs::remove_file(&dest);
         return Err(format!(
             "copy verification failed: sha256 mismatch (source-before {sha_src_before},\n\
              copy {sha_cp}) — the disk changed during the copy; keep the guest off and\n\
-             retry. Checkpoint file removed."
+             retry. No checkpoint left behind."
         ));
     }
     let sha_src = sha_src_before;
     let check = match locate_qemu_img() {
-        Some(img) => match qemu_img_check(&img, &dest) {
+        Some(img) => match qemu_img_check(&img, &guard.stage) {
             Ok(_) => "exit=0".to_string(),
             Err(e) => {
-                let _ = std::fs::remove_file(&dest);
                 return Err(format!(
-                    "qemu-img check failed on the copy — checkpoint file removed: {e}"
+                    "qemu-img check failed on the copy — no checkpoint left behind: {e}"
                 ));
             }
         },
         None => "skipped (qemu-img not found)".to_string(),
     };
     let created = utc_now();
-    let sha_path = sha_record_path(&dest);
     std::fs::write(&sha_path, format!("{sha_cp}  {}\n", dest.display()))
         .map_err(|e| format!("cannot write {}: {e}", sha_path.display()))?;
-    let txt_path = txt_record_path(&dest);
     let record = format!(
         "checkpoint-tool: zero-sail checkpoint\n\
          action: Save\n\
@@ -1064,6 +1117,16 @@ pub(crate) fn save_checkpoint(
     );
     std::fs::write(&txt_path, record)
         .map_err(|e| format!("cannot write {}: {e}", txt_path.display()))?;
+    // Commit last: rename the verified stage to its final name. Until
+    // this succeeds the guard still owns cleanup of stage + records.
+    std::fs::rename(&guard.stage, &dest).map_err(|e| {
+        format!(
+            "cannot commit {} -> {} failed: {e}",
+            guard.stage.display(),
+            dest.display()
+        )
+    })?;
+    guard.committed = true;
     Ok(SaveInfo {
         checkpoint: dest,
         sha_record: sha_path,
@@ -2044,6 +2107,92 @@ mod tests {
         std::fs::write(info.checkpoint.with_extension("qcow2.sha256"), "0000\n").unwrap();
         let err = restore_checkpoint(&info.checkpoint, &disk).unwrap_err();
         assert!(err.contains("sha256 mismatch"), "{err}");
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn checkpoint_stage_guard_removes_uncommitted_keeps_committed() {
+        // P2-10: the guard is what cleans a partial save (e.g. a `.txt`
+        // record write failing after the `.sha256` was written) — prove
+        // the Drop contract directly, without needing a fault injection
+        // hook inside `save_checkpoint`.
+        let root = scratch_dir("stage-guard");
+        let dir = root.join("checkpoints");
+        std::fs::create_dir_all(&dir).unwrap();
+        let stage = dir.join(".guardtest.qcow2.part-1-0");
+        let sha_path = dir.join("guardtest.qcow2.sha256");
+        let txt_path = dir.join("guardtest.qcow2.txt");
+        for p in [&stage, &sha_path, &txt_path] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        {
+            let _guard = CheckpointStageGuard {
+                stage: stage.clone(),
+                sha_path: sha_path.clone(),
+                txt_path: txt_path.clone(),
+                committed: false,
+            };
+        }
+        assert!(!stage.exists(), "uncommitted stage removed");
+        assert!(!sha_path.exists(), "uncommitted sha record removed");
+        assert!(!txt_path.exists(), "uncommitted txt record removed");
+        for p in [&stage, &sha_path, &txt_path] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        {
+            let _guard = CheckpointStageGuard {
+                stage: stage.clone(),
+                sha_path: sha_path.clone(),
+                txt_path: txt_path.clone(),
+                committed: true,
+            };
+        }
+        assert!(stage.exists() && sha_path.exists() && txt_path.exists());
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn checkpoint_save_failure_leaves_no_partial_and_retry_succeeds() {
+        // P2-10 blocker trick: a directory at the future `.txt` record
+        // path makes the save fail; no dest/stage/sha may remain (the
+        // blocker dir itself is never deleted by the guard), and the
+        // same name must succeed once the blocker is gone.
+        let root = scratch_dir("save-partial");
+        let dir = root.join("checkpoints");
+        std::fs::create_dir_all(&dir).unwrap();
+        let disk = root.join("synthetic-data.qcow2");
+        if tiny_qcow2(&disk).is_none() {
+            // No qemu-img: the check is skipped, plain bytes suffice.
+            std::fs::write(&disk, b"plain disk bytes").unwrap();
+        }
+        let name = "unittest-partial";
+        let dest = checkpoint_qcow2_path(&dir, name);
+        let sha_path = sha_record_path(&dest);
+        let txt_path = txt_record_path(&dest);
+        std::fs::create_dir(&txt_path).unwrap();
+        let err = save_checkpoint(&disk, "bliss", name, &dir).unwrap_err();
+        assert!(
+            err.contains("already exists") || err.contains("cannot write"),
+            "{err}"
+        );
+        assert!(!dest.exists(), "no partial dest left behind");
+        assert!(!sha_path.exists(), "no partial sha record left behind");
+        assert!(txt_path.is_dir(), "pre-existing blocker untouched");
+        let stage_leftovers: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().contains(".part-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert!(stage_leftovers.is_empty(), "{stage_leftovers:?}");
+        std::fs::remove_dir(&txt_path).unwrap();
+        let info = save_checkpoint(&disk, "bliss", name, &dir).unwrap();
+        assert_eq!(info.checkpoint, dest);
+        assert!(dest.exists() && sha_path.exists() && txt_path.exists());
         remove_scratch(&root);
     }
 
