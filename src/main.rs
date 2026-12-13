@@ -308,6 +308,11 @@ USAGE:
   zero-sail help               This text
 
 With no subcommand, `probe` runs.
+
+Loopback ports (QMP default 4444, VNC default QMP+1, serial socket
+default 7777) are unauthenticated TCP on 127.0.0.1 at fixed ports:
+any local process may drive QMP/serial. Do not expose them beyond
+loopback; spawn refuses a squatted port up front.
 ";
 
 /// Apply the shared `QemuConfig` flags to `cfg` and return it: `--accel`,
@@ -326,6 +331,11 @@ With no subcommand, `probe` runs.
 /// `--vnc-port` (VNC screendump listener port on 127.0.0.1; only
 /// emitted for headless GL — see `QemuConfig::vnc_port`; 0 disables,
 /// unset is automatic `qmp_port + 1`),
+/// Loopback trust boundary (P2-16): the QMP/VNC/serial-socket
+/// listeners are unauthenticated TCP on 127.0.0.1 at fixed ports —
+/// any local process may drive QMP or type into the guest serial
+/// console. Do not expose them beyond loopback; spawn refuses a
+/// squatted port up front (bind-probe preflight, not auth),
 /// `--loadvm`, `--snapshot-after-boot`, `--snapshot-before-shutdown`,
 /// `--skip-install` (`fgo-test` resume mode; see
 /// `QemuConfig::skip_install`), and `--no-reinstall` (`fgo-test` install

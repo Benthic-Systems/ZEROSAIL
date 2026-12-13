@@ -233,6 +233,25 @@ pub fn assemble_update<R: Read>(
                     .checked_mul(rect.h as usize)
                     .ok_or("VNC rectangle size overflow")?;
                 let nbytes = npix.checked_mul(4).ok_or("VNC rectangle size overflow")?;
+                // Bound BEFORE allocating (P2-01): a bogus/squatting
+                // peer claiming a huge rect must get this clean error,
+                // not a ~17 GiB allocation attempt. Same error shape
+                // as `apply_raw_rect` (kept as defense-in-depth).
+                let frame_bytes = (width as usize)
+                    .checked_mul(height as usize)
+                    .and_then(|n| n.checked_mul(4))
+                    .ok_or("VNC rectangle size overflow")?;
+                let x_end = (rect.x as usize).checked_add(rect.w as usize);
+                let y_end = (rect.y as usize).checked_add(rect.h as usize);
+                if nbytes > frame_bytes
+                    || x_end.is_none_or(|e| e > width as usize)
+                    || y_end.is_none_or(|e| e > height as usize)
+                {
+                    return Err(format!(
+                        "rectangle ({},{ } {}x{}) exceeds frame {}x{}",
+                        rect.x, rect.y, rect.w, rect.h, width, height
+                    ));
+                }
                 let mut pixels = vec![0u8; nbytes];
                 reader
                     .read_exact(&mut pixels)
@@ -640,6 +659,60 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("unsupported RFB encoding 1"), "err: {err}");
+    }
+
+    #[test]
+    fn update_assembly_rejects_oversized_raw_rect_before_allocating() {
+        // 65535x65535 Raw header over a short cursor (no pixel bytes
+        // at all): the pre-allocation bounds check must fire, not a
+        // read error and not a ~17 GiB allocation attempt (P2-01).
+        let mut stream = Cursor::new(vec![
+            0, 0, // x=0
+            0, 0, // y=0
+            0xFF, 0xFF, // w=65535
+            0xFF, 0xFF, // h=65535
+            0, 0, 0, 0, // encoding Raw
+        ]);
+        let mut fb = vec![0u8; 4 * 4 * 3];
+        let err = assemble_update(
+            &mut stream,
+            &mut fb,
+            4,
+            4,
+            1,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(err.contains("exceeds frame"), "err: {err}");
+        assert!(
+            !err.contains("reading VNC Raw pixels"),
+            "no pixel read was attempted: {err}"
+        );
+
+        // In-frame byte count but the rect origin pushes it past the
+        // frame edge (x=3, w=2 on a 4-wide frame) is rejected too.
+        let mut stream = Cursor::new(vec![
+            0, 3, // x=3
+            0, 0, // y=0
+            0, 2, // w=2
+            0, 1, // h=1
+            0, 0, 0, 0, // encoding Raw
+        ]);
+        let mut fb = vec![0u8; 4 * 4 * 3];
+        let err = assemble_update(
+            &mut stream,
+            &mut fb,
+            4,
+            4,
+            1,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(err.contains("exceeds frame"), "err: {err}");
+        assert!(
+            !err.contains("reading VNC Raw pixels"),
+            "no pixel read was attempted: {err}"
+        );
     }
 
     #[test]
