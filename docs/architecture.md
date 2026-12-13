@@ -46,6 +46,7 @@ guard note under
 `--apk-dir`, `--screendump-dir`, `--rounds`).
 Per-guest defaults are in [guests.md](guests.md); the full command
 cookbook is in [usage.md](usage.md).
+The planned patched-BlissOS guest image (codename `vinci`) is described in [vincios.md](vincios.md).
 
 ## Accelerators (`src/probe.rs`)
 

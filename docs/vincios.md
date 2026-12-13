@@ -1,0 +1,165 @@
+# VinciOS
+
+VinciOS is a reproducible patched-BlissOS **15.9.2** guest image,
+codename `vinci`, built locally by Zero Sail's own Rust image pipeline
+from the stock BlissOS ISO (see [image-tools.md](image-tools.md)). It is
+not a from-scratch AOSP fork. The v0 stage name is **Proto Border**: a
+spare-body, low-cost first build, explicitly not a finished product.
+
+Status: **build automation in progress; boot gates M0-M2 pending**.
+The image pipeline is proven as a container round-tripper (ISO →
+SquashFS → ext4, repacked tree-identical on the real ISO). It is not
+yet proven as a bootable-image builder: booting a rebuilt or patched
+image remains unproven, the rebuild path loses SELinux xattrs, and a
+pipeline-packed ISO carries no Joliet descriptor, so its volume label
+is unverified. No bootability is claimed until the gates below pass.
+
+## Naming
+
+One name per level, so the host, the guest image and the whole stack
+are not confused with each other:
+
+| Level | Name | Use |
+|---|---|---|
+| Host / launcher | **Zero Sail** | The `zero-sail` binary and project identity. Unchanged. |
+| Guest image | **VinciOS** | Display name for the patched-BlissOS image in docs and release notes. Never the host binary. |
+| Codename | **`vinci`** | Internal short name, in the style of the existing `bliss` guest name. Artifact prefix `zero-sail-vinci-v0.*`. Not a current `--guest` profile (see [guests.md](guests.md)). |
+| Whole stack | **Shadow Border** | Concept name for host + guest together in architecture prose. Never a second product or artifact name. |
+| v0 stage | **Proto Border** | Milestone label for the first, spare-body build. Artifact filenames stay on the `vinci` prefix. |
+
+The ISO volume label is a functional identifier, not branding: Android
+derives the storage volume name from it. It stays a separate decision
+under P1 below.
+
+## v0 patch set
+
+Two guest-visible patches (P1, P2) plus one host-side build script with
+a provenance record (P3). Built only from stock BlissOS 15.9.2 (the
+Gapps variant that `prep --guest bliss` pins); Bliss 16 is out of scope
+for v0. Everything else considered — baked default props, in-guest
+rebranding, an El Torito ISO, transplanted translator blobs — is cut:
+no evidence justifies it, and the defaults that matter stay host-side
+(see [guests.md](guests.md)).
+
+### P1 — Android-valid ISO volume label
+
+Set the volume label to `VINCI_OS`, with `BLISSOS_15` (the proven
+string) as fallback if any mount regression appears.
+
+The stock label `BlissOS-15.9.2 (x86_64)` is not a valid Android volume
+name: MediaProvider crash-loops on it and the FUSE `/sdcard` mount dies
+with it, so FGO demands a data re-download although the disk is intact
+(see [troubleshooting.md](troubleshooting.md)).
+
+Route matters. On a stock ISO copy, `iso-label --set` patches both the
+primary and Joliet descriptors — the proven path. A pipeline-packed
+ISO has a primary descriptor only, so whether vold/MediaProvider accept
+its label is unverified. v0 therefore has two rungs: M0 proves the
+label on a stock copy; M2 proves or refutes the packed-ISO label. The
+label also becomes part of the in-guest storage identity
+(`/mnt/media_rw/<LABEL>`), so changing it later is a data-identity
+change, not a cosmetic rename — never reuse a live data disk across a
+label change until mount behaviour is re-verified. The build must pass
+`--volume-id` explicitly and never rely on the pack default.
+
+### P2 — Bake guest-tools into the image
+
+Add the static-musl `zero-sail-guest-tools` binary (the in-guest ports
+of `census-cap` and `dso-attr`; build documented in
+[diagnostics.md](diagnostics.md)) to the unpacked `/system` tree at
+`bin/zero-sail-guest-tools`, mode `0100755`, uid/gid 0, with a manifest
+entry whose digest is the binary's sha256. Building it exactly as
+documented there, and recording that sha256 in P3's provenance, makes
+the tools part of the checksummed artifact and removes the per-disk
+manual cross-build + `adb push` to `/data/local/tmp/`.
+
+This needs the rebuild path (`apply` → `pack`): the in-place mode
+cannot add files. The accepted consequence is that a rebuild drops
+SELinux xattrs (see [image-tools.md](image-tools.md)). Stock Bliss 15
+runs permissive, which is a reasonable prior that this boots — but a
+prior is not proof; M2 is the proof. P2 is not boot-critical: if M2
+fails, v0 ships as P1-only and guest-tools stay adb-pushed, as today.
+No other executables are baked, and nothing is taken from `images/`.
+
+### P3 — Scripted build + provenance
+
+One documented local build sequence, using the intended interface
+below, with a provenance sidecar written next to the artifacts in
+`images/` (gitignored): the stock ISO size and sha256 as pinned by
+prep, the guest-tools binary sha256, the final `.img`/`.sfs`/`.iso`
+sizes and sha256, the label used, and the exact `--size` if one was
+pinned. Output names use the codename, e.g.
+`zero-sail-vinci-v0.iso` under `images/`.
+
+## Build sequence (intended interface)
+
+Existing subcommands only, in order:
+
+1. `zero-sail prep --guest bliss` — pin-checked stock ISO. Assert the
+   prep pin (size + sha256) before patching anything.
+2. Cross-build `zero-sail-guest-tools` as documented in
+   [diagnostics.md](diagnostics.md); record the binary sha256.
+3. `zero-sail image unpack --keep-images` on the stock ISO.
+4. Insert the P2 file and its manifest entry into the unpacked tree.
+   The manifest is generated by this step from the pinned unpack —
+   never consume an untrusted manifest.
+5. `zero-sail image apply` (rebuild, verify on; never `--no-verify`).
+6. `zero-sail image pack` the `.sfs`, and the `.iso` with
+   `--iso-template <stock ISO> --volume-id VINCI_OS` (explicit, per P1).
+7. `zero-sail image unpack` the packed ISO, then
+   `zero-sail image tree-diff` against the modified tree — must be clean.
+8. Write the P3 provenance `.txt` beside the artifacts (see P3 above).
+
+Build automation (`--add-file` / `vinci-build`) to replace the manual
+step 4 is in progress in a parallel lane; until it lands and is
+documented, the sequence above is the intended interface, and no
+additional build subcommand should be assumed. Command shapes and
+limits for `inspect`/`unpack`/`apply`/`pack`/`tree-diff` are in
+[image-tools.md](image-tools.md).
+
+## Hard constraints
+
+- **User-supplied only.** FGO splits stay user-supplied, and Houdini
+  blobs stay user-local under gitignored `images/`. The patch set adds
+  no translator blobs and keeps the fetch-at-prep model (see
+  [guests.md](guests.md)).
+- **Nothing redistributed in-repo, images never committed.** Local v0
+  artifacts live under gitignored `images/`; no image, blob or split is
+  committed or redistributed here. See the `images/` policy in
+  [development.md](development.md).
+- **Local build only.** A locally built v0 image inherits the stock
+  Bliss contents, including its in-system Houdini — publishing one
+  would redistribute those inherited blobs and the Gapps variant's
+  components, which is a v1 licensing decision (see Gates). Nothing in
+  v0 redistributes anything.
+- **Host/guest code stays Rust; no game modification.**
+- **Scratch discipline.** Every v0 boot and every formatter run uses a
+  newly created scratch qcow2 distinct from any live profile disk —
+  never `images/bliss-data.qcow2` or its snapshots. The formatter's
+  `/dev/sda` assumption is safe only in its dedicated VM, where the
+  scratch disk is the sole drive.
+
+## Gates and status
+
+Sequencing rule: v0 work follows the playable goal (stable 30 FPS)
+rather than gating or replacing it. All boot gates below are pending;
+an honest fallback at each rung beats forcing the next one.
+
+| Gate | Work | Exit criteria / status |
+|---|---|---|
+| M0 — label rung | Stock ISO copy + `iso-label --set VINCI_OS` (fallback `BLISSOS_15`), booted on a fresh scratch disk (`images/vinci-scratch-data.qcow2`, never `images/bliss-data.qcow2`) | `sys.boot_completed=1`; `/sdcard/Android/data` exists; logcat free of `Invalid volume name`; mount shows the new label. **Pending.** |
+| M1 — prep-init proof | Boot the `boot-linux` marker and run the formatter with the Rust `/init` against a scratch disk only | `ZERO-SAIL-GUEST-MARKER-OK` and `ZERO-SAIL-DATA-FORMATTED` sentinels. Only then may the embedded shell fallback be retired, by a separate change. **Pending.** |
+| M2 — full v0 image | P3 sequence end to end (rebuild + baked guest-tools + packed ISO), scratch disk only | Boots to `boot_completed`; packed-ISO label accepted (no MediaProvider loop — the P1 route question answered); baked `census-cap`/`dso-attr` run in-guest; SELinux mode recorded. **Fallback:** if the rebuilt image or packed label fails, v0 = the M0 label-only stock ISO and guest-tools stay adb-pushed. **Pending.** |
+| M3 — reproducibility | Two clean M2 builds, compared | Identical `.img`/`.sfs`/`.iso` sha256, or a diff confined to enumerated, understood fields; `tree-diff` clean both times. Published artifacts must come from the rebuild path, not in-place. **Pending (blocked on M2).** |
+| v1 — published artifact | Checksummed `zero-sail-vinci-v0.iso` + `SHA256SUMS.txt` + provenance | **Blocked** on recorded licensing decisions (Gapps variant, inherited stock Houdini, Apache-2.0 notices for a redistributed image) and on the signing posture inherited from the parallel updater-signing research. Checksums detect corruption, not publisher forgery, until signing lands. |
+
+## Naming and IP note
+
+VinciOS and `vinci` are used here as a descriptive name and internal
+codename, not as branding. They allude to Da Vinci, the Shadow Border's
+navigator in Fate/Grand Order — a character associated with
+Type-Moon/Aniplex. **VinciOS is not affiliated with or endorsed by
+Type-Moon or Aniplex.** No character likeness, artwork or logo is used.
+This is a practical flag for a docs decision, not legal advice; Zero
+Sail's MIT/Apache-2.0 licenses cover the Zero Sail code only, and guest
+images keep their own terms (see [packaging.md](packaging.md)).

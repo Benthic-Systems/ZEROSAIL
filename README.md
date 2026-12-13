@@ -253,6 +253,7 @@ Full evidence, caveats and per-guest narratives:
 | [Architecture](docs/architecture.md) | CLI, supervisor, QEMU/QMP/serial/adb driving, the `DATA=` disk, and run outputs |
 | [Guests](docs/guests.md) | Guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, prep commands |
 | [Image tools](docs/image-tools.md) | `zero-sail image`: inspect/unpack/apply/pack/tree-diff for the Bliss ISO → system.sfs → system.img stack |
+| [VinciOS](docs/vincios.md) | Patched-BlissOS 15.9.2 guest image (codename `vinci`, v0 Proto Border): naming, patch set, build sequence, gates — build automation in progress, boot gates pending |
 | [Snapshots](docs/snapshots.md) | Snapshot capture/restore flags, tag rules, and restore trade-offs |
 | [Results](docs/results.md) | The detailed Phase 4 evidence behind the table above |
 | [Troubleshooting](docs/troubleshooting.md) | Recorded failure signatures: symptom → cause → fix/diagnostic |
