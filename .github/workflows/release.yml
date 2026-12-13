@@ -261,3 +261,21 @@ jobs:
           # --clobber creates the sums file on first publish and replaces
           # it on an overwrite_existing rerun.
           gh release upload "$TAG" SHA256SUMS.txt --clobber
+
+      # Info only, never fails the release: CI holds no signing key.
+      # The maintainer signs SHA256SUMS.txt locally with
+      # tools/release-sign and uploads SHA256SUMS.txt.minisig manually
+      # after this job (see docs/packaging.md §6); this step just makes
+      # a forgotten signature visible in the run log.
+      - name: Report SHA256SUMS.txt.minisig presence (info only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx 'SHA256SUMS.txt.minisig'; then
+            echo "::notice::SHA256SUMS.txt.minisig asset is present for $TAG."
+          else
+            echo "::warning::No SHA256SUMS.txt.minisig asset for $TAG yet; the maintainer signs SHA256SUMS.txt locally (tools/release-sign) and uploads the signature manually - see docs/packaging.md."
+          fi

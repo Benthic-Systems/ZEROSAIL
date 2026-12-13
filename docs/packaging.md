@@ -392,6 +392,52 @@ release source behind a trait, and unit tests inject release JSON, build
 in-memory zip/sums fixtures, and swap fake exes in a temp directory.
 The real exe is never overwritten in tests.
 
+### Release signing (minisign over `SHA256SUMS.txt`)
+
+Checksums detect corruption, not forgery: sums and zip come from the
+same release, so whoever can replace the assets can replace both
+coherently. The updater therefore also verifies a detached Ed25519
+minisign signature — asset `SHA256SUMS.txt.minisig` over the exact
+`SHA256SUMS.txt` bytes — against public keys pinned in the binary
+(`PINNED_PUBLIC_KEYS` in `src/signing.rs`: current key, then reserve
+key), before the sums are trusted. Plain manual zip installs are
+unaffected.
+
+- **Placeholder phase (current code).** Both pins hold the empty-string
+  placeholder sentinel, so the updater reports "not-configured",
+  warns, and proceeds checksum-only exactly as before. Unsigned
+  releases keep working; this phase exists so the verifier can ship
+  and be exercised before any real key exists.
+- **Pinned phase (transition release).** Once the ceremony below has
+  replaced both placeholders with real base64 public keys, verification
+  is fail-closed with no bypass: missing signature (`missing-sig`),
+  malformed/non-verifying signature (`bad-sig`) and signature by an
+  unpinned key (`wrong-key`) all refuse the update before anything is
+  extracted. Honest bootstrap limit: binaries built in the placeholder
+  phase cannot verify the first signed release either — publish that
+  release's hashes/keys out-of-band (§5.4 of the signing research) so
+  manual downloaders can verify it themselves. There is deliberately
+  no `--insecure`/env override in either phase.
+- **Ceremony (maintainer-run, offline; not done by this change — no
+  real keys are generated here).** On a clean, fully updated machine:
+  build `tools/release-sign`, run `keygen` (prompts for a
+  password-manager-generated password; the secret key is stored
+  password-encrypted, 0600 on Unix) and `keygen --reserve` for the
+  second key; back both secret keys up encrypted in two separate
+  places and never commit/share them. Paste the two printed `pin:`
+  base64 values into `PINNED_PUBLIC_KEYS` for the transition release.
+  Per release, after the workflow's sums job publishes
+  `SHA256SUMS.txt`: download that exact file, run
+  `release-sign sign SHA256SUMS.txt` locally (password prompt), and
+  upload the resulting `SHA256SUMS.txt.minisig`
+  (`gh release upload <tag> SHA256SUMS.txt.minisig`). If the sums are
+  ever regenerated, re-sign. Full details:
+  [`tools/release-sign/README.md`](../tools/release-sign/README.md).
+- **CI never signs.** The release workflow holds no key or secret; its
+  final sums job only *reports* whether a `.minisig` asset exists for
+  the tag (info step, never fails the release), because the signature
+  is uploaded manually after the build.
+
 ## See also
 
 - [README Packaging](../README.md#packaging) and
