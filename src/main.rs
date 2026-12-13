@@ -19,6 +19,7 @@ mod host_tools;
 mod image;
 mod input_probe;
 mod launcher;
+mod memsample;
 mod platform;
 mod prep;
 mod probe;
@@ -270,6 +271,23 @@ USAGE:
                              Parse SurfaceFlinger --latency ring captures
                              (target/sf-loop/<prefix>-*.txt, default prefix
                              sf3) into dwell and animation-window FPS stats.
+  zero-sail memsample [--secs S] [--interval S] [--out FILE]
+                              [--addr A] [--adb-port N] [--adb PATH]
+                              [--dumpsys]
+                              Read-only RAM sampler for a running
+                              guest: every --interval seconds for
+                              --secs seconds (defaults 10/300) append
+                              one JSONL line with the host
+                              qemu-system-x86_64 working set/private/
+                              peak (sysinfo) and the guest's
+                              /proc/meminfo, vmstat pswpin/pswpout and
+                              zram mm_stat over adb --out defaults to
+                              target/memsample.jsonl; adb/guest
+                              failures degrade to null fields. Prints
+                              min MemAvailable, max host WS/private/
+                              peak and pswp deltas at exit. Never
+                              boots or touches QEMU; --dumpsys also
+                              captures dumpsys meminfo per tick.
   zero-sail attribute-pcdump <FILE> [--hist MODULE]... [--comm NAME]
                              [--bin N] [--sub-bin N] [--top N]
                              [--min-cum F] [--csv FILE]
@@ -1099,6 +1117,7 @@ fn main() -> ExitCode {
         "watch-boot" => host_tools::watch_boot::run(&args),
         "parse-anim" => host_tools::parse_anim::run(&args),
         "attribute-pcdump" => host_tools::attribute_pcdump::run(&args),
+        "memsample" => memsample::run(&args),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             ExitCode::SUCCESS
@@ -1478,6 +1497,15 @@ mod tests {
         // --check exit codes; `--skip-prerelease` is the opt-out flag.
         assert!(USAGE.contains("zero-sail update [--check] [--skip-prerelease]"));
         assert!(USAGE.contains("exits 0 when up to date, 1 when an update"));
+    }
+
+    #[test]
+    fn usage_lists_memsample() {
+        // The read-only RAM sampler must stay discoverable in `help`
+        // with its JSONL default and bounded-window flags.
+        assert!(USAGE.contains("zero-sail memsample [--secs S] [--interval S]"));
+        assert!(USAGE.contains("target/memsample.jsonl"));
+        assert!(USAGE.contains("--dumpsys"));
     }
 
     #[test]
