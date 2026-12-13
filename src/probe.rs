@@ -5,6 +5,7 @@
 //! hypervisor is present), memory, disks, and which QEMU accelerator to use.
 
 use serde::Serialize;
+use std::path::Path;
 use sysinfo::{Disks, System};
 
 /// One host disk/volume as reported by sysinfo (kind may be enriched on
@@ -430,6 +431,194 @@ pub fn recommended_accel_only() -> String {
     .to_string()
 }
 
+/// QEMU `-audiodev` driver names recognised by `parse_audiodev_help`:
+/// every backend name QEMU builds are known to list (`-audiodev help` /
+/// `-audio help`), across platforms and versions.
+#[allow(dead_code)]
+const KNOWN_AUDIO_BACKENDS: &[&str] = &[
+    "alsa",
+    "coreaudio",
+    "dbus",
+    "dsound",
+    "jack",
+    "none",
+    "oss",
+    "pa",
+    "pipewire",
+    "pulse",
+    "sdl",
+    "sndio",
+    "spice",
+    "wav",
+];
+
+/// Extract the available QEMU audio backend ids from `-audiodev help` /
+/// `-audio help` output, in first-seen order, de-duplicated and lower-cased.
+///
+/// Handles the known listing shapes:
+/// - bare one-id-per-line lists (current QEMU `-audiodev help`):
+///   `none`, `dsound`, `sdl`, ...
+/// - a header line plus indented ids (legacy `-audio help`):
+///   `Available audio drivers:` followed by indented ids;
+/// - header lines carrying an inline comma/space list after the colon
+///   (`Available backends: none, dsound, pa`), and `name: description`
+///   label lines.
+///
+/// Strictness is deliberate: a line is accepted only when every token on
+/// it (after any header colon) is a known QEMU backend id, or when its
+/// pre-colon label is one. Header/noise/prose lines therefore yield
+/// nothing, and empty, garbage, or unrecognised-format input returns an
+/// empty vec — the caller then falls back to the static per-OS default
+/// (see `pick_audio_backend`). Pure — unit-tested.
+#[allow(dead_code)]
+pub fn parse_audiodev_help(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_start_matches(['-', '*', '•']).trim();
+        if line.is_empty() {
+            continue;
+        }
+        // Split an optional "header:" prefix or "name: description" label.
+        let candidate: &str = match line.find(':') {
+            Some(idx) => {
+                let label = line[..idx].trim().to_ascii_lowercase();
+                if KNOWN_AUDIO_BACKENDS.contains(&label.as_str()) {
+                    if !out.contains(&label) {
+                        out.push(label);
+                    }
+                    continue;
+                }
+                line[idx + 1..].trim()
+            }
+            None => line,
+        };
+        if candidate.is_empty() {
+            continue;
+        }
+        let mut tokens: Vec<String> = Vec::new();
+        for raw in candidate.split(|c: char| c.is_whitespace() || c == ',') {
+            let tok = raw
+                .trim_matches(|c| matches!(c, ',' | ';' | '.' | ':'))
+                .to_ascii_lowercase();
+            if !tok.is_empty() {
+                tokens.push(tok);
+            }
+        }
+        if !tokens.is_empty()
+            && tokens
+                .iter()
+                .all(|t| KNOWN_AUDIO_BACKENDS.contains(&t.as_str()))
+        {
+            for tok in tokens {
+                if !out.contains(&tok) {
+                    out.push(tok);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fallback chain for `pick_audio_backend` when the preferred (static
+/// per-OS) backend is not in the probed list, in priority order:
+/// `dsound` (Windows native), `pa` then `pulse` (the same PulseAudio
+/// server under either name a build may list), `coreaudio` (macOS
+/// native), `alsa` (Linux direct), `pipewire` (Linux native), and
+/// finally `sdl` (cross-platform, but only a last real resort: it
+/// needs an SDL built into the QEMU build). Backends outside this
+/// chain (`wav`, `jack`, `spice`, `oss`, ...) are parsed faithfully
+/// but are never chosen as an automatic default — e.g. `wav` writes
+/// to a file instead of playing to the host.
+#[allow(dead_code)]
+const AUDIO_BACKEND_FALLBACK_CHAIN: &[&str] = &[
+    "dsound",
+    "pa",
+    "pulse",
+    "coreaudio",
+    "alsa",
+    "pipewire",
+    "sdl",
+];
+
+/// Pick the QEMU `-audiodev` backend to use, given the probed available
+/// backends (`parse_audiodev_help` output) and the preferred static
+/// per-OS default (e.g. `platform::default_audio_backend()`).
+///
+/// Resolution order:
+/// 1. `preferred`, if it names a real backend present in `available`;
+/// 2. the first entry of `AUDIO_BACKEND_FALLBACK_CHAIN` present in
+///    `available`;
+/// 3. `"none"` — the last resort: QEMU always provides the silent
+///    `none` backend, so the guest still boots (muted) rather than
+///    failing to start on an unknown backend name.
+///
+/// Special cases, by design:
+/// - Empty `available` (probe failed or help format unrecognised)
+///   preserves pre-detection behaviour: `preferred` is returned
+///   unchanged, so a failed probe can never regress the verified
+///   static defaults. An empty `preferred` with empty `available`
+///   yields `"none"`.
+/// - `preferred == "none"` is treated as the static placeholder for
+///   unsupported OSes, not as an explicit mute request: a real
+///   backend from step 2 beats it. (An explicit user
+///   `--audio-backend none` is expected to bypass this selector
+///   entirely in the supervisor wiring.)
+///
+/// Pure — unit-tested.
+#[allow(dead_code)]
+pub fn pick_audio_backend(available: &[String], preferred: &str) -> String {
+    let preferred_norm = preferred.trim().to_ascii_lowercase();
+    let find_present = |name: &str| {
+        available
+            .iter()
+            .find(|a| a.trim().eq_ignore_ascii_case(name))
+    };
+    if !preferred_norm.is_empty()
+        && preferred_norm != "none"
+        && find_present(&preferred_norm).is_some()
+    {
+        return preferred_norm;
+    }
+    if available.is_empty() {
+        return if preferred_norm.is_empty() {
+            "none".to_string()
+        } else {
+            preferred_norm
+        };
+    }
+    for candidate in AUDIO_BACKEND_FALLBACK_CHAIN {
+        if find_present(candidate).is_some() {
+            return (*candidate).to_string();
+        }
+    }
+    "none".to_string()
+}
+
+/// Run `<qemu> -audiodev help` and parse the available backends with
+/// `parse_audiodev_help`. Bounded by a 10 s timeout (the bound
+/// `enrich_disk_kinds` uses in this module) via
+/// `supervisor::run_with_timeout_split`; stdout and stderr are both
+/// parsed because builds differ in which stream help goes to, and the
+/// exit status is ignored because the strict line parser — not the
+/// status — decides what is usable. Any spawn failure, timeout, or
+/// unrecognised output yields an empty vec, which `pick_audio_backend`
+/// maps back to the static per-OS preferred backend.
+///
+/// Not yet wired into the supervisor (deferred until the parallel
+/// supervisor lane merges); the parser/selector are the tested core
+/// and wiring is then a one-line call.
+#[allow(dead_code)]
+pub fn probe_audio_backends(qemu: &Path) -> Vec<String> {
+    let mut cmd = std::process::Command::new(qemu);
+    cmd.arg("-audiodev").arg("help");
+    let Some((_status, stdout, stderr)) =
+        crate::supervisor::run_with_timeout_split(&mut cmd, std::time::Duration::from_secs(10))
+    else {
+        return Vec::new();
+    };
+    parse_audiodev_help(&format!("{stdout}\n{stderr}"))
+}
+
 /// Collect the full probe report: sysinfo OS/CPU/memory/disks, direct
 /// CPUID virtualization bits, the hypervisor-present inference, Windows
 /// disk-kind enrichment, disk ranking (SSD, then HDD, then unknown;
@@ -591,8 +780,8 @@ pub fn print_human(r: &ProbeReport) {
 #[cfg(test)]
 mod tests {
     use super::{
-        drive_letter_from_mount, has_hardware_virt, parse_seek_penalty, parse_volume_disk_extents,
-        recommend_accel, unanimous_kind,
+        drive_letter_from_mount, has_hardware_virt, parse_audiodev_help, parse_seek_penalty,
+        parse_volume_disk_extents, pick_audio_backend, recommend_accel, unanimous_kind,
     };
 
     #[test]
@@ -713,5 +902,148 @@ mod tests {
         assert_eq!(unanimous_kind(&[Some("SSD"), Some("HDD")]), None);
         assert_eq!(unanimous_kind(&[Some("SSD"), None]), None);
         assert_eq!(unanimous_kind(&[None]), None);
+    }
+
+    #[test]
+    fn audiodev_help_windows_dsound_list() {
+        // Real QEMU 11.1.0 (reference Windows build) `-audiodev help` and
+        // `-audio help` output: header line, then one bare id per line.
+        let text = "Available audio drivers:\nnone\ndbus\ndsound\njack\nsdl\nspice\nwav\n";
+        assert_eq!(
+            parse_audiodev_help(text),
+            vec!["none", "dbus", "dsound", "jack", "sdl", "spice", "wav"]
+        );
+        // CRLF line endings parse identically.
+        assert_eq!(
+            parse_audiodev_help("Available audio drivers:\r\nnone\r\ndsound\r\n"),
+            vec!["none", "dsound"]
+        );
+    }
+
+    #[test]
+    fn audiodev_help_linux_pa_alsa_list() {
+        // Legacy `-audio help` shape: header plus indented ids.
+        let text = "Available audio drivers:\n        pa\n        alsa\n        sdl\n        none\n        oss\n        spice\n        wav\n        pipewire\n";
+        assert_eq!(
+            parse_audiodev_help(text),
+            vec!["pa", "alsa", "sdl", "none", "oss", "spice", "wav", "pipewire"]
+        );
+        // Inline comma list after a header colon.
+        assert_eq!(
+            parse_audiodev_help("Available backends: none, dsound, pa\n"),
+            vec!["none", "dsound", "pa"]
+        );
+        // "name: description" label lines.
+        assert_eq!(
+            parse_audiodev_help("dsound: DirectSound\npa: PulseAudio\n"),
+            vec!["dsound", "pa"]
+        );
+        // Case-insensitive matching, canonical lower-case, de-duplicated,
+        // first-seen order kept.
+        assert_eq!(
+            parse_audiodev_help("DSOUND\nPa\nsdl\ndsound\n"),
+            vec!["dsound", "pa", "sdl"]
+        );
+    }
+
+    #[test]
+    fn audiodev_help_macos_coreaudio_list() {
+        let text = "Available audio drivers:\ncoreaudio\nnone\nsdl\n";
+        assert_eq!(parse_audiodev_help(text), vec!["coreaudio", "none", "sdl"]);
+        // Bare list with no header at all.
+        assert_eq!(
+            parse_audiodev_help("coreaudio\nnone\n"),
+            vec!["coreaudio", "none"]
+        );
+    }
+
+    #[test]
+    fn audiodev_help_empty_and_garbage() {
+        // Unknown/empty format -> empty vec (caller falls back).
+        assert_eq!(parse_audiodev_help(""), Vec::<String>::new());
+        assert_eq!(parse_audiodev_help("   \n\n\t\n"), Vec::<String>::new());
+        assert_eq!(
+            parse_audiodev_help("Available audio drivers:\n"),
+            Vec::<String>::new()
+        );
+        // Error prose and near-miss tokens are noise, not listings.
+        assert_eq!(
+            parse_audiodev_help(
+                "qemu-system-x86_64: -audiodev foo: Audiodev 'foo' is not available\n"
+            ),
+            Vec::<String>::new()
+        );
+        // A known id as a word inside prose must not false-positive.
+        assert_eq!(
+            parse_audiodev_help("the pa backend is available somewhere\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            parse_audiodev_help("foo\nbar\nrequested-hypervisor\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn pick_audio_backend_prefers_preferred_then_real_fallback() {
+        let win = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Preferred present wins outright.
+        assert_eq!(
+            pick_audio_backend(&win(&["none", "dsound", "sdl"]), "dsound"),
+            "dsound"
+        );
+        assert_eq!(
+            pick_audio_backend(&win(&["coreaudio", "none"]), "coreaudio"),
+            "coreaudio"
+        );
+        // Preferred missing -> first chain entry present, never "none"
+        // while a real backend exists.
+        assert_eq!(
+            pick_audio_backend(&win(&["pa", "alsa", "none"]), "dsound"),
+            "pa"
+        );
+        assert_eq!(
+            pick_audio_backend(&win(&["sdl", "alsa", "none"]), "dsound"),
+            "alsa"
+        );
+        assert_eq!(
+            pick_audio_backend(&win(&["pipewire", "sdl", "none"]), "pa"),
+            "pipewire"
+        );
+        assert_eq!(
+            pick_audio_backend(&win(&["sdl", "none"]), "coreaudio"),
+            "sdl"
+        );
+        // Chain order, not list order: pa beats alsa even listed second.
+        assert_eq!(pick_audio_backend(&win(&["alsa", "pa"]), "dsound"), "pa");
+        // pulse-printed builds still resolve via the pa alias entry.
+        assert_eq!(pick_audio_backend(&win(&["pulse", "none"]), "pa"), "pulse");
+        // Preferred matching is case-insensitive and returns canonical case.
+        assert_eq!(pick_audio_backend(&win(&["pa"]), "PA"), "pa");
+    }
+
+    #[test]
+    fn pick_audio_backend_none_last_resort_and_empty_available() {
+        let win = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // none-only list.
+        assert_eq!(pick_audio_backend(&win(&["none"]), "dsound"), "none");
+        assert_eq!(pick_audio_backend(&win(&["none"]), "pa"), "none");
+        // Known backends outside the fallback chain are not defaults:
+        // a wav/jack-only build still gets the safe silent backend.
+        assert_eq!(pick_audio_backend(&win(&["wav", "jack"]), "dsound"), "none");
+        // "none" as preferred is the unsupported-OS placeholder: a real
+        // backend beats it ("none" is last resort, not a preference).
+        assert_eq!(
+            pick_audio_backend(&win(&["dsound", "none"]), "none"),
+            "dsound"
+        );
+        assert_eq!(pick_audio_backend(&win(&["none"]), "none"), "none");
+        // Empty available (probe failure / unknown format) preserves the
+        // static preferred default; empty preferred degrades to "none".
+        assert_eq!(pick_audio_backend(&[], "dsound"), "dsound");
+        assert_eq!(pick_audio_backend(&[], "none"), "none");
+        assert_eq!(pick_audio_backend(&[], ""), "none");
+        // Empty preferred with a real backend available still picks it.
+        assert_eq!(pick_audio_backend(&win(&["alsa", "none"]), ""), "alsa");
     }
 }
