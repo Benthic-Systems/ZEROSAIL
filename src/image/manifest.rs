@@ -167,6 +167,66 @@ pub(crate) fn manifest_to_string(entries: &[TreeEntry]) -> String {
     out
 }
 
+/// Validate a manifest `host` value before it is joined onto a tree
+/// directory. Writers emit `/`-joined [`encode_component`] outputs, so a
+/// legitimate host is a relative path with no literal `\`, no leading
+/// `/`, no drive prefix, and no empty/`.`/`..` component; the root entry
+/// (`is_root`) is exactly the empty host. Anything else could escape the
+/// tree when joined (e.g. `../../etc`, `/abs`, `C:/x`, `a/../b`).
+pub(crate) fn validate_host_rel(host: &str, is_root: bool) -> Result<(), String> {
+    if is_root {
+        if host.is_empty() {
+            return Ok(());
+        }
+        return Err(format!(
+            "root manifest entry must have an empty host, got {host:?}"
+        ));
+    }
+    if host.is_empty() {
+        return Err("non-root manifest entry has an empty host".to_string());
+    }
+    if host.contains('\\') {
+        return Err(format!("manifest host {host:?} contains a backslash"));
+    }
+    if host.starts_with('/') {
+        return Err(format!("manifest host {host:?} is absolute (leading '/')"));
+    }
+    if host.chars().any(|c| (c as u32) < 0x20 || c == '\u{7f}') {
+        return Err(format!(
+            "manifest host {host:?} contains a control character"
+        ));
+    }
+    for comp in host.split('/') {
+        if comp.is_empty() || comp == "." || comp == ".." {
+            return Err(format!(
+                "manifest host {host:?} has an empty or dot component"
+            ));
+        }
+        let b = comp.as_bytes();
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            return Err(format!(
+                "manifest host {host:?} has a drive prefix in component {comp:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Join a validated manifest `host` onto `tree` component by component.
+/// The host is used verbatim (never re-encoded): legit hosts are already
+/// encoded names, and re-encoding would corrupt them. An empty host
+/// (the root entry) joins to `tree` itself.
+pub(crate) fn checked_tree_join(tree: &Path, host: &str) -> Result<PathBuf, String> {
+    validate_host_rel(host, host.is_empty())?;
+    let mut out = tree.to_path_buf();
+    if !host.is_empty() {
+        for comp in host.split('/') {
+            out.push(comp);
+        }
+    }
+    Ok(out)
+}
+
 /// Parse a manifest written by [`manifest_to_string`]. Blank lines and
 /// `#` comments are skipped; a malformed data line is an error (a
 /// silently dropped entry would corrupt the rebuild).
@@ -192,9 +252,13 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Vec<TreeEntry>, String> {
             s.parse::<u32>()
                 .map_err(|e| format!("manifest line {}: bad {what} {s:?}: {e}", n + 1))
         };
+        let path = unescape(cols[0]);
+        let host = unescape(cols[1]);
+        validate_host_rel(&host, path.is_empty())
+            .map_err(|e| format!("manifest line {}: {e}", n + 1))?;
         out.push(TreeEntry {
-            path: unescape(cols[0]),
-            host: unescape(cols[1]),
+            path,
+            host,
             kind,
             mode,
             uid: parse_u32(cols[4], "uid")?,
@@ -489,5 +553,80 @@ mod tests {
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0].contains("differs: b"), "{d:?}");
         assert!(d[1].contains("only in B: c"), "{d:?}");
+    }
+
+    fn manifest_line(path: &str, host: &str) -> String {
+        format!("{path}\t{host}\tfile\t100644\t0\t0\t0\t1\t-\n")
+    }
+
+    #[test]
+    fn parse_manifest_rejects_escaping_hosts() {
+        for host in [
+            "../../etc/passwd",
+            "../x",
+            "/abs",
+            "C:/x",
+            "C:x",
+            r"a\b",
+            "a/../b",
+            "a//b",
+            "a/./b",
+            "a/",
+            ".",
+            "..",
+        ] {
+            let text = format!("{MANIFEST_HEADER}\n{}", manifest_line("x", &escape(host)));
+            let err = parse_manifest(&text).unwrap_err();
+            assert!(err.contains("manifest line 2"), "{host:?}: {err}");
+        }
+        // Raw escape of a backslash in the TSV column decodes to one too.
+        let text = manifest_line("x", r"a\\b");
+        assert!(parse_manifest(&text).is_err());
+    }
+
+    #[test]
+    fn parse_manifest_root_host_iff_empty_path() {
+        // Root entry: empty path with empty host is accepted.
+        let text = manifest_line("", "");
+        let entries = parse_manifest(&text).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].host, "");
+        // Root with a host, and non-root with an empty host, are rejected.
+        assert!(parse_manifest(&manifest_line("", "bin")).is_err());
+        assert!(parse_manifest(&manifest_line("bin", "")).is_err());
+        // Legit writer output (encoded components) is accepted verbatim.
+        let text = format!(
+            "{MANIFEST_HEADER}\n{}{}",
+            manifest_line("", ""),
+            manifest_line("lib/odd:name", "lib/odd%3Aname")
+        );
+        let entries = parse_manifest(&text).unwrap();
+        assert_eq!(entries[1].host, "lib/odd%3Aname");
+    }
+
+    #[test]
+    fn checked_tree_join_stays_inside_tree_without_reencoding() {
+        let tree = Path::new("tree");
+        assert_eq!(checked_tree_join(tree, "").unwrap(), tree);
+        assert_eq!(
+            checked_tree_join(tree, "a/b").unwrap(),
+            tree.join("a").join("b")
+        );
+        // Encoded names pass through untouched (no double encoding).
+        assert_eq!(
+            checked_tree_join(tree, "lib/odd%3Aname").unwrap(),
+            tree.join("lib").join("odd%3Aname")
+        );
+        for host in [
+            "../x",
+            "../../etc",
+            "/abs",
+            "C:/x",
+            "a/../b",
+            "a//b",
+            r"a\b",
+        ] {
+            assert!(checked_tree_join(tree, host).is_err(), "{host:?}");
+        }
     }
 }

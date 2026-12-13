@@ -27,8 +27,8 @@ use std::process::{Command, ExitCode};
 
 use ext4::{Ext4Info, Ext4Reader};
 use manifest::{
-    default_manifest_path, diff_manifests, encode_component, load_manifest, long_path,
-    manifest_to_string, EntryKind, TreeEntry,
+    checked_tree_join, default_manifest_path, diff_manifests, encode_component, load_manifest,
+    long_path, manifest_to_string, EntryKind, TreeEntry,
 };
 
 const USAGE: &str = "\
@@ -690,7 +690,8 @@ fn build_ext4(
                         continue;
                     }
                 }
-                let host = tree.join(e.host.replace('/', std::path::MAIN_SEPARATOR_STR));
+                let host =
+                    checked_tree_join(tree, &e.host).map_err(|err| format!("{}: {err}", e.path))?;
                 let mut f = File::open(long_path(&host))
                     .map_err(|err| format!("cannot open {}: {err}", host.display()))?;
                 let len = f

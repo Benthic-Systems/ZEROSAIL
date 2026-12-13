@@ -10,6 +10,7 @@
 //! zero-sail boot path passes `-kernel`/`-initrd` to QEMU and only needs
 //! the ISO as a container for `system.sfs`.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,12 @@ pub(crate) const ISO_SECTOR: u64 = 2048;
 const PVD_SECTOR: u64 = 16;
 /// Sanity cap for a directory extent read into memory.
 const MAX_DIR_BYTES: u64 = 64 * 1024 * 1024;
+/// Cap on entries visited by one `walk` (mirrors the ext4 unpack cap's
+/// spirit). Together with the visited-extent set this bounds a walk
+/// with `max_depth == usize::MAX` (`--depth 0`): a directory cycle
+/// errors on the repeat extent, and a fan-out of distinct directories
+/// errors once the entry budget is exhausted.
+const MAX_WALK_ENTRIES: u64 = 5_000_000;
 
 // ---------------------------------------------------------------------
 // Reader
@@ -311,29 +318,55 @@ impl IsoReader {
     /// Depth-first walk (directories included). `path` starts with `/`.
     /// `max_depth` of 0 means only the root's children are visited at
     /// depth 1... a value of `usize::MAX` walks everything.
+    ///
+    /// Iterative (explicit stack, children pushed in reverse so visit
+    /// order is the old recursive DFS order), bounded independently of
+    /// `max_depth`: each directory extent is expanded at most once
+    /// (a repeat is a cycle and errors), and at most
+    /// [`MAX_WALK_ENTRIES`] entries are visited.
     pub(crate) fn walk(
         &mut self,
         max_depth: usize,
         f: &mut dyn FnMut(&str, &IsoEntry) -> Result<(), String>,
     ) -> Result<(), String> {
-        let root = self.root.clone();
-        self.walk_dir(&root, "", 1, max_depth, f)
-    }
-
-    fn walk_dir(
-        &mut self,
-        dir: &IsoEntry,
-        prefix: &str,
-        depth: usize,
-        max_depth: usize,
-        f: &mut dyn FnMut(&str, &IsoEntry) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let entries = self.read_dir(dir)?;
-        for e in entries {
-            let path = format!("{prefix}/{}", e.name);
-            f(&path, &e)?;
-            if e.is_dir && depth < max_depth {
-                self.walk_dir(&e, &path, depth + 1, max_depth, f)?;
+        enum Task {
+            /// Expand a directory: read it and queue its entries at
+            /// `child_depth` (root expansion queues depth 1).
+            Expand(IsoEntry, String, usize),
+            /// Visit one entry at `depth` (callback, then maybe expand).
+            Visit(IsoEntry, String, usize),
+        }
+        let mut visited: HashSet<u64> = HashSet::new();
+        visited.insert(self.root.extent);
+        let mut stack = vec![Task::Expand(self.root.clone(), String::new(), 1)];
+        let mut seen: u64 = 0;
+        while let Some(task) = stack.pop() {
+            match task {
+                Task::Expand(dir, prefix, child_depth) => {
+                    let entries = self.read_dir(&dir)?;
+                    for e in entries.into_iter().rev() {
+                        let path = format!("{prefix}/{}", e.name);
+                        stack.push(Task::Visit(e, path, child_depth));
+                    }
+                }
+                Task::Visit(e, path, depth) => {
+                    seen += 1;
+                    if seen > MAX_WALK_ENTRIES {
+                        return Err(format!(
+                            "ISO walk entry budget exceeded ({MAX_WALK_ENTRIES} entries)"
+                        ));
+                    }
+                    f(&path, &e)?;
+                    if e.is_dir && depth < max_depth {
+                        if !visited.insert(e.extent) {
+                            return Err(format!(
+                                "ISO directory cycle: extent {} ({path}) already visited",
+                                e.extent
+                            ));
+                        }
+                        stack.push(Task::Expand(e, path, depth + 1));
+                    }
+                }
             }
         }
         Ok(())
@@ -430,7 +463,7 @@ fn build_root_dir(root_extent: u32, root_size: u32, files: &[(String, u32, u32)]
     let push = |rec: Vec<u8>, data: &mut Vec<u8>| {
         if (data.len() % ISO_SECTOR as usize) + rec.len() > ISO_SECTOR as usize {
             let pad = ISO_SECTOR as usize - data.len() % ISO_SECTOR as usize;
-            data.extend(std::iter::repeat(0).take(pad));
+            data.extend(std::iter::repeat_n(0, pad));
         }
         data.extend_from_slice(&rec);
     };
@@ -769,6 +802,62 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("4 GiB cap"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn walk_dir_cycle_to_root_errors_instead_of_hanging() {
+        let dir = scratch("cycle");
+        let iso = dir.join("c.iso");
+        let files = vec![
+            IsoFile {
+                name: "a".into(),
+                source: IsoSource::Bytes(b"hello".to_vec()),
+            },
+            IsoFile {
+                name: "b".into(),
+                source: IsoSource::Bytes(b"world".to_vec()),
+            },
+        ];
+        write_iso(&iso, "CYCLE", &files).unwrap();
+        // Patch file A's root record into a directory pointing at the
+        // root extent (sector 20, as written by write_iso): descending
+        // into it would revisit the root forever without a visited set.
+        let mut bytes = std::fs::read(&iso).unwrap();
+        let base = (20 * ISO_SECTOR) as usize;
+        let mut off = base;
+        let mut patched = false;
+        while off < base + ISO_SECTOR as usize {
+            let len = bytes[off] as usize;
+            if len == 0 {
+                break;
+            }
+            let name_len = bytes[off + 32] as usize;
+            let name = bytes[off + 33..off + 33 + name_len].to_vec();
+            if name == b"A.;1" {
+                bytes[off + 25] |= 0x02; // directory flag
+                bytes[off + 2..off + 6].copy_from_slice(&20u32.to_le_bytes());
+                bytes[off + 6..off + 10].copy_from_slice(&20u32.to_be_bytes());
+                patched = true;
+            }
+            off += len;
+        }
+        assert!(patched);
+        let cyc = dir.join("c2.iso");
+        std::fs::write(&cyc, &bytes).unwrap();
+
+        let mut r = IsoReader::open(&cyc).unwrap();
+        // At depth 1 the cyclic directory is never expanded: no error.
+        let mut seen = Vec::new();
+        r.walk(1, &mut |p, _e| {
+            seen.push(p.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        // Unbounded depth (--depth 0 -> usize::MAX) must error, not hang.
+        let err = r.walk(usize::MAX, &mut |_p, _e| Ok(())).unwrap_err();
+        assert!(err.contains("cycle"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

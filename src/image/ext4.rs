@@ -29,13 +29,46 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::manifest::{long_path, unique_host_names, EntryKind, TreeEntry};
+use super::manifest::{checked_tree_join, long_path, unique_host_names, EntryKind, TreeEntry};
 
 const EXT4_MAGIC: u16 = 0xEF53;
 const ROOT_INO: u32 = 2;
 const EXTENTS_FL: u32 = 0x80000;
 const MAX_EXTENT_DEPTH: u16 = 5;
 const MAX_ENTRIES: u64 = 5_000_000;
+/// Cap on extent-tree / indirect blocks visited for one inode (one
+/// `extents()` call). A legit tree needs far fewer (each node covers
+/// dozens-to-hundreds of extents/block pointers); the cap only bounds
+/// work on a malformed image whose nodes form a long distinct chain.
+const MAX_EXTENT_NODES: usize = 100_000;
+
+/// Per-`extents()` traversal budget: every extent-tree child block and
+/// every indirect pointer block is recorded before it is read, so a
+/// block pointing at itself (or at an ancestor) errors instead of
+/// recursing forever, and a long chain of distinct blocks errors once
+/// the node cap is exceeded.
+#[derive(Default)]
+struct ExtentBudget {
+    visited: HashSet<u64>,
+    nodes: usize,
+}
+
+impl ExtentBudget {
+    fn visit(&mut self, block: u64) -> Result<(), String> {
+        if !self.visited.insert(block) {
+            return Err(format!(
+                "extent/indirect block {block} visited twice (cycle in block map)"
+            ));
+        }
+        self.nodes += 1;
+        if self.nodes > MAX_EXTENT_NODES {
+            return Err(format!(
+                "extent/indirect block budget exceeded ({MAX_EXTENT_NODES} nodes for one inode)"
+            ));
+        }
+        Ok(())
+    }
+}
 
 fn le16(b: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([b[off], b[off + 1]])
@@ -465,7 +498,18 @@ impl Ext4Reader {
 
     // -- extent / block maps -------------------------------------------
 
-    fn extent_node(&mut self, node: &[u8], out: &mut Vec<Extent>) -> Result<(), String> {
+    fn extent_node(
+        &mut self,
+        node: &[u8],
+        out: &mut Vec<Extent>,
+        budget: &mut ExtentBudget,
+        depth_seen: u16,
+    ) -> Result<(), String> {
+        if depth_seen > MAX_EXTENT_DEPTH {
+            return Err(format!(
+                "extent tree traversal depth {depth_seen} exceeds {MAX_EXTENT_DEPTH}"
+            ));
+        }
         if node.len() < 12 {
             return Err("extent node shorter than 12 bytes".to_string());
         }
@@ -511,15 +555,21 @@ impl Ext4Reader {
             for i in 0..entries {
                 let e = &node[12 + i * 12..];
                 let child = ((le16(e, 8) as u64) << 32) | le32(e, 4) as u64;
+                budget.visit(child)?;
                 let mut buf = vec![0u8; self.block_size() as usize];
                 self.read_at(child * self.block_size(), &mut buf)?;
-                self.extent_node(&buf, out)?;
+                self.extent_node(&buf, out, budget, depth_seen + 1)?;
             }
         }
         Ok(())
     }
 
-    fn legacy_extents(&mut self, inode: &Ext4Inode, out: &mut Vec<Extent>) -> Result<(), String> {
+    fn legacy_extents(
+        &mut self,
+        inode: &Ext4Inode,
+        out: &mut Vec<Extent>,
+        budget: &mut ExtentBudget,
+    ) -> Result<(), String> {
         let mut ptrs = [0u32; 15];
         for (i, p) in ptrs.iter_mut().enumerate() {
             *p = le32(&inode.block, i * 4);
@@ -538,7 +588,7 @@ impl Ext4Reader {
         let mut base = 12u64;
         for (idx, level) in [(12usize, 1u8), (13, 2), (14, 3)] {
             if ptrs[idx] != 0 {
-                self.walk_indirect(ptrs[idx], level, base, per_block, out)?;
+                self.walk_indirect(ptrs[idx], level, base, per_block, out, budget)?;
             }
             base += per_block.pow(level as u32);
         }
@@ -552,10 +602,12 @@ impl Ext4Reader {
         base: u64,
         per_block: u64,
         out: &mut Vec<Extent>,
+        budget: &mut ExtentBudget,
     ) -> Result<(), String> {
         if block == 0 {
             return Ok(());
         }
+        budget.visit(block as u64)?;
         let mut buf = vec![0u8; self.block_size() as usize];
         self.read_at(block as u64 * self.block_size(), &mut buf)?;
         for i in 0..per_block {
@@ -572,7 +624,7 @@ impl Ext4Reader {
                 });
             } else {
                 let child_base = base + i * per_block.pow(level as u32 - 1);
-                self.walk_indirect(p, level - 1, child_base, per_block, out)?;
+                self.walk_indirect(p, level - 1, child_base, per_block, out, budget)?;
             }
         }
         Ok(())
@@ -580,10 +632,11 @@ impl Ext4Reader {
 
     fn extents(&mut self, inode: &Ext4Inode) -> Result<Vec<Extent>, String> {
         let mut out = Vec::new();
+        let mut budget = ExtentBudget::default();
         if inode.flags & EXTENTS_FL != 0 {
-            self.extent_node(&inode.block, &mut out)?;
+            self.extent_node(&inode.block, &mut out, &mut budget, 0)?;
         } else {
-            self.legacy_extents(inode, &mut out)?;
+            self.legacy_extents(inode, &mut out, &mut budget)?;
         }
         out.sort_by_key(|e| e.logical);
         Ok(out)
@@ -940,7 +993,13 @@ impl Ext4Reader {
                 plans.push((e.clone(), Plan::Unsupported("special file".into())));
                 continue;
             }
-            let host = tree.join(e.host.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let host = match checked_tree_join(tree, &e.host) {
+                Ok(h) => h,
+                Err(err) => {
+                    plans.push((e.clone(), Plan::Unsupported(err)));
+                    continue;
+                }
+            };
             // symlink_metadata, not metadata: on Unix the extracted symlink is
             // a real link and metadata() would report the target's size.
             let new_size = match fs::symlink_metadata(long_path(&host)) {
@@ -1064,7 +1123,8 @@ impl Ext4Reader {
                     fast_symlink,
                 } => {
                     let inode = self.read_inode(ino)?;
-                    let host = tree.join(e.host.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    let host = checked_tree_join(tree, &e.host)
+                        .map_err(|err| format!("{}: {err}", e.path))?;
                     if fast_symlink {
                         let target = read_host_entry(&host)?;
                         // The tree can change between pass 1 and pass 2:
@@ -1383,4 +1443,156 @@ pub(crate) struct InPlaceStats {
     pub metadata_updated: u64,
     pub unsupported: u64,
     pub bytes_written: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, SeekFrom, Write};
+    use std::path::PathBuf;
+
+    const BS: u64 = 1024;
+
+    fn index_node(child: u64, depth: u16) -> Vec<u8> {
+        let mut buf = vec![0u8; BS as usize];
+        put16(&mut buf, 0, 0xF30A);
+        put16(&mut buf, 2, 1); // entries
+        put16(&mut buf, 4, 84); // max for a 1 KiB block
+        put16(&mut buf, 6, depth);
+        put32(&mut buf, 12 + 4, child as u32); // leaf lo
+        put16(&mut buf, 12 + 8, (child >> 32) as u16); // leaf hi
+        buf
+    }
+
+    fn root_node(child: u64) -> [u8; 60] {
+        let mut buf = [0u8; 60];
+        put16(&mut buf, 0, 0xF30A);
+        put16(&mut buf, 2, 1);
+        put16(&mut buf, 4, 4); // max entries in i_block
+        put16(&mut buf, 6, 1);
+        put32(&mut buf, 12 + 4, child as u32);
+        put16(&mut buf, 12 + 8, (child >> 32) as u16);
+        buf
+    }
+
+    fn scratch_reader(tag: &str, blocks: &[(u64, &[u8])]) -> (Ext4Reader, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "zero-sail-ext4-test-{}-{tag}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("img.ext4");
+        let mut f = File::create(&path).unwrap();
+        f.set_len(64 * BS).unwrap();
+        for (blk, data) in blocks {
+            f.seek(SeekFrom::Start(blk * BS)).unwrap();
+            f.write_all(data).unwrap();
+        }
+        drop(f);
+        let file = File::open(&path).unwrap();
+        let info = Ext4Info {
+            block_size: BS as u32,
+            inodes_count: 100,
+            blocks_count: 64,
+            free_blocks: 0,
+            free_inodes: 0,
+            inodes_per_group: 100,
+            blocks_per_group: 64,
+            inode_size: 256,
+            desc_size: 32,
+            first_data_block: 0,
+            feature_compat: 0,
+            feature_incompat: 0,
+            feature_ro_compat: 0,
+            uuid: [0u8; 16],
+            volume_name: String::new(),
+            mkfs_time: 0,
+            has_journal: false,
+            has_metadata_csum: false,
+            has_64bit: false,
+        };
+        (
+            Ext4Reader {
+                file,
+                info,
+                gdt_off: 0,
+                filetype: false,
+                inode_table_cache: HashMap::new(),
+                csum_seed: None,
+            },
+            dir,
+        )
+    }
+
+    #[test]
+    fn self_pointing_extent_child_errors_instead_of_hanging() {
+        // Block 10 is an index node (depth 1 <= MAX) pointing at itself.
+        let node = index_node(10, 1);
+        let (mut r, dir) = scratch_reader("selfptr", &[(10, &node[..])]);
+        let mut out = Vec::new();
+        let mut budget = ExtentBudget::default();
+        let err = r
+            .extent_node(&root_node(10), &mut out, &mut budget, 0)
+            .unwrap_err();
+        assert!(err.contains("visited twice"), "{err}");
+        drop(r);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extent_chain_deeper_than_max_errors_even_if_headers_lie() {
+        // Distinct blocks 10..15, each claiming depth 1, chained in a
+        // line: traversal depth (not the header claim) must bound it.
+        let blocks: Vec<(u64, Vec<u8>)> = (10..=15u64).map(|b| (b, index_node(b + 1, 1))).collect();
+        let refs: Vec<(u64, &[u8])> = blocks.iter().map(|(b, d)| (*b, &d[..])).collect();
+        let (mut r, dir) = scratch_reader("deepchain", &refs);
+        let mut out = Vec::new();
+        let mut budget = ExtentBudget::default();
+        let err = r
+            .extent_node(&root_node(10), &mut out, &mut budget, 0)
+            .unwrap_err();
+        assert!(err.contains("traversal depth"), "{err}");
+        drop(r);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn legit_extent_leaf_still_reads() {
+        let mut leaf = vec![0u8; BS as usize];
+        put16(&mut leaf, 0, 0xF30A);
+        put16(&mut leaf, 2, 1);
+        put16(&mut leaf, 4, 84);
+        put16(&mut leaf, 6, 0); // leaf
+        put32(&mut leaf, 12, 0); // logical block
+        put16(&mut leaf, 12 + 4, 1); // len
+        put32(&mut leaf, 12 + 8, 99); // phys lo
+        let (mut r, dir) = scratch_reader("leaf", &[(10, &leaf[..])]);
+        let mut out = Vec::new();
+        let mut budget = ExtentBudget::default();
+        r.extent_node(&root_node(10), &mut out, &mut budget, 0)
+            .unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].phys, 99);
+        drop(r);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn indirect_self_pointer_errors_instead_of_hanging() {
+        let mut blk = vec![0u8; BS as usize];
+        put32(&mut blk, 0, 20); // first pointer points at this block itself
+        let (mut r, dir) = scratch_reader("indirect", &[(20, &blk[..])]);
+        let mut out = Vec::new();
+        let mut budget = ExtentBudget::default();
+        let err = r
+            .walk_indirect(20, 2, 0, 4, &mut out, &mut budget)
+            .unwrap_err();
+        assert!(err.contains("visited twice"), "{err}");
+        drop(r);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
