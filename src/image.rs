@@ -19,16 +19,16 @@ mod iso;
 mod manifest;
 mod squash;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use ext4::{Ext4Info, Ext4Reader};
 use manifest::{
-    default_manifest_path, diff_manifests, load_manifest, long_path, manifest_to_string, EntryKind,
-    TreeEntry,
+    default_manifest_path, diff_manifests, encode_component, load_manifest, long_path,
+    manifest_to_string, EntryKind, TreeEntry,
 };
 
 const USAGE: &str = "\
@@ -43,10 +43,13 @@ USAGE:
   zero-sail image unpack --img <path> --out <dir> [--force]
   zero-sail image apply --tree <dir> --img <path> [--out <path>] [--in-place]
                           [--allow-partial] [--no-verify] [--size BYTES] [--force]
+                          [--add-file <host>=<guest>]...
   zero-sail image pack --img <path> --out <path.sfs|path.iso> [--iso-template <iso>]
                           [--kernel <path>] [--initrd <path>] [--volume-id ID] [--force]
   zero-sail image cat --img <path> --path <guest path> [--out <file>]
   zero-sail image tree-diff --a <tree dir> --b <tree dir>
+  zero-sail image vinci-assemble --stock-iso <path> --out <dir>
+                          [--guest-tools <path>] [--label VINCI_OS] [--force]
 
 inspect : print the ISO layout, the system.sfs compression/version and the
           system.img ext4 superblock summary.
@@ -61,12 +64,34 @@ apply   : rebuild the ext4 image from the tree (add/remove/rename fully
           no add/remove/grow).
           Default output is <img>.new (in-place: <img>.custom); the input
           image is never overwritten unless --out points at it with --force.
+          --add-file <host>=<guest> (repeatable, rebuild path only; refused
+          with --in-place) copies a host file into the unpacked tree at
+          <guest> (mode 0100755, uid/gid 0) and generates its manifest
+          entry from the host file (size + sha256 computed here, never
+          taken from a hand-edited manifest). <guest> is a path inside
+          system/: `bin/tool`, `system/bin/tool` and `/system/bin/tool`
+          all mean the manifest path `bin/tool`; absolute paths outside
+          /system/, `..` escapes and collisions/duplicates are refused.
+          The file and the updated manifest are written into the tree, so
+          the rebuild verify and a later tree-diff both see the addition.
+          Missing parent directories are created (mode 040755, uid/gid 0).
 pack    : rebuild system.sfs (zstd, 128 KiB blocks) from an ext4 image; for
           a .iso output also write a plain ISO9660 with system.sfs plus the
           kernel/initrd from --iso-template (or --kernel/--initrd).
 cat     : stream one file out of an ext4 image (stdout, or --out <file>).
 tree-diff: compare two unpacked trees via their manifests; exit failure on
           any difference.
+vinci-assemble: VinciOS v0 (Proto Border) build orchestration. Asserts
+          the stock Bliss 15.9.2 ISO size+sha256 pin from prep BEFORE
+          patching, takes a prebuilt `--guest-tools <path>` or cross-builds
+          it (x86_64-unknown-linux-musl), then shells out to this binary's
+          image subcommands: unpack --keep-images -> apply --add-file
+          system/bin/zero-sail-guest-tools (verify on, never --no-verify)
+          -> pack .sfs + .iso --volume-id <label> (default VINCI_OS;
+          fallback BLISSOS_15) -> unpack the packed ISO -> tree-diff
+          (hard fail if dirty) -> provenance .txt sidecar next to
+          zero-sail-vinci-v0.iso in the out dir. No guest branding, no
+          build.prop changes, no added translator blobs.
 
 Limits: the generated ISO has no El Torito/Rock Ridge/Joliet (boot with
 -kernel/-initrd, the ISO only carries system.sfs); xattrs (SELinux labels)
@@ -716,13 +741,249 @@ fn build_ext4(
         .map_err(|e| format!("cannot stat {}: {e}", out.display()))
 }
 
+/// Parse repeatable `--add-file <host>=<guest>` occurrences.
+fn parse_add_file_args(args: &[String]) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--add-file" {
+            let spec = args
+                .get(i + 1)
+                .ok_or_else(|| "--add-file needs a <host>=<guest> value".to_string())?;
+            let (host, guest) = spec
+                .split_once('=')
+                .ok_or_else(|| format!("--add-file {spec:?} must be <host>=<guest>"))?;
+            if host.is_empty() || guest.is_empty() {
+                return Err(format!("--add-file {spec:?} must be <host>=<guest>"));
+            }
+            out.push((PathBuf::from(host), guest.to_string()));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Normalize an `--add-file` guest path to a manifest (tree-relative)
+/// path. Accepted forms all name a file inside the `system/` partition
+/// (the unpacked tree root *is* `/system`): `bin/tool`,
+/// `system/bin/tool` and `/system/bin/tool` all normalize to
+/// `bin/tool`. Absolute paths outside `/system/`, a bare `system`
+/// (no file below it), empty/`/`.`/`..` components and control
+/// characters / backslashes are refused.
+fn normalize_add_guest_path(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || raw.contains('\\') || raw.chars().any(|c| (c as u32) < 0x20) {
+        return Err(format!(
+            "--add-file guest path {raw:?} is invalid (empty, backslash or control character); \
+             it must name a file inside system/"
+        ));
+    }
+    let rel: &str = if let Some(rest) = raw.strip_prefix("/system/") {
+        rest
+    } else if raw.strip_suffix('/').unwrap_or(raw) == "/system" {
+        return Err(format!(
+            "--add-file guest path {raw:?} names system/ itself, not a file inside system/"
+        ));
+    } else if raw.starts_with('/') {
+        return Err(format!(
+            "--add-file guest path {raw:?} is outside system/ (absolute paths must start with /system/)"
+        ));
+    } else if let Some(rest) = raw.strip_prefix("system/") {
+        rest
+    } else if raw == "system" {
+        return Err(format!(
+            "--add-file guest path {raw:?} names system/ itself, not a file inside system/"
+        ));
+    } else {
+        raw
+    };
+    if rel.is_empty() || rel.ends_with('/') {
+        return Err(format!(
+            "--add-file guest path {raw:?} does not name a file inside system/"
+        ));
+    }
+    for comp in rel.split('/') {
+        if comp.is_empty() || comp == "." || comp == ".." {
+            return Err(format!(
+                "--add-file guest path {raw:?} escapes system/ or is invalid (bad component {comp:?})"
+            ));
+        }
+    }
+    Ok(rel.to_string())
+}
+
+/// Host-tree relative path (`/`-joined encoded components) for a
+/// manifest guest path, matching `unpack`'s Windows-safe encoding.
+fn host_rel_for_guest(guest: &str) -> String {
+    guest
+        .split('/')
+        .map(encode_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn host_path_for_guest(tree: &Path, guest: &str) -> PathBuf {
+    let mut p = tree.to_path_buf();
+    for comp in guest.split('/') {
+        p.push(encode_component(comp));
+    }
+    p
+}
+
+/// Stage `--add-file` additions: validate every addition first
+/// (guest-path normalization, duplicates/collisions against the
+/// existing manifest and against each other, host file present),
+/// then copy the host files into the tree, append the generated
+/// manifest entries (mode 0100755, uid/gid 0, size and sha256
+/// computed from the host file -- never trusted from a hand-edited
+/// manifest) plus any missing parent directory entries, and rewrite
+/// the manifest sidecar. Because both the tree and its manifest are
+/// updated on disk, the in-`apply` rebuild verify and a later
+/// `tree-diff` against a repacked tree both see the added files.
+fn stage_add_files(
+    tree: &Path,
+    manifest_path: &Path,
+    entries: &mut Vec<TreeEntry>,
+    adds: &[(PathBuf, String)],
+) -> Result<(), String> {
+    let mut known: HashMap<String, EntryKind> =
+        entries.iter().map(|e| (e.path.clone(), e.kind)).collect();
+    let mut known_lower: HashSet<String> = entries.iter().map(|e| e.path.to_lowercase()).collect();
+    let mut planned_dirs: Vec<TreeEntry> = Vec::new();
+    let mut planned_files: Vec<(TreeEntry, PathBuf)> = Vec::new();
+
+    for (host_src, guest_raw) in adds {
+        let guest = normalize_add_guest_path(guest_raw)?;
+        let meta = fs::metadata(long_path(host_src))
+            .map_err(|e| format!("--add-file host {}: cannot stat: {e}", host_src.display()))?;
+        if !meta.is_file() {
+            return Err(format!(
+                "--add-file host {} is not a regular file",
+                host_src.display()
+            ));
+        }
+        if known.contains_key(&guest) {
+            return Err(format!(
+                "--add-file guest path {guest:?} already exists in the tree/manifest (duplicate/collision refused)"
+            ));
+        }
+        if known_lower.contains(&guest.to_lowercase()) {
+            return Err(format!(
+                "--add-file guest path {guest:?} collides case-insensitively with an existing entry (duplicate/collision refused)"
+            ));
+        }
+        let dest = host_path_for_guest(tree, &guest);
+        if fs::symlink_metadata(long_path(&dest)).is_ok() {
+            return Err(format!(
+                "--add-file guest path {guest:?} already exists in the tree at {} (duplicate/collision refused)",
+                dest.display()
+            ));
+        }
+        // Parent chain: existing dirs are fine, a non-dir parent is a
+        // collision, missing parents are planned as fresh root-owned dirs.
+        let comps: Vec<&str> = guest.split('/').collect();
+        let mut prefix = String::new();
+        for comp in &comps[..comps.len() - 1] {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(comp);
+            match known.get(&prefix) {
+                Some(EntryKind::Dir) => {}
+                Some(other) => {
+                    return Err(format!(
+                        "--add-file guest path {guest:?} collides: parent {prefix:?} is a {}",
+                        other.as_str()
+                    ));
+                }
+                None => {
+                    if known_lower.contains(&prefix.to_lowercase()) {
+                        return Err(format!(
+                            "--add-file guest path {guest:?} collides case-insensitively at parent {prefix:?} (duplicate/collision refused)"
+                        ));
+                    }
+                    known.insert(prefix.clone(), EntryKind::Dir);
+                    known_lower.insert(prefix.to_lowercase());
+                    planned_dirs.push(TreeEntry {
+                        path: prefix.clone(),
+                        host: host_rel_for_guest(&prefix),
+                        kind: EntryKind::Dir,
+                        mode: 0o40755,
+                        uid: 0,
+                        gid: 0,
+                        size: 0,
+                        ino: 0,
+                        extra: "-".to_string(),
+                    });
+                }
+            }
+        }
+        let sha = crate::prep::sha256_file(&long_path(host_src))
+            .map_err(|e| format!("--add-file host {}: cannot hash: {e}", host_src.display()))?;
+        known.insert(guest.clone(), EntryKind::File);
+        known_lower.insert(guest.to_lowercase());
+        planned_files.push((
+            TreeEntry {
+                path: guest.clone(),
+                host: host_rel_for_guest(&guest),
+                kind: EntryKind::File,
+                mode: 0o100755,
+                uid: 0,
+                gid: 0,
+                size: meta.len(),
+                ino: 0,
+                extra: sha,
+            },
+            host_src.clone(),
+        ));
+    }
+
+    for dir in &planned_dirs {
+        let dest = host_path_for_guest(tree, &dir.path);
+        fs::create_dir_all(long_path(&dest))
+            .map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
+    }
+    for (entry, host_src) in &planned_files {
+        let dest = host_path_for_guest(tree, &entry.path);
+        let n = copy_stream(host_src, &dest)?;
+        if n != entry.size {
+            return Err(format!(
+                "--add-file host {} changed while copying ({n} != {} bytes)",
+                host_src.display(),
+                entry.size
+            ));
+        }
+        println!(
+            "  add-file: {} -> system/{} (mode 0100755, uid/gid 0, {} bytes, sha256:{})",
+            host_src.display(),
+            entry.path,
+            entry.size,
+            entry.extra
+        );
+    }
+    entries.extend(planned_dirs);
+    entries.extend(planned_files.into_iter().map(|(e, _)| e));
+    fs::write(long_path(manifest_path), manifest_to_string(entries))
+        .map_err(|e| format!("cannot write {}: {e}", manifest_path.display()))?;
+    Ok(())
+}
+
 fn cmd_apply(args: &[String]) -> Result<(), String> {
     let tree = path_arg(args, "--tree")?;
     let img = path_arg(args, "--img")?;
     let force = has_flag(args, "--force");
     let manifest_arg = flag_value(args, "--manifest").map(PathBuf::from);
+    let add_files = parse_add_file_args(args)?;
+    if !add_files.is_empty() && has_flag(args, "--in-place") {
+        return Err(
+            "--add-file cannot be used with --in-place: in-place patching cannot add files \
+             (it only overwrites existing entries that fit); use the rebuild path"
+                .to_string(),
+        );
+    }
     let loaded = load_manifest(&tree, manifest_arg.as_deref())?;
-    let entries = loaded.ok_or_else(|| {
+    let mut entries = loaded.ok_or_else(|| {
         format!(
             "no manifest for {} - unpack a tree first or pass --manifest",
             tree.display()
@@ -762,6 +1023,14 @@ fn cmd_apply(args: &[String]) -> Result<(), String> {
         ensure_outside_dir(&tree, &out)?;
         refuse_existing(&out, force)?;
         let size_arg = parse_size_arg(args)?;
+        if !add_files.is_empty() {
+            // Stage after the output-alias/exists guards above have
+            // passed, so a refused output never mutates the tree.
+            let manifest_path = manifest_arg
+                .clone()
+                .unwrap_or_else(|| default_manifest_path(&tree));
+            stage_add_files(&tree, &manifest_path, &mut entries, &add_files)?;
+        }
         let min_size = match size_arg {
             Some(n) => n,
             None => fs::metadata(long_path(&img))
@@ -978,6 +1247,384 @@ fn cmd_tree_diff(args: &[String]) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------
+// vinci-assemble: VinciOS v0 build orchestration (P3)
+// ---------------------------------------------------------------------
+
+/// Default VinciOS v0 ISO volume label (fallback if a mount regression
+/// appears: the proven `BLISSOS_15`).
+const VINCI_DEFAULT_LABEL: &str = "VINCI_OS";
+/// Artifact stem for every VinciOS v0 output (`<stem>.img/.sfs/.iso`).
+const VINCI_ARTIFACT_STEM: &str = "zero-sail-vinci-v0";
+/// Guest argument baked by `--add-file` (normalized to the manifest
+/// path `bin/zero-sail-guest-tools`, mode 0100755, uid/gid 0).
+const VINCI_GUEST_ARG: &str = "system/bin/zero-sail-guest-tools";
+const VINCI_MANIFEST_PATH: &str = "bin/zero-sail-guest-tools";
+
+fn validate_volume_label(label: &str) -> Result<(), String> {
+    if label.is_empty()
+        || label.chars().count() > 16
+        || !label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(format!(
+            "--label {label:?} must match [A-Za-z0-9_-]{{1,16}} (Android-valid volume name)"
+        ));
+    }
+    Ok(())
+}
+
+/// Assert a stock ISO matches its pinned size+sha256 (the Bliss 15 pin
+/// from `crate::prep::bliss_variant`). Returns the actual sha256.
+/// Called before any patching so a label-patched or wrong ISO can
+/// never silently become provenance.
+fn assert_stock_pin(path: &Path, expected_size: u64, expected_sha: &str) -> Result<String, String> {
+    let actual_size = fs::metadata(long_path(path))
+        .map_err(|e| format!("cannot stat stock ISO {}: {e}", path.display()))?
+        .len();
+    if actual_size != expected_size {
+        return Err(format!(
+            "stock ISO {} size mismatch: got {actual_size} bytes, pinned {expected_size} \
+             (src/prep.rs Bliss 15) - refusing to patch",
+            path.display()
+        ));
+    }
+    let actual_sha = crate::prep::sha256_file(&long_path(path))
+        .map_err(|e| format!("cannot hash stock ISO {}: {e}", path.display()))?;
+    if !actual_sha.eq_ignore_ascii_case(expected_sha) {
+        return Err(format!(
+            "stock ISO {} sha256 mismatch: got {actual_sha}, pinned {expected_sha} \
+             (src/prep.rs Bliss 15) - refusing to patch",
+            path.display()
+        ));
+    }
+    Ok(actual_sha)
+}
+
+/// Cargo arguments for cross-building the guest-tools musl binary.
+fn guest_tools_cargo_args(manifest_path: &Path) -> Vec<String> {
+    vec![
+        "build".to_string(),
+        "--release".to_string(),
+        "--target".to_string(),
+        "x86_64-unknown-linux-musl".to_string(),
+        "--manifest-path".to_string(),
+        manifest_path.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Run one `zero-sail image <args>` step (this same executable);
+/// a non-zero exit is a hard failure of the whole assembly.
+fn run_image_step(exe: &Path, step_args: &[String], what: &str) -> Result<(), String> {
+    let status = Command::new(exe)
+        .arg("image")
+        .args(step_args)
+        .status()
+        .map_err(|e| format!("cannot run {} for {what}: {e}", exe.display()))?;
+    if !status.success() {
+        return Err(format!(
+            "step failed ({what}): zero-sail image {} exited {status}",
+            step_args.join(" ")
+        ));
+    }
+    Ok(())
+}
+
+fn artifact_size_sha(path: &Path) -> Result<(u64, String), String> {
+    let len = fs::metadata(long_path(path))
+        .map_err(|e| format!("cannot stat {}: {e}", path.display()))?
+        .len();
+    let sha = crate::prep::sha256_file(&long_path(path))
+        .map_err(|e| format!("cannot hash {}: {e}", path.display()))?;
+    Ok((len, sha))
+}
+
+struct VinciProvenance {
+    stock_iso: PathBuf,
+    stock_size: u64,
+    stock_sha: String,
+    label: String,
+    guest_tools: PathBuf,
+    guest_tools_size: u64,
+    guest_tools_sha: String,
+    img: (PathBuf, u64, String),
+    sfs: (PathBuf, u64, String),
+    iso: (PathBuf, u64, String),
+    steps: Vec<String>,
+}
+
+fn provenance_text(p: &VinciProvenance) -> String {
+    let mut s = String::new();
+    s.push_str("VinciOS v0 build provenance\n");
+    s.push_str(&format!("artifact: {VINCI_ARTIFACT_STEM}.iso\n"));
+    s.push_str(&format!("volume-id (label): {}\n", p.label));
+    s.push_str("label fallback (if mount regression): BLISSOS_15\n");
+    s.push_str(&format!("stock iso: {}\n", p.stock_iso.display()));
+    s.push_str(&format!("stock iso size: {}\n", p.stock_size));
+    s.push_str(&format!("stock iso sha256: {}\n", p.stock_sha));
+    s.push_str(&format!("guest-tools: {}\n", p.guest_tools.display()));
+    s.push_str(&format!("guest-tools size: {}\n", p.guest_tools_size));
+    s.push_str(&format!("guest-tools sha256: {}\n", p.guest_tools_sha));
+    s.push_str(&format!(
+        "guest-tools guest path: {VINCI_GUEST_ARG} (manifest path {VINCI_MANIFEST_PATH}, mode 0100755, uid/gid 0)\n"
+    ));
+    for (name, a) in [("img", &p.img), ("sfs", &p.sfs), ("iso", &p.iso)] {
+        s.push_str(&format!(
+            "{name}: {} ({} bytes, sha256:{})\n",
+            a.0.display(),
+            a.1,
+            a.2
+        ));
+    }
+    s.push_str("steps (exact flags used):\n");
+    for step in &p.steps {
+        s.push_str(&format!("  {step}\n"));
+    }
+    s.push_str(
+        "apply verify: on (never --no-verify); tree-diff clean is required before this file is written\n",
+    );
+    s
+}
+
+fn cmd_vinci_assemble(args: &[String]) -> Result<(), String> {
+    let stock_iso = path_arg(args, "--stock-iso")?;
+    let out_dir = path_arg(args, "--out")?;
+    let force = has_flag(args, "--force");
+    let force_suffix = if force { " --force" } else { "" };
+    let label = flag_value(args, "--label").unwrap_or(VINCI_DEFAULT_LABEL);
+    validate_volume_label(label)?;
+    let spec = crate::prep::bliss_variant("15")
+        .ok_or_else(|| "Bliss 15 pin missing from src/prep.rs".to_string())?;
+    let pin_sha = spec
+        .sha256
+        .ok_or_else(|| "Bliss 15 sha256 pin missing from src/prep.rs".to_string())?;
+
+    let work = out_dir.join("work");
+    let tree = work.join("system");
+    let verify = out_dir.join("verify");
+    let verify_tree = verify.join("system");
+    let img_out = out_dir.join(format!("{VINCI_ARTIFACT_STEM}.img"));
+    let sfs_out = out_dir.join(format!("{VINCI_ARTIFACT_STEM}.sfs"));
+    let iso_out = out_dir.join(format!("{VINCI_ARTIFACT_STEM}.iso"));
+    let prov_out = out_dir.join(format!("{VINCI_ARTIFACT_STEM}.provenance.txt"));
+    // Fail cheaply before hashing a multi-GB ISO or building anything.
+    refuse_existing(&tree, force)?;
+    refuse_existing(&verify_tree, force)?;
+    refuse_existing(&img_out, force)?;
+    refuse_existing(&sfs_out, force)?;
+    refuse_existing(&iso_out, force)?;
+    refuse_existing(&prov_out, force)?;
+
+    // P3 gate: the stock pin (size+sha256 from src/prep.rs) is asserted
+    // BEFORE any patching step runs.
+    let stock_sha = assert_stock_pin(&stock_iso, spec.size, pin_sha)?;
+    println!(
+        "  stock ISO pin OK: {} bytes, sha256:{stock_sha}",
+        spec.size
+    );
+
+    let mut steps: Vec<String> = vec![format!(
+        "assert stock pin: size={} sha256={pin_sha} ({})",
+        spec.size,
+        stock_iso.display()
+    )];
+
+    // Resolve the guest-tools binary: prebuilt, or cross-built musl.
+    let guest_tools: PathBuf = if let Some(p) = flag_value(args, "--guest-tools") {
+        PathBuf::from(p)
+    } else {
+        let manifest = PathBuf::from("tools/guest-tools/Cargo.toml");
+        if !manifest.exists() {
+            return Err(
+                "--guest-tools was not given and tools/guest-tools/Cargo.toml \
+                        was not found (run from the repo root or pass --guest-tools <path>)"
+                    .to_string(),
+            );
+        }
+        let cargo_args = guest_tools_cargo_args(&manifest);
+        steps.push(format!("cargo {}", cargo_args.join(" ")));
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let status = Command::new(&cargo)
+            .args(&cargo_args)
+            .status()
+            .map_err(|e| format!("cannot run cargo for guest-tools cross-build: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "guest-tools cross-build failed: cargo {} exited {status}",
+                cargo_args.join(" ")
+            ));
+        }
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("tools/guest-tools/target"));
+        target_dir.join("x86_64-unknown-linux-musl/release/zero-sail-guest-tools")
+    };
+    if !fs::metadata(long_path(&guest_tools))
+        .map(|m| m.is_file())
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "guest-tools binary {} not found (pass --guest-tools <path> to a prebuilt binary)",
+            guest_tools.display()
+        ));
+    }
+    if guest_tools.to_string_lossy().contains('=') {
+        return Err(format!(
+            "guest-tools path {} contains '=' which --add-file <host>=<guest> cannot parse; \
+             move or rename the binary",
+            guest_tools.display()
+        ));
+    }
+    let (guest_tools_size, guest_tools_sha) = artifact_size_sha(&guest_tools)?;
+
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("cannot locate the running zero-sail executable: {e}"))?;
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+
+    // unpack (keep images) -> apply --add-file (verify on) -> pack -> verify.
+    let mut step: Vec<String> = vec![
+        "unpack".into(),
+        "--iso".into(),
+        stock_iso.to_string_lossy().into_owned(),
+        "--out".into(),
+        work.to_string_lossy().into_owned(),
+        "--keep-images".into(),
+    ];
+    if force {
+        step.push("--force".into());
+    }
+    steps.push(format!(
+        "image unpack --iso {} --out {} --keep-images{force_suffix}",
+        stock_iso.display(),
+        work.display()
+    ));
+    run_image_step(&exe, &step, "unpack stock ISO")?;
+
+    let kept_img = work.join("system.img");
+    let add_arg = format!("{}={VINCI_GUEST_ARG}", guest_tools.display());
+    let mut step: Vec<String> = vec![
+        "apply".into(),
+        "--tree".into(),
+        tree.to_string_lossy().into_owned(),
+        "--img".into(),
+        kept_img.to_string_lossy().into_owned(),
+        "--out".into(),
+        img_out.to_string_lossy().into_owned(),
+        "--add-file".into(),
+        add_arg.clone(),
+    ];
+    if force {
+        step.push("--force".into());
+    }
+    steps.push(format!(
+        "image apply --tree {} --img {} --out {} --add-file {add_arg} \
+         (verify on; --no-verify not passed){force_suffix}",
+        tree.display(),
+        kept_img.display(),
+        img_out.display()
+    ));
+    run_image_step(&exe, &step, "apply --add-file (rebuild, verify on)")?;
+
+    let mut step: Vec<String> = vec![
+        "pack".into(),
+        "--img".into(),
+        img_out.to_string_lossy().into_owned(),
+        "--out".into(),
+        sfs_out.to_string_lossy().into_owned(),
+    ];
+    if force {
+        step.push("--force".into());
+    }
+    steps.push(format!(
+        "image pack --img {} --out {}{force_suffix}",
+        img_out.display(),
+        sfs_out.display()
+    ));
+    run_image_step(&exe, &step, "pack .sfs")?;
+
+    let mut step: Vec<String> = vec![
+        "pack".into(),
+        "--img".into(),
+        img_out.to_string_lossy().into_owned(),
+        "--out".into(),
+        iso_out.to_string_lossy().into_owned(),
+        "--iso-template".into(),
+        stock_iso.to_string_lossy().into_owned(),
+        "--volume-id".into(),
+        label.to_string(),
+    ];
+    if force {
+        step.push("--force".into());
+    }
+    steps.push(format!(
+        "image pack --img {} --out {} --iso-template {} --volume-id {label}{force_suffix}",
+        img_out.display(),
+        iso_out.display(),
+        stock_iso.display()
+    ));
+    run_image_step(&exe, &step, "pack .iso")?;
+
+    let mut step: Vec<String> = vec![
+        "unpack".into(),
+        "--iso".into(),
+        iso_out.to_string_lossy().into_owned(),
+        "--out".into(),
+        verify.to_string_lossy().into_owned(),
+    ];
+    if force {
+        step.push("--force".into());
+    }
+    steps.push(format!(
+        "image unpack --iso {} --out {}{force_suffix}",
+        iso_out.display(),
+        verify.display()
+    ));
+    run_image_step(&exe, &step, "unpack packed ISO")?;
+
+    steps.push(format!(
+        "image tree-diff --a {} --b {} (hard fail if dirty)",
+        tree.display(),
+        verify_tree.display()
+    ));
+    run_image_step(
+        &exe,
+        &[
+            "tree-diff".into(),
+            "--a".into(),
+            tree.to_string_lossy().into_owned(),
+            "--b".into(),
+            verify_tree.to_string_lossy().into_owned(),
+        ],
+        "tree-diff packed vs staged tree",
+    )?;
+
+    let (img_size, img_sha) = artifact_size_sha(&img_out)?;
+    let (sfs_size, sfs_sha) = artifact_size_sha(&sfs_out)?;
+    let (iso_size, iso_sha) = artifact_size_sha(&iso_out)?;
+    let prov = VinciProvenance {
+        stock_iso: stock_iso.clone(),
+        stock_size: spec.size,
+        stock_sha,
+        label: label.to_string(),
+        guest_tools,
+        guest_tools_size,
+        guest_tools_sha,
+        img: (img_out, img_size, img_sha),
+        sfs: (sfs_out, sfs_size, sfs_sha),
+        iso: (iso_out.clone(), iso_size, iso_sha),
+        steps,
+    };
+    let text = provenance_text(&prov);
+    fs::write(long_path(&prov_out), &text)
+        .map_err(|e| format!("cannot write {}: {e}", prov_out.display()))?;
+    let iso_size = prov.iso.1;
+    println!("  wrote {} ({} bytes)", prov_out.display(), text.len());
+    println!("  wrote {} ({} bytes)", iso_out.display(), iso_size);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------
 
@@ -996,6 +1643,7 @@ pub(crate) fn run_image(args: &[String]) -> ExitCode {
         "pack" => cmd_pack(rest),
         "cat" => cmd_cat(rest),
         "tree-diff" => cmd_tree_diff(rest),
+        "vinci-assemble" => cmd_vinci_assemble(rest),
         other => Err(format!(
             "unknown image subcommand {other:?} (try `zero-sail image --help`)"
         )),
@@ -1037,6 +1685,7 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn entry(
         path: &str,
         host: &str,
@@ -1563,6 +2212,274 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.contains("not a byte count"), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // -- --add-file (VinciOS v0 P2) --------------------------------------
+
+    #[test]
+    fn add_file_happy_path_stages_verifies_and_persists_manifest() {
+        let dir = scratch("addfile");
+        let tree = dir.join("tree");
+        let entries = make_tree(&tree);
+        write_manifest(&tree, &entries);
+        let tool = b"guest-tools-binary\n".to_vec();
+        let tool_src = dir.join("zero-sail-guest-tools");
+        fs::write(&tool_src, &tool).unwrap();
+        let helper = b"helper\n".to_vec();
+        let helper_src = dir.join("helper.bin");
+        fs::write(&helper_src, &helper).unwrap();
+        let img = dir.join("system.img");
+        // Verify stays ON (no --no-verify): apply must pass its own
+        // rebuild check with the generated entries included.
+        cmd_apply(&args(&[
+            "--tree",
+            tree.to_str().unwrap(),
+            "--img",
+            img.to_str().unwrap(),
+            "--size",
+            "8388608",
+            "--add-file",
+            &format!("{}=system/bin/zero-sail-guest-tools", tool_src.display()),
+            "--add-file",
+            &format!("{}=bin/sub/helper", helper_src.display()),
+        ]))
+        .unwrap();
+
+        // Copied into the unpacked tree at the guest path.
+        assert_eq!(
+            fs::read(tree.join("bin/zero-sail-guest-tools")).unwrap(),
+            tool
+        );
+        assert_eq!(fs::read(tree.join("bin/sub/helper")).unwrap(), helper);
+        // Manifest entry generated by the pipeline: mode 0100755,
+        // uid/gid 0, sha256 computed from the host file.
+        let loaded = load_manifest(&tree, None).unwrap().unwrap();
+        let e = loaded
+            .iter()
+            .find(|e| e.path == "bin/zero-sail-guest-tools")
+            .expect("manifest entry for the added file");
+        assert_eq!(e.kind, EntryKind::File);
+        assert_eq!(e.mode, 0o100755);
+        assert_eq!((e.uid, e.gid), (0, 0));
+        assert_eq!(e.size, tool.len() as u64);
+        assert_eq!(e.extra, sha256_hex(&tool));
+        // Missing parent dir was generated root-owned 040755.
+        let d = loaded
+            .iter()
+            .find(|e| e.path == "bin/sub")
+            .expect("generated parent dir entry");
+        assert_eq!(d.kind, EntryKind::Dir);
+        assert_eq!(d.mode, 0o40755);
+        assert_eq!((d.uid, d.gid), (0, 0));
+
+        // The rebuilt image carries the files, and a manifest diff
+        // (what tree-diff compares after a repack) is clean.
+        let out = with_suffix(&img, ".new");
+        let mut r = Ext4Reader::open(&out).unwrap();
+        assert_eq!(r.read_file_path("bin/zero-sail-guest-tools").unwrap(), tool);
+        assert_eq!(r.read_file_path("bin/sub/helper").unwrap(), helper);
+        let mut got = Vec::new();
+        r.walk_tree(None, &mut got).unwrap();
+        let diff = diff_manifests(&loaded, &got);
+        assert!(diff.is_empty(), "{diff:#?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn add_file_duplicate_and_collision_are_refused() {
+        let dir = scratch("adddup");
+        let tree = dir.join("tree");
+        let entries = make_tree(&tree);
+        write_manifest(&tree, &entries);
+        let manifest_before = fs::read(default_manifest_path(&tree)).unwrap();
+        let src = dir.join("tool.bin");
+        fs::write(&src, b"tool\n").unwrap();
+        let src2 = dir.join("tool2.bin");
+        fs::write(&src2, b"tool2\n").unwrap();
+        let img = dir.join("system.img");
+        let apply = |spec: &str| {
+            cmd_apply(&args(&[
+                "--tree",
+                tree.to_str().unwrap(),
+                "--img",
+                img.to_str().unwrap(),
+                "--size",
+                "8388608",
+                "--add-file",
+                spec,
+            ]))
+        };
+        // Collides with the existing bin/app manifest entry.
+        let err = apply(&format!("{}=system/bin/app", src.display())).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(
+            fs::read(tree.join("bin/app")).unwrap(),
+            b"#!/bin/sh\necho app\n"
+        );
+        // Case-insensitive collision with an existing entry.
+        let err = apply(&format!("{}=BIN/APP", src.display())).unwrap_err();
+        assert!(err.contains("collision"), "{err}");
+        // Duplicate guest path among the additions themselves.
+        let err = cmd_apply(&args(&[
+            "--tree",
+            tree.to_str().unwrap(),
+            "--img",
+            img.to_str().unwrap(),
+            "--size",
+            "8388608",
+            "--add-file",
+            &format!("{}=bin/new-tool", src.display()),
+            "--add-file",
+            &format!("{}=bin/new-tool", src2.display()),
+        ]))
+        .unwrap_err();
+        assert!(err.contains("duplicate"), "{err}");
+        // Refusals happen before any staging: nothing copied, manifest
+        // on disk untouched.
+        assert!(!tree.join("bin/new-tool").exists());
+        assert_eq!(
+            fs::read(default_manifest_path(&tree)).unwrap(),
+            manifest_before
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn add_file_guest_path_escape_is_refused() {
+        for ok in ["bin/x", "system/bin/x", "/system/bin/x"] {
+            assert_eq!(normalize_add_guest_path(ok).unwrap(), "bin/x", "{ok}");
+        }
+        for bad in [
+            "../evil",
+            "bin/../../evil",
+            "system/../evil",
+            "/data/local/tmp/evil",
+            "/etc/passwd",
+            "system",
+            "/system",
+            "bin/",
+            "",
+        ] {
+            let err = normalize_add_guest_path(bad).unwrap_err();
+            assert!(err.contains("system/"), "{bad:?} -> {err}");
+        }
+        // Integration: cmd_apply refuses the escape before building.
+        let dir = scratch("addescape");
+        let tree = dir.join("tree");
+        let entries = make_tree(&tree);
+        write_manifest(&tree, &entries);
+        let src = dir.join("evil.bin");
+        fs::write(&src, b"evil\n").unwrap();
+        let err = cmd_apply(&args(&[
+            "--tree",
+            tree.to_str().unwrap(),
+            "--img",
+            dir.join("system.img").to_str().unwrap(),
+            "--size",
+            "8388608",
+            "--add-file",
+            &format!("{}=../evil", src.display()),
+        ]))
+        .unwrap_err();
+        assert!(err.contains("system/"), "{err}");
+        assert!(!dir.join("evil").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn add_file_with_in_place_is_refused() {
+        let dir = scratch("addinplace");
+        let tree = dir.join("tree");
+        let entries = make_tree(&tree);
+        write_manifest(&tree, &entries);
+        let img = dir.join("system.img");
+        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, false, "t").unwrap();
+        let src = dir.join("tool.bin");
+        fs::write(&src, b"tool\n").unwrap();
+        let err = cmd_apply(&args(&[
+            "--tree",
+            tree.to_str().unwrap(),
+            "--img",
+            img.to_str().unwrap(),
+            "--in-place",
+            "--add-file",
+            &format!("{}=system/bin/new-tool", src.display()),
+        ]))
+        .unwrap_err();
+        assert!(err.contains("--add-file"), "{err}");
+        assert!(err.contains("--in-place"), "{err}");
+        assert!(!with_suffix(&img, ".custom").exists());
+        assert!(!tree.join("bin/new-tool").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn vinci_assemble_pin_label_and_provenance_helpers() {
+        let dir = scratch("vincihelpers");
+        let content = b"stock iso bytes\n";
+        let iso = dir.join("bliss-v15.9.2.iso");
+        fs::write(&iso, content).unwrap();
+        let sha = sha256_hex(content);
+        assert_eq!(
+            assert_stock_pin(&iso, content.len() as u64, &sha).unwrap(),
+            sha
+        );
+        let err = assert_stock_pin(&iso, content.len() as u64 + 1, &sha).unwrap_err();
+        assert!(err.contains("size mismatch"), "{err}");
+        let err = assert_stock_pin(&iso, content.len() as u64, &"0".repeat(64)).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+
+        assert!(validate_volume_label("VINCI_OS").is_ok());
+        assert!(validate_volume_label("BLISSOS_15").is_ok());
+        assert!(validate_volume_label("").is_err());
+        assert!(validate_volume_label("bad label!").is_err());
+        assert!(validate_volume_label("0123456789abcdefg").is_err()); // 17 chars
+
+        let joined = guest_tools_cargo_args(Path::new("tools/guest-tools/Cargo.toml")).join(" ");
+        assert!(
+            joined.contains("--target x86_64-unknown-linux-musl"),
+            "{joined}"
+        );
+        assert!(joined.contains("--release"), "{joined}");
+        assert!(joined.contains("tools/guest-tools/Cargo.toml"), "{joined}");
+
+        let prov = VinciProvenance {
+            stock_iso: iso.clone(),
+            stock_size: content.len() as u64,
+            stock_sha: sha.clone(),
+            label: "VINCI_OS".to_string(),
+            guest_tools: PathBuf::from("guest-tools"),
+            guest_tools_size: 3,
+            guest_tools_sha: "a".repeat(64),
+            img: (PathBuf::from("zero-sail-vinci-v0.img"), 10, "b".repeat(64)),
+            sfs: (PathBuf::from("zero-sail-vinci-v0.sfs"), 20, "c".repeat(64)),
+            iso: (PathBuf::from("zero-sail-vinci-v0.iso"), 30, "d".repeat(64)),
+            steps: vec![
+                "image apply --add-file guest-tools=system/bin/zero-sail-guest-tools \
+                 (verify on; --no-verify not passed)"
+                    .to_string(),
+                "image pack --img zero-sail-vinci-v0.img --out zero-sail-vinci-v0.iso \
+                 --iso-template bliss-v15.9.2.iso --volume-id VINCI_OS"
+                    .to_string(),
+            ],
+        };
+        let text = provenance_text(&prov);
+        for needle in [
+            "zero-sail-vinci-v0.iso",
+            "volume-id (label): VINCI_OS",
+            &sha,
+            &"a".repeat(64),
+            &"d".repeat(64),
+            "bin/zero-sail-guest-tools",
+            "--volume-id VINCI_OS",
+            "--no-verify not passed",
+        ] {
+            assert!(
+                text.contains(needle),
+                "provenance missing {needle:?}:\n{text}"
+            );
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }
