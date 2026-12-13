@@ -7,6 +7,8 @@
 **Goal: Fate/Grand Order playable at a stable 30 FPS under QEMU/WHPX on Windows — with
 working audio and seamless input, and emulator-class performance.**
 
+> **OPERATION ZERO SAIL** — surface at 30 FPS (anim p90 ≤33.3 ms).
+
 Zero Sail aims at LDPlayer-class performance, clean-room: our own launcher and emulator
 work, your own FGO files, no game modification.
 

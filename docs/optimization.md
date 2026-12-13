@@ -294,8 +294,8 @@ cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu max --memory
 
 ## Post-matrix candidates: path to playable (2026-12-11 research)
 
-This section is the FPS/playability candidate table (P1–P9), not
-boot-time experiments.
+This section is the FPS/playability candidate table (P1–P9; part of
+Operation Zero Sail), not boot-time experiments.
 
 The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11
 research report ranked the next candidates for getting from the

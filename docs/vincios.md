@@ -153,7 +153,7 @@ limits for `inspect`/`unpack`/`apply`/`pack`/`tree-diff` are in
 ## Gates and status
 
 Sequencing rule: v0 work follows the playable goal — FGO playable at
-a stable 30 FPS (the README goal; not yet achieved) — rather than
+a stable 30 FPS (the README goal; not yet achieved; part of Operation Zero Sail) — rather than
 gating or replacing it. M0 has passed; M1 remains pending; M2 smp1
 FAIL frozen branch (d2) 2026-12-13; M3 remains blocked on M2. An
 honest fallback at each rung beats forcing the next one.
