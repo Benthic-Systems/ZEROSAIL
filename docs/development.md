@@ -107,7 +107,7 @@ prints the same install hints when QEMU is not found.
 ## Code-style notes (evident from the tree)
 
 - Rust edition 2021. The host binary's direct dependencies
-  (`Cargo.toml`, version `0.1.0-pre.2`): `crossterm` + `ratatui` (the
+  (`Cargo.toml`, version `0.1.0-pre.3`): `crossterm` + `ratatui` (the
   `play` TUI), `eframe` (the `gui` launcher), `flate2` + `sha2` (prep
   archives and frame hashes), `backhand` + `fstool` (the `image`
   pipeline's SquashFS/ext4), `reqwest` (guest-image downloads),
