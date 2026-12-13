@@ -82,7 +82,10 @@ guest), not a host-platform assumption.
   tarballs have shipped since v0.1.0-pre.3 (see above; asset packaging
   partially done), but there are still no Linux/macOS packages or
   installers (deb/rpm/AppImage, Homebrew, signed macOS app) and no
-  signing — those packaging items remain open.
+  code signing or signed releases yet — the minisign verifier shipped
+  in placeholder mode (no pinned keys; the signing ceremony is still
+  pending, see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12));
+  those packaging items remain open.
 - **Runtime behavior is unproven.** No Android guest has been booted
   under KVM or HVF. Display/GL (`sdl`, `egl-headless`, VirGL), snapshots,
   and the per-accelerator CPU/machine tuples are all validated only on

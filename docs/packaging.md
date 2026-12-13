@@ -10,8 +10,13 @@ over the shared settings file, and `zero-sail update` self-update
 (§6); see the
 [README Packaging section](../README.md#packaging). The
 release-packaging analysis below (zip layout, release checklist,
-open decisions) is still not implemented, and the release-process-TBD
-note in [CHANGELOG](../CHANGELOG.md) stands. This page does not
+open decisions) is partly implemented for pre-releases: the portable
+Windows zip, experimental Linux/macOS tarballs and a regenerated
+`SHA256SUMS.txt` publish automatically on tags, though the shipped
+archives contain only the binary — the §2 docs-in-zip layout below was
+never adopted. Still open: icon, installer, the signing ceremony
+(placeholder pins, §6) and the stable release process — only that last
+TBD in [CHANGELOG](../CHANGELOG.md) stands. This page does not
 change code, build anything, or run QEMU/adb.
 
 Rank terms follow the

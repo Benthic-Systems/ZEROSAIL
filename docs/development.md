@@ -22,7 +22,10 @@ The release build is `zero-sail.exe` (recorded as ~1.2 MB, measured
 implemented (first-run UX: `zero-sail setup` + `zero-sail checkpoint` +
 the `play` TUI and `gui` window, in
 `src/launcher.rs`/`src/tui.rs`/`src/gui.rs`) and what is *not* built
-yet (icon, installer, release process; still planned).
+yet (icon, installer, stable release process, signing ceremony/key
+pinning; still planned — the portable zip, experimental Linux/macOS
+tarballs and `SHA256SUMS.txt` already publish automatically on
+pre-release tags).
 
 Guest runs follow the prep-then-run pattern; the full command cookbook
 (Bliss variants, snapshot examples, `--rounds`) is in [usage.md](usage.md).
@@ -48,7 +51,7 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 | `src/gui.rs` | The `gui` egui launcher: window over the same settings/launch path as `play`, serial-log tail, background update check/banner. No checkpoint/FGO-launch screens (see [launcher.md](launcher.md)). |
 | `src/disk.rs` | `zero-sail disk info\|snapshots\|compact`: qemu-img inspection and offline compaction of qcow2 images (see [usage.md](usage.md#storage-discard-and-compaction)). |
 | `src/memsample.rs` | `zero-sail memsample`: read-only host+guest RAM sampler (JSONL) for the RAM audit (see [diagnostics.md](diagnostics.md#ram-sampling-zero-sail-memsample)). |
-| `src/update.rs` | `zero-sail update`: checksum-verified self-update from GitHub releases (see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)). |
+| `src/update.rs` | `zero-sail update`: checksum-verified self-update from GitHub releases, also gated on detached minisign over `SHA256SUMS.txt` — both pins are empty placeholders today, so it warns `not-configured` and proceeds checksum-only (fail-closed once real keys are pinned; see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)). |
 | `src/image.rs` + `src/image/` | `zero-sail image`: pure-Rust Bliss ISO/SquashFS/ext4 inspect/unpack/apply/pack/tree-diff pipeline (see [image-tools.md](image-tools.md)). |
 | `src/host_tools/` | Host-side analysis tools (all Rust): `measure-fps` (QMP screendump burst → SHA-256 frame hashes → sampled-FPS summary), `watch-boot` (adb `sys.boot_completed` poller), `parse-anim` (SurfaceFlinger `--latency` → frame-interval/FPS stats), `attribute-pcdump` (RIP → DSO attribution + hot-region histograms). |
 | `src/bridge.rs` | Rust mouse→touch bridge (`zero-sail bridge`): `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), client→guest mapping via `wm size` (override-aware), adb tap/swipe injection (tap, drag, hold ≥400 ms, wheel fling), click-to-focus, heartbeat/hook watchdog, patient startup. Auto-spawned for `--window` runs. Pure gesture/wheel/mapping math is unit-tested; the Win32 hook/pump is `cfg(windows)`. |

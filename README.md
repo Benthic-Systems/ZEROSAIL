@@ -101,7 +101,7 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 | Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile: discard args attached, but guest-TRIM host reclaim not measured on the tested IDE/sda image (scratch tests: no host reclaim through guest TRIM paths; offline compact is the measured reclaim path, see usage.md Storage). Disk-file checkpoints; `zero-sail disk info\|snapshots\|compact` for offline inspection/reclaim |
 | Launchers (`play` + `gui`) | Done | `play` TUI and `gui` share `images/launcher-settings.json`: profile picker, VM start/stop, per-profile settings, serial-log tail in both; FGO launch and checkpoints in the TUI; update banner in the GUI. Settings cover CPU model and kernel-append override (GUI/TUI parity) plus machine/VGA/audio device/USB tablet/RAM guard; loadvm/snapshot tags, ports and bridge toggle are deferred knobs, not persisted settings |
 | Hardware probe & CI | Done | Probe: native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; failures leave sysinfo's value untouched. CI: Windows runs `cargo fmt --check`, then cargo test + release build; Linux/macOS run `cargo test` in CI (runtime still untested); `actions/checkout` v5 (Node 24); no clippy step |
-| Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and checksum-verified `zero-sail update` from GitHub releases exist — see [Packaging](#packaging) |
+| Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and `zero-sail update` (checksum-verified, plus a minisign gate over `SHA256SUMS.txt` whose pins are empty placeholders today — it warns `not-configured` and proceeds checksum-only, fail-closed once real keys are pinned) from GitHub releases exist — see [Packaging](#packaging) |
 
 Overall: ~70/100 toward the playable milestone (30 FPS stable + audio + seamless input) — an
 informal tracker estimate, not a product claim. Audio and seamless input are in; 30 FPS
@@ -248,7 +248,12 @@ per-guest narratives: [results.md](docs/results.md).
 Goal: a double-clickable `zero-sail.exe` whose first run takes a user from a clean checkout
 to a bootable FGO guest, without bundling anyone else's game data. The **first-run UX half
 is implemented** (`zero-sail setup`, `checkpoint`, the `play` TUI and the `gui` window);
-**release packaging** (icon, portable zip vs installer, signing) is planned/undecided — see
+**release packaging** is partly automated: each pre-release tag publishes the
+portable Windows zip, experimental Linux/macOS tarballs and a regenerated
+`SHA256SUMS.txt` automatically (the shipped archives contain only the binary —
+the docs-in-zip layout proposed in packaging.md §2 was never adopted); still
+open are the icon, an installer, a stable release process and the signing
+ceremony (placeholder pins — see below) — see
 [docs/packaging.md](docs/packaging.md).
 
 ## Contributing
@@ -259,7 +264,9 @@ Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.
 
 Release build: `cargo build --release` → `zero-sail.exe`; `zero-sail help` lists the
 first-run UX (`setup`, `play`, `gui`). `zero-sail update` self-updates from GitHub releases
-(checksum-verified zip swap; see
+(checksum-verified zip swap, plus a detached-minisign gate over `SHA256SUMS.txt`
+whose pins are empty placeholders today — it warns `not-configured` and proceeds
+checksum-only, fail-closed once real keys are pinned; see
 [docs/packaging.md](docs/packaging.md#6-self-update-mvp-implemented-2026-12-12)).
 
 ## Non-goals
