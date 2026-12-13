@@ -1864,10 +1864,13 @@ mod tests {
             txt_record_path(Path::new("images/checkpoints/r4.qcow2")),
             PathBuf::from("images/checkpoints/r4.qcow2.txt")
         );
-        assert_eq!(
-            profile_from_disk_path(Path::new(r"E:\zero-sail\images\bliss-data.qcow2")),
-            Some("bliss")
-        );
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                profile_from_disk_path(Path::new(r"E:\zero-sail\images\bliss-data.qcow2")),
+                Some("bliss")
+            );
+        }
         assert_eq!(
             profile_from_disk_path(Path::new("images/bliss16-data.qcow2")),
             Some("bliss16")

@@ -9,8 +9,8 @@ with recorded guest/game runs; Linux and macOS are kept compiling but are
 | Host | Status | Default accelerator | Default audio backend | Notes |
 |---|---|---|---|---|
 | Windows 10/11 x86_64 | **Supported, tested** | `whpx` | `dsound` | Reference host: AMD Ryzen 7 5700X3D + QEMU 11.1.0; see [compatibility.md](compatibility.md). WHPX has the XSAVE/`-cpu` caveat. |
-| Linux x86_64 / aarch64 | **Compiles, untested** | `kvm` | `pa` | CI runs `cargo check --all-targets` only. Needs `/dev/kvm` for KVM; QEMU/adb discovery is PATH/env-based. |
-| macOS arm64 / x86_64 | **Compiles, untested** | `hvf` | `coreaudio` | CI runs `cargo check --all-targets` only. Needs Hypervisor.framework (HVF); no recorded guest run. |
+| Linux x86_64 / aarch64 | **Compiles, untested** | `kvm` | `pa` | `cargo test` runs in CI on Linux; runtime remains untested (no recorded KVM guest runs). Needs `/dev/kvm` for KVM; QEMU/adb discovery is PATH/env-based. |
+| macOS arm64 / x86_64 | **Compiles, untested** | `hvf` | `coreaudio` | `cargo test` runs in CI on macOS; runtime remains untested (no recorded HVF guest runs). Needs Hypervisor.framework (HVF); no recorded guest run. |
 | Other (e.g. FreeBSD) | **Not supported** | `tcg` | `none` | Compiles as far as the OS mapping goes; no CI, no support. |
 
 `src/platform.rs` owns the static accelerator/audio defaults above.
@@ -62,16 +62,16 @@ guest), not a host-platform assumption.
 - **Windows-only conveniences are absent**: no hidden-console process
   creation, commit-charge RAM guard, disk-kind enrichment, serial-port
   sharing-violation hint, or Ctrl-C partial summaries elsewhere.
-- **CI only compile-checks** Linux/macOS: `cargo test` still runs on
-  Windows only, because many tests assume Windows paths/behavior.
+- **`cargo test` runs on Linux/macOS in CI**, but that proves host-side
+  unit logic only; runtime remains untested (no recorded KVM/HVF guest runs).
 
 ## What a future release would need
 
 1. **Runtime test matrix**: boot each guest profile under KVM and HVF,
    verify adb, display/screendump, audio enumeration, snapshots, and
    record per-accelerator CPU/machine defaults.
-2. **Tests on Linux/macOS in CI** (not just `cargo check`), after making
-   path/OS-dependent tests platform-aware.
+2. **Runtime tests on Linux/macOS**: host-side `cargo test` now runs in
+   CI; guest runs under KVM/HVF are still missing.
 3. **Portable input bridge**: evdev/uinput or XTest on Linux, CGEvent on
    macOS, plus a documented adb-only fallback.
 4. **Audio backend detection** (`-audiodev help`) with a safe `none`
