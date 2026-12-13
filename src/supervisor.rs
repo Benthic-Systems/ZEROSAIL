@@ -479,9 +479,14 @@ impl QemuConfig {
             ));
         }
         if let Some(disk) = &self.disk {
+            // Writable data disk only (the CD-ROM above stays readonly):
+            // pass guest discards/TRIM through to the qcow2 (`discard=unmap`)
+            // and unmap host clusters on zero writes (`detect-zeroes=unmap`),
+            // so freed guest space actually shrinks the image instead of
+            // growing it forever (docs/usage.md § Storage).
             args.push("-drive".to_string());
             args.push(format!(
-                "file={},if=ide,index=0,format=qcow2",
+                "file={},if=ide,index=0,format=qcow2,discard=unmap,detect-zeroes=unmap",
                 disk.display()
             ));
         }
@@ -5035,6 +5040,40 @@ mod tests {
     }
 
     #[test]
+    fn data_disk_drive_has_discard_and_zero_detect_only_for_writable_disk() {
+        // The writable data disk is the only drive that gets
+        // discard/detect-zeroes: guest TRIM and zero writes then release
+        // host clusters in the qcow2 instead of growing it forever.
+        let cfg = QemuConfig {
+            cdrom: Some(PathBuf::from("images/bliss-v15.9.2.iso")),
+            disk: Some(PathBuf::from("images/bliss-data.qcow2")),
+            ..QemuConfig::default()
+        };
+        let args = cfg.build_args();
+        let drives: Vec<&str> = args
+            .iter()
+            .filter(|a| a.starts_with("file="))
+            .map(|a| a.as_str())
+            .collect();
+        assert_eq!(
+            drives,
+            vec![
+                "file=images/bliss-v15.9.2.iso,media=cdrom,if=ide,index=2,readonly=on",
+                "file=images/bliss-data.qcow2,if=ide,index=0,format=qcow2,\
+                 discard=unmap,detect-zeroes=unmap",
+            ]
+        );
+        // No data disk, no drive: the options never leak onto the cdrom.
+        let cdrom_only = QemuConfig {
+            cdrom: Some(PathBuf::from("images/bliss-v15.9.2.iso")),
+            ..QemuConfig::default()
+        };
+        let joined = cdrom_only.build_args().join(" ");
+        assert!(!joined.contains("discard="), "args: {joined}");
+        assert!(!joined.contains("detect-zeroes="), "args: {joined}");
+    }
+
+    #[test]
     fn args_include_android_devices_when_configured() {
         let cfg = QemuConfig {
             machine: Some("q35".to_string()),
@@ -5070,7 +5109,10 @@ mod tests {
             "args: {joined}"
         );
         assert!(
-            joined.contains("file=images/android-data.qcow2,if=ide,index=0,format=qcow2"),
+            joined.contains(
+                "file=images/android-data.qcow2,if=ide,index=0,format=qcow2,\
+                 discard=unmap,detect-zeroes=unmap"
+            ),
             "args: {joined}"
         );
         assert!(

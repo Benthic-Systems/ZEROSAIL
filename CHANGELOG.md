@@ -53,6 +53,18 @@ release packaging (icon, installer) is planned but undecided; see
     boots reuse the disk untouched, so apps, settings and completed
     downloads persist (Phase 2c). Formatting detection is
     conservative (ext superblock magic; never wipe on a guess).
+  - Data-disk drives now pass `discard=unmap,detect-zeroes=unmap`
+    (writable disk only; the CD-ROM stays readonly), so guest
+    TRIM/discard and zero writes release host clusters instead of
+    growing the qcow2 forever.
+  - `zero-sail disk info|snapshots|compact <img>`: qemu-img
+    inspection (virtual/disk size, internal snapshot tags) and
+    offline compaction (`qemu-img convert -O qcow2` to a temp file
+    beside the image, then an atomic replace; before/after sizes).
+    `compact` refuses while any qemu-system process runs, outside
+    `images/` without `--force`, and with internal snapshots without
+    `--force` (convert drops them); `--dry-run` only checks and
+    reports. On error only its own temp file is removed.
 
 - **Display**
   - SDL `--window` display plus headless QMP screendumps and adb

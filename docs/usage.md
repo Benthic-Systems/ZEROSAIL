@@ -141,6 +141,41 @@ cargo run -- fgo-test --guest bliss16 --accel tcg --cpu max --rounds 30 \
 `--no-reinstall` skips only `install-multiple` on a disk you assert already
 has the splits (`pm path` and the package version are still verified).
 
+## Storage: discard and compaction
+
+The writable data disk is attached with
+`discard=unmap,detect-zeroes=unmap` (the CD-ROM stays readonly), so guest
+TRIM/discard requests and zero writes release host clusters in the qcow2
+instead of letting it grow forever. For the guest to actually issue
+discards, trim from inside Android (e.g. `adb shell sm fstrim` or
+`fstrim /data`) or mount `/data` with `discard`; without TRIM the image
+only shrinks on explicit zero writes.
+
+Inspect and reclaim an offline image with the `disk` subcommand:
+
+```bash
+cargo run -- disk info images/bliss-data.qcow2
+# virtual size, host disk size and internal snapshots (qemu-img info)
+
+cargo run -- disk snapshots images/bliss-data.qcow2
+# internal snapshot tags (qemu-img snapshot -l)
+
+cargo run -- disk compact images/bliss-data.qcow2 --dry-run
+# safety checks + sizes only; no writes
+
+cargo run -- disk compact images/bliss-data.qcow2
+# qemu-img convert -O qcow2 into a temp file beside the image, then an
+# atomic replace; prints before/after sizes
+```
+
+`compact` refuses while any `qemu-system` process is running, refuses
+paths outside `images/` unless `--force`, and refuses images with internal
+snapshots unless `--force` — `qemu-img convert` keeps only the active
+layer and therefore **drops** every internal snapshot. On error only the
+temp file it created is removed; the original image is never touched.
+`qemu-img` is taken from `$ZERO_SAIL_QEMU_IMG`, else from the QEMU
+binary's directory, else from `PATH`.
+
 ## First-run wizard, checkpoints, launcher
 
 ```bash

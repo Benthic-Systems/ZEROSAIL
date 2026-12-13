@@ -12,6 +12,7 @@
 //! `probe` runs.
 
 mod bridge;
+mod disk;
 mod fps_overlay;
 mod gui;
 mod hashing;
@@ -219,6 +220,16 @@ USAGE:
                              delete is how a stale checkpoint is cleared.
                              Interactive confirmation unless --yes.
   zero-sail checkpoint --help  Usage for the checkpoint actions.
+  zero-sail disk <info|snapshots|compact> <img> [--force] [--dry-run]
+                             qcow2 storage maintenance (docs/usage.md):
+                             info prints virtual/disk size + internal
+                             snapshots; snapshots lists internal tags;
+                             compact rewrites the image with
+                             qemu-img convert and atomically replaces
+                             it. Refuses while any qemu-system runs;
+                             --force is needed outside images/ and to
+                             drop internal snapshots. --dry-run only
+                             checks and reports.
   zero-sail bridge [--title-pattern P] [--adb P] [--adb-serial S] [--dry-run]
                              Seamless mouse->touch bridge for the QEMU window
                              (Rust bridge; Windows
@@ -1092,6 +1103,7 @@ fn main() -> ExitCode {
         "image" => image::run_image(&args[1..]),
         "setup" => launcher::run_setup(&args),
         "checkpoint" => launcher::run_checkpoint(&args),
+        "disk" => disk::run_disk(&args),
         "play" => tui::run_play(&args),
         "gui" => gui::run_gui(&args),
         "update" => update::run_update(&args),
