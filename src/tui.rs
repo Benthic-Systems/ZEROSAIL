@@ -116,17 +116,12 @@ out, Ctrl-C quits. See docs/launcher.md for the full key map.
 
 /// Renderer choice: QEMU's default software VGA vs the verified VirGL
 /// shape (`virtio-vga-gl` + the minigbm/arcvm append fragment).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Renderer {
+    #[default]
     Software,
     Virgl,
-}
-
-impl Default for Renderer {
-    fn default() -> Self {
-        Self::Software
-    }
 }
 
 impl Renderer {
@@ -147,17 +142,12 @@ impl Renderer {
 
 /// Display shape: an SDL window (`--window`) or headless
 /// (`-display none` / egl-headless for GL devices).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum VideoMode {
+    #[default]
     Window,
     Headless,
-}
-
-impl Default for VideoMode {
-    fn default() -> Self {
-        Self::Window
-    }
 }
 
 impl VideoMode {
@@ -724,16 +714,8 @@ impl App {
                 // The spawn worker is detached: wait for its verdict, then
                 // shut a successful session down (a failed one has no
                 // child left). Never exit while it could still produce one.
-                loop {
-                    match self.recv_vm_event() {
-                        Some(VmEvent::Started { mut session, .. }) => {
-                            let _ = session.shutdown();
-                            break;
-                        }
-                        Some(VmEvent::StartFailed(_)) | Some(VmEvent::Stopped { .. }) | None => {
-                            break
-                        }
-                    }
+                if let Some(VmEvent::Started { mut session, .. }) = self.recv_vm_event() {
+                    let _ = session.shutdown();
                 }
             }
             VmState::Stopping { .. } => {
@@ -1727,7 +1709,7 @@ fn empty_profile() -> &'static ProfileView {
 /// Clear a centered popup area and render a bordered message.
 fn draw_popup(frame: &mut Frame, title: &str, body: &str, hint: &str) {
     let area = frame.area();
-    let width = area.width.saturating_sub(8).min(90).max(20);
+    let width = area.width.saturating_sub(8).clamp(20, 90);
     let height = 7.min(area.height);
     let popup = Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
