@@ -583,7 +583,9 @@ pub(crate) fn perform_update_with_pins(
     verify_sha256(&zip, &expected)?;
     let (exe, entry_name) = extract_preferred(&zip, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME])?;
     if !exe.starts_with(b"MZ") {
-        return Err(format!("the extracted {entry_name} is not a Windows PE (no MZ header)"));
+        return Err(format!(
+            "the extracted {entry_name} is not a Windows PE (no MZ header)"
+        ));
     }
     let target_exe = resolve_target_exe(install_exe, entry_name);
 
@@ -663,8 +665,7 @@ fn resolve_target_exe(install_exe: &Path, entry_name: &str) -> PathBuf {
     };
     let running = file_name.to_string_lossy();
     let known = |name: &str| {
-        name.eq_ignore_ascii_case(LEGACY_EXE_NAME)
-            || name.eq_ignore_ascii_case(CANONICAL_EXE_NAME)
+        name.eq_ignore_ascii_case(LEGACY_EXE_NAME) || name.eq_ignore_ascii_case(CANONICAL_EXE_NAME)
     };
     if !known(&running) || !known(entry_name) || running.eq_ignore_ascii_case(entry_name) {
         return install_exe.to_path_buf();
@@ -897,7 +898,10 @@ fn extract_preferred<'a>(zip: &[u8], prefs: &[&'a str]) -> Result<(Vec<u8>, &'a 
             Err(ExtractOutcome::Other(msg)) => return Err(msg),
         }
     }
-    Err(format!("zip: {} not found in the archive", prefs.join(" or ")))
+    Err(format!(
+        "zip: {} not found in the archive",
+        prefs.join(" or ")
+    ))
 }
 
 // ---------------------------------------------------------------------
@@ -996,12 +1000,14 @@ impl SwapPlan {
     ) -> RollbackOutcome {
         let source = rename(&self.backup_exe, &self.source_exe).map_err(|e| e.to_string());
         let displaced_result = if displaced {
-            rename(&self.displaced_backup_exe, &self.target_exe)
-                .map_err(|e| e.to_string())
+            rename(&self.displaced_backup_exe, &self.target_exe).map_err(|e| e.to_string())
         } else {
             Ok(())
         };
-        RollbackOutcome { source, displaced: displaced_result }
+        RollbackOutcome {
+            source,
+            displaced: displaced_result,
+        }
     }
 
     /// The `; ...` segment of an error message reporting what the
@@ -1079,9 +1085,7 @@ impl SwapPlan {
             // Primary: only when the swap demonstrably never
             // completed (target present => post-success state, W-1
             // split-brain guard: never resurrect the old name).
-            if !self.source_exe.is_file()
-                && self.backup_exe.is_file()
-                && !self.target_exe.is_file()
+            if !self.source_exe.is_file() && self.backup_exe.is_file() && !self.target_exe.is_file()
             {
                 rename(&self.backup_exe, &self.source_exe).map_err(|e| {
                     format!(
@@ -1994,7 +1998,10 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
         assert!(!source.exists());
         assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
-        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert_eq!(
+            std::fs::read(&plan.displaced_backup_exe).unwrap(),
+            b"old canonical"
+        );
         assert!(!staged.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2035,7 +2042,10 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"new legacy");
         assert!(!source.exists());
         assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old canonical");
-        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old legacy");
+        assert_eq!(
+            std::fs::read(&plan.displaced_backup_exe).unwrap(),
+            b"old legacy"
+        );
         assert!(!staged.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2058,7 +2068,10 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"new canonical");
         assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
-        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert_eq!(
+            std::fs::read(&plan.displaced_backup_exe).unwrap(),
+            b"old canonical"
+        );
         assert_eq!(std::fs::read(&staged).unwrap(), b"staged exe");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2236,7 +2249,10 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(std::fs::read(&plan.backup_exe).unwrap(), b"old legacy");
         assert!(!target.exists());
-        assert_eq!(std::fs::read(&plan.displaced_backup_exe).unwrap(), b"old canonical");
+        assert_eq!(
+            std::fs::read(&plan.displaced_backup_exe).unwrap(),
+            b"old canonical"
+        );
         assert_eq!(std::fs::read(&staged).unwrap(), b"new canonical");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2575,8 +2591,7 @@ mod tests {
         assert_eq!(entry_name, "zero-sail.exe");
 
         let neither = stored_zip_multi(&[("other.exe", b"MZ-other")]);
-        let err = extract_preferred(&neither, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME])
-            .unwrap_err();
+        let err = extract_preferred(&neither, &[CANONICAL_EXE_NAME, LEGACY_EXE_NAME]).unwrap_err();
         assert!(err.contains("not found"), "{err}");
 
         // Present-but-invalid preferred entry: hard error, no
@@ -2646,7 +2661,10 @@ mod tests {
             dir.join("zero-sail.exe")
         );
         // No file name resolves to itself.
-        assert_eq!(resolve_target_exe(Path::new(".."), "zerosail.exe"), PathBuf::from(".."));
+        assert_eq!(
+            resolve_target_exe(Path::new(".."), "zerosail.exe"),
+            PathBuf::from("..")
+        );
 
         // Perform-level: a non-MZ preferred entry refuses without
         // falling back to the valid legacy entry, touching nothing.
