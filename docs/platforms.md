@@ -4,12 +4,16 @@ Zero Sail is Windows-first. The Windows host is the only configuration
 with recorded guest/game runs; Linux and macOS are kept compiling but are
 **untested** at runtime. Silence in this document is not support.
 
-Release status: from the next pre-release, **experimental** prebuilt
-assets ship for Linux/macOS alongside the Windows zip
+Release status: since v0.1.0-pre.3 (2026-12-13), **experimental**
+prebuilt assets ship for Linux/macOS alongside the Windows zip
 (`zero-sail-<ver>-linux-x86_64.tar.gz`,
 `zero-sail-<ver>-macos-aarch64.tar.gz`; the macOS asset assumes the
-arm64 `macos-latest` runner). CI `cargo test` was green on Linux and
-macOS (363 tests, 2026-12-12, run 49063135606). That proves compilation
+arm64 `macos-latest` runner). CI `cargo test` now runs on a 4-leg
+Linux/macOS matrix (`ubuntu-latest`, `ubuntu-24.04-arm`,
+`macos-latest`, `macos-15-intel`) plus the Windows job. The first run
+containing the arm/intel legs (49065834511, 2026-12-13, pushed as tip
+20038fc including fb3e7cc) was green on all four legs (384 tests
+passed per leg). That proves compilation
 and host-side unit logic only: runtime remains untested — there are no
 recorded KVM/HVF guest boots, no input bridge off-Windows (adb-only
 fallback), and the experimental unix assets are built without the musl
@@ -22,8 +26,10 @@ support claim.
 | Host | Status | Default accelerator | Default audio backend | Notes |
 |---|---|---|---|---|
 | Windows 10/11 x86_64 | **Supported, tested** | `whpx` | `dsound` | Reference host: AMD Ryzen 7 5700X3D + QEMU 11.1.0; see [compatibility.md](compatibility.md). WHPX has the XSAVE/`-cpu` caveat. |
-| Linux x86_64 / aarch64 | **Compiles, untested** | `kvm` | `pa` | Experimental prebuilt asset (`zero-sail-<ver>-linux-x86_64.tar.gz`) from the next pre-release; `cargo test` green in CI (363 tests, 2026-12-12, run 49063135606); runtime remains untested (no recorded KVM guest runs). Needs `/dev/kvm` for KVM; QEMU/adb discovery is PATH/env-based. |
-| macOS arm64 / x86_64 | **Compiles, untested** | `hvf` | `coreaudio` | Experimental prebuilt asset (`zero-sail-<ver>-macos-aarch64.tar.gz`, arm64) from the next pre-release; `cargo test` green in CI (363 tests, 2026-12-12, run 49063135606); runtime remains untested (no recorded HVF guest runs). Needs Hypervisor.framework (HVF); no recorded guest run. |
+| Linux x86_64 | **Compiles, CI-tested (host-side), runtime untested** | `kvm` | `pa` | Experimental prebuilt asset (`zero-sail-<ver>-linux-x86_64.tar.gz`, shipped since v0.1.0-pre.3); `cargo test` green in CI (`ubuntu-latest` leg, run 49065834511); runtime remains untested (no recorded KVM guest runs). Needs `/dev/kvm` for KVM; QEMU/adb discovery is PATH/env-based. |
+| Linux aarch64 | **CI-tested (host-side, code-health only), runtime not supported** | `tcg` (x86 guests) | `pa` | `cargo test` green in CI (`ubuntu-24.04-arm` leg, run 49065834511) — code-health/portability only: aarch64 hosts run our x86_64 guests only via TCG, so this is **NOT a supported runtime** (the static `kvm` OS default below does not make it one). No aarch64 Linux prebuilt asset (release ships linux-x86_64 only). |
+| macOS arm64 | **Compiles, CI-tested (host-side), runtime untested** | `hvf` | `coreaudio` | Experimental prebuilt asset (`zero-sail-<ver>-macos-aarch64.tar.gz`, arm64, shipped since v0.1.0-pre.3); `cargo test` green in CI (`macos-latest` leg, run 49065834511); runtime remains untested (no recorded HVF guest runs). Needs Hypervisor.framework (HVF); no recorded guest run. |
+| macOS x86_64 | **CI-tested (host-side), runtime untested** | `hvf` | `coreaudio` | `cargo test` green in CI (`macos-15-intel` leg, run 49065834511); HVF runtime still untested (no recorded HVF guest runs). No x86_64 macOS prebuilt asset (release ships macos-aarch64 only). Needs Hypervisor.framework (HVF). |
 | Other (e.g. FreeBSD) | **Not supported** | `tcg` | `none` | Compiles as far as the OS mapping goes; no CI, no support. |
 
 `src/platform.rs` owns the static accelerator/audio defaults above.
@@ -69,9 +75,10 @@ guest), not a host-platform assumption.
 - **QEMU/adb packaging and discovery.** `locate_qemu`/`locate_adb`
   search Windows install locations first; Linux/macOS depend on
   `ZERO_SAIL_QEMU`/`ZERO_SAIL_ADB` or PATH. Experimental prebuilt
-  tarballs ship from the next pre-release (see above), but there are
-  still no Linux/macOS packages or installers (deb/rpm/AppImage,
-  Homebrew, signed macOS app).
+  tarballs have shipped since v0.1.0-pre.3 (see above; asset packaging
+  partially done), but there are still no Linux/macOS packages or
+  installers (deb/rpm/AppImage, Homebrew, signed macOS app) and no
+  signing — those packaging items remain open.
 - **Runtime behavior is unproven.** No Android guest has been booted
   under KVM or HVF. Display/GL (`sdl`, `egl-headless`, VirGL), snapshots,
   and the per-accelerator CPU/machine tuples are all validated only on
@@ -79,9 +86,12 @@ guest), not a host-platform assumption.
 - **Windows-only conveniences are absent**: no hidden-console process
   creation, commit-charge RAM guard, disk-kind enrichment, serial-port
   sharing-violation hint, or Ctrl-C partial summaries elsewhere.
-- **`cargo test` is green on Linux/macOS in CI** (363 tests,
-  2026-12-12, run 49063135606), but that proves host-side unit logic
-  only; runtime remains untested (no recorded KVM/HVF guest runs).
+- **`cargo test` is green on Linux/macOS in CI on 4 legs** (384 tests
+  passed per leg in run 49065834511, 2026-12-13, the first run
+  containing the `ubuntu-24.04-arm`/`macos-15-intel` legs), but that
+  proves host-side unit logic/code portability only — aarch64 Linux is
+  code-health only (TCG-only for x86 guests, not a supported runtime);
+  runtime remains untested (no recorded KVM/HVF guest runs).
 
 ## What a future release would need
 
@@ -89,15 +99,17 @@ guest), not a host-platform assumption.
    verify adb, display/screendump, audio enumeration, snapshots, and
    record per-accelerator CPU/machine defaults.
 2. **Runtime tests on Linux/macOS**: host-side `cargo test` now runs in
-   CI; guest runs under KVM/HVF are still missing.
+   CI on four legs (including aarch64 Linux code-health only and Intel
+   macOS); guest runs under KVM/HVF are still missing.
 3. **Portable input bridge**: evdev/uinput or XTest on Linux, CGEvent on
    macOS, plus a documented adb-only fallback.
 4. **Audio backend detection wiring**: the `-audiodev help` parser is
    merged in `src/probe.rs`; wire it into the supervisor with a safe
    `none` fallback instead of static per-OS names.
 5. **Cross-platform QEMU/adb discovery and packaging** beyond the
-   experimental tarballs (deb/rpm/AppImage, Homebrew, signed macOS app),
-   with per-platform install docs.
+   experimental tarballs (shipped since v0.1.0-pre.3 — asset packaging
+   partially done): deb/rpm/AppImage, Homebrew, and a signed macOS app
+   are still open, with per-platform install docs.
 6. **Platform-specific documentation and troubleshooting**, including
    hypervisor setup (KVM groups/module, HVF entitlements) and known
    QEMU-build differences.
