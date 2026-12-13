@@ -43,9 +43,10 @@ The TUI twin (`zero-sail play`) shares the same settings file.*
   stop the VM, edit settings and tail the serial log — plus FGO
   launch and checkpoint management in the TUI.
 - **First-run wizard** (`zero-sail setup`), disk-file checkpoints
-  (`zero-sail checkpoint`), and leaner disks: the data disk passes
-  guest discard through, and `zero-sail disk info|snapshots|compact`
-  inspects and reclaims space offline.
+  (`zero-sail checkpoint`), and leaner disks: the data disk exposes
+  discard to the guest, but scratch tests measured no host reclaim
+  through guest TRIM paths; `zero-sail disk info|snapshots|compact`
+  inspects the image and compact reclaims space offline.
 - **RAM evidence** (`zero-sail memsample`): read-only host+guest RAM
   sampling to JSONL, so the `-m 6144` (6 GiB) guest-RAM A/B is decided
   from data, not guesses.
@@ -64,9 +65,10 @@ The TUI twin (`zero-sail play`) shares the same settings file.*
 - Launches either headless (screendump-driven) or windowed with the
   mouse-to-touch bridge, from the CLI, the `play` TUI or the `gui`
   window.
-- Persists each guest on its own data disk (with discard passthrough),
-  checkpoints it as a host-side file copy, and can restore internal
-  snapshots instead of cold-booting.
+- Persists each guest on its own data disk (discard args attached;
+  guest-TRIM reclaim not measured — offline compact is the measured
+  reclaim path, see usage.md Storage), checkpoints it as a host-side
+  file copy, and can restore internal snapshots instead of cold-booting.
 
 **Doesn't:**
 
@@ -87,24 +89,24 @@ product claim. Headline numbers, recorded rather than promised:
 
 | Headline | Recorded state |
 |---|---|
-| Battle presentation | Median **33.0 FPS**, mean **27.3 FPS** in today's battle capture — close to the 30 FPS cap on average, but 30 FPS *stable* is **not yet achieved** (a stutter tail remains) |
+| Battle presentation | Median 33.0 FPS, mean 27.3 FPS in the recorded battle capture (SF ring p50 30.3 ms) — but 30 FPS stable is not yet achieved (a stutter tail remains). E1/E5 title/map tests found production ≈ presents (~34-35 ms), invariant at 144 Hz |
 | Audio | Working (host audio by default; mutes only while dragging the QEMU window) |
 | Input | Working via the Rust mouse-to-touch bridge (taps/drags/scroll land as real touches); `--usb-tablet` remains experimental |
-| Guest RAM | **6 GiB is the target under test** (`-m 6144`, gated by `memsample` data); `fgo-test` and the launchers still default to 8192 MiB |
+| Guest RAM | 6144 MiB (6 GiB) is the default for fgo-test and the launchers (since 69ae8f4); boot-android remains 4096 MiB; --memory overrides. Battle windows at 6144 MB: min MemAvailable 3.30 GiB, swap delta 0, no LMK |
 
 | Area | Status | Notes |
 |---|---|---|
 | FGO runs under QEMU/WHPX | Done | Boots on all three guest profiles (Rank S) and reaches gameplay in the Android guest. Bliss 16 arm64 needs TCG on the tested host. |
 | Game progress | Partial | Bliss 16/TCG: title + login, tutorial to `BattleScene` setup (Rank B + D). Bliss 15 arm64/WHPX: tutorial battle fought and resolved (Rank EX). Bliss 15 ARM32: 1.37 GB download done, title-load crash (Rank C+). Android-x86 9: disclaimer, then a stall (Rank A). |
-| Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile with guest discard passthrough (`discard=unmap,detect-zeroes=unmap`), disk-file checkpoints, and `zero-sail disk info\|snapshots\|compact` for offline inspection/compaction. |
+| Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile (discard args attached, but guest-TRIM host reclaim was not measured on the tested IDE/sda image), disk-file checkpoints, and `zero-sail disk info\|snapshots\|compact` for offline inspection/reclaim. |
 | Input | Working | Rust mouse-to-touch bridge (`bridge`, auto-spawned for `--window`) injects real touches FGO accepts; the experimental `--usb-tablet` path also exists (windowed only, not the shipped path). |
 | Audio | Working | Host audio by default (`intel-hda`/`hda-duplex`, `dsound` on Windows); only mutes/stutters while dragging the QEMU window. |
 | RAM measurement | Done | `zero-sail memsample` samples host QEMU working set/private/peak and guest meminfo/vmstat/zram to JSONL beside a run; it changes no launch argument. The `-m 6144` (6 GiB) A/B is decided from its data. |
 | Hardware probe | Done | Native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; every failure leaves sysinfo's value untouched. |
-| 30 FPS stable | Partial (not yet stable) | Menus 30–34 FPS; battle median 33.0 FPS / mean 27.3 FPS today, but ~9.5% of frames >50 ms in the recorded capture (stutter tail) — the median is at the cap, stability is not. |
-| FPS unlock / 60 FPS | Not done | The display path cannot reach 60; a game-side hook would be needed and carries ban/ToS risk. No 144 FPS battle claim is made for any emulator (see "doesn't do" above). |
+| 30 FPS stable | Partial (not yet stable) | Menus 30–34 FPS; battle median 33.0 FPS / mean 27.3 FPS today, but ~9.5% of frames >50 ms in the recorded capture (stutter tail) — the median sits at ~30 FPS (~33 ms), stability does not. |
+| FPS unlock / 60 FPS | Not done | Presentation route closed by E1/E3/E5: production ≈ presents, no high-FPS option exposed, 144 Hz gave 28.7 FPS. >34 FPS needs faster frame production (translator/engine), not display pacing. No 144 FPS battle claim is made for any emulator (see "doesn't do" above). |
 | Launchers (`play` + `gui`) | Done | TUI (`play`) and egui GUI (`gui`) share `images/launcher-settings.json`: profile picker, VM start/stop, per-profile settings and serial-log tail in both, plus FGO launch and checkpoints in the TUI and an update banner in the GUI. Settings now cover CPU model and kernel-append override (GUI/TUI parity) plus machine / VGA device / audio device / USB tablet / RAM guard; loadvm/snapshot tags, ports and the bridge toggle remain deferred knobs, not persisted settings. |
-| CI | Done | Windows job runs `cargo test` + release build; Linux/macOS compile-only (`cargo check --all-targets`). `actions/checkout` is on v5 (Node 24); `rustfmt` cleaning of `gui.rs` is merged and a `cargo fmt --check` gate is in flight on the `ci-fmt` branch at this revision. |
+| CI | Done | Windows job runs cargo fmt --check, then cargo test + release build; Linux/macOS compile-only (cargo check --all-targets). actions/checkout is on v5 (Node 24). No clippy step runs in CI |
 | Release packaging | Not done | No tagged stable release, icon or installer yet; first-run UX (`setup`), both launchers and `zero-sail update` (checksum-verified self-update from GitHub releases) exist. |
 
 Overall: ~70/100 toward the playable milestone (30 FPS stable + audio +
@@ -261,7 +263,7 @@ Full evidence, caveats and per-guest narratives:
 | [Platforms](docs/platforms.md) | Windows/Linux/macOS support matrix and platform-assumption audit |
 | [Development](docs/development.md) | Build/test commands, repo layout, environment variables, `images/` policy |
 | [Packaging](docs/packaging.md) | First-run UX (implemented) and release-packaging analysis |
-| [Changelog](CHANGELOG.md) | Milestone log grouped by theme; no tagged releases yet |
+| [Changelog](CHANGELOG.md) | Milestone log grouped by theme; latest tag v0.1.0-pre.2 (pre-release), no stable tag yet |
 
 ## Packaging
 

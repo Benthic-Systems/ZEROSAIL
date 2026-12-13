@@ -147,12 +147,13 @@ has the splits (`pm path` and the package version are still verified).
 ## Storage: discard and compaction
 
 The writable data disk is attached with
-`discard=unmap,detect-zeroes=unmap` (the CD-ROM stays readonly), so guest
-TRIM/discard requests and zero writes release host clusters in the qcow2
-instead of letting it grow forever. For the guest to actually issue
-discards, trim from inside Android (e.g. `adb shell sm fstrim` or
-`fstrim /data`) or mount `/data` with `discard`; without TRIM the image
-only shrinks on explicit zero writes.
+`discard=unmap,detect-zeroes=unmap` (the CD-ROM stays readonly).
+Attaching the args is not reclaim: on the tested Bliss IDE/sda image
+the guest advertised discard but no tested guest path released host
+clusters — sm fstrim left the qcow2 size unchanged (no fstrim binary
+is installed; toybox blkdiscard on the mounted partition returns
+EBUSY, and whole-disk blkdiscard -f exited 0 with no size change).
+Reclaim space offline with disk compact below.
 
 Inspect and reclaim an offline image with the `disk` subcommand:
 

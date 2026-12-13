@@ -114,8 +114,9 @@ Notes and honesty constraints:
   must still install QEMU/adb, enable HypervisorPlatform, prep a guest
   and supply FGO splits. winget's current manifest schema/installer
   types must be checked at submission time; none are asserted here.
-  **(Recommended) defer until there are tagged releases** (none exist
-  yet — [CHANGELOG](../CHANGELOG.md)) and someone owns manifest upkeep.
+  **(Recommended) defer until there are stable tagged releases**
+  (pre-release tags v0.1.0-pre.1/-pre.2 exist; no stable tag yet —
+  [CHANGELOG](../CHANGELOG.md)) and someone owns manifest upkeep.
 - **Code signing, stated honestly:** avoiding unknown-publisher
   warnings requires a code-signing certificate/identity, which costs
   money and involves identity verification. No prices are stated or
@@ -268,9 +269,10 @@ every check, accumulates the failures, and ends by printing the next
 7. **Go:** print the exact next `fgo-test` command and the rank-scale
    pointer (S boot / A launch / C download / B title / D login).
 
-## 4. Release checklist (for the first tagged release)
+## 4. Release checklist (for the first stable tagged release)
 
-No tagged releases exist yet and the release process is TBD
+Pre-release tags v0.1.0-pre.1/-pre.2 exist; no stable tagged release
+yet and the (stable) release process is TBD
 ([CHANGELOG](../CHANGELOG.md)); this is the proposed process, with
 version/date filled in by the user at release time (none invented
 here).
@@ -354,8 +356,9 @@ document.
   (src/prep.rs) handles Android-x86/Bliss guest prep, the formatter
   guest (`prep linux-smoke`) and `prep strace-guest`; `setup` offers to
   run it in-process and `--yes` auto-accepts. No Python is needed.*
-- **winget submission** — **(recommended) defer** until tagged
-  releases exist and a maintainer owns per-version manifest upkeep (§1c).
+- **winget submission** — **(recommended) defer** until stable tagged
+  releases exist and a maintainer owns per-version manifest upkeep
+  (§1c; pre-release tags already exist).
 
 ## 6. Self-update (MVP implemented 2026-12-12)
 

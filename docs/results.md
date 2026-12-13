@@ -103,8 +103,10 @@ deterministic crash while loading the title screen on the graphics thread
   Engine Graphics API"), with 52× SET_SCANOUT (ctrl `0x103` / error
   `0x1203`); QEMU exited `0xc0000005` — superseded 2026-12-12 by the
   `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm` shape, which
-  runs FGO combat end-to-end (dwell at the internal 30 FPS cap; attack
-  effects translation-bound). See
+  runs FGO combat end-to-end (dwell presents in the ~30 FPS region in
+  the recorded rings; E1/E5 title/map tests found production ≈
+  presents, invariant at 144 Hz — production-bound there, not a
+  present-side hold; attack effects translation-bound). See
   [optimization.md P4](optimization.md).
 
 ## Bliss 16 — x86_64 guest; arm64 bundle needs TCG on this host

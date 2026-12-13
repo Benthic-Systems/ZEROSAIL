@@ -182,7 +182,7 @@ does not bypass Play Integrity/anti-tamper, redistribute FGO or
 Android images, or modify the game; emulators are unsupported by
 the publisher, so any use is with your own account/APK at your own
 risk. Full statement: [README non-goals](../README.md#non-goals).
-Release packaging is also undecided — there is no released build,
-icon or installer yet; see
+Release packaging is also undecided — there is no stable released
+build (pre-release tags exist), icon or installer yet; see
 [README packaging](../README.md#packaging) and
 [CHANGELOG.md](../CHANGELOG.md).

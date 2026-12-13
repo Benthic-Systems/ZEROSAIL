@@ -173,10 +173,11 @@ tick's fields to null — start it before boot if you want the
 boot window too. At exit it prints the summary that gates the
 memory A/Bs: minimum MemAvailable, maximum host working
 set/private/peak, and pswpin/pswpout deltas over the window.
-Decision use: a sustained min MemAvailable well above the 2 GiB a
-`-m 6144` A/B would remove, with zero swap-out at 8192 MiB,
-green-lights trying 6144; sustained large MemFree during battle
-with zero swap pressure green-lights a small balloon A/B.
+Recorded outcome: at 6144 MB, two battle windows gave min
+MemAvailable 3.30 GiB with zero swap-out/LMK — PASS — and 6144 became
+the fgo-test/launcher default. For a further balloon A/B, apply the
+same rule: sustained min MemAvailable well above the amount to be
+removed, with zero swap pressure.
 
 ## Building the in-guest diagnostics
 
