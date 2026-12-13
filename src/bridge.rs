@@ -24,7 +24,7 @@ use std::time::Duration;
 // is mirrored by a unit test below (the 13 wheel-math checks from
 // target/wheel-math-check.ps1 plus the tap/hold/drag/scroll cases).
 
-/// Host pixels of movement that turn a press+release into a drag-swipe.
+/// Guest pixels of movement that turn a press+release into a drag-swipe.
 pub const TAP_MOVE_THRESHOLD: i32 = 8;
 /// A motionless press held at least this long becomes a long-press.
 pub const HOLD_MIN_MS: i64 = 400;
@@ -48,6 +48,8 @@ pub const SCROLL_MS_MAX: i64 = 600;
 pub const SCROLL_IDLE_MS: i64 = 100;
 /// Heartbeat / hook-watchdog period.
 pub const HEARTBEAT_MS: i64 = 15000;
+/// I-03: cadence for re-querying the guest size off the pump thread.
+pub const GUEST_REFRESH_MS: i64 = 30_000;
 /// Throttle for the per-tick window re-find.
 pub const WINDOW_REFIND_MS: i64 = 1000;
 /// Patient-startup budget for `adb connect` + `wm size`.
@@ -100,20 +102,27 @@ pub fn wrap_duration_ms(release: u32, press: u32) -> i64 {
 pub enum Gesture {
     /// Quick press+release in place → `adb shell input touchscreen tap`.
     Tap,
-    /// Press, move >= 8 px, release → `adb shell input touchscreen swipe start end dur`.
+    /// Press, move >= 8 guest px, release → `adb shell input touchscreen swipe start end dur`.
     Drag { dur_ms: i64 },
     /// Press, >= 400 ms in place, release → timed same-point swipe.
     Hold { dur_ms: i64 },
 }
 
-/// Classify a completed press/release. `moved_host_px` is the Chebyshev
-/// distance between press and release in SCREEN pixels; `dur_ms` the
+/// Chebyshev distance between two guest points, in guest pixels (I-07):
+/// the larger of the axis moves, so the tap/drag threshold has the same
+/// guest meaning at any window size.
+pub fn guest_move_distance(a: (i32, i32), b: (i32, i32)) -> i32 {
+    (b.0 - a.0).abs().max((b.1 - a.1).abs())
+}
+
+/// Classify a completed press/release. `moved_guest_px` is the Chebyshev
+/// distance between press and release in GUEST pixels; `dur_ms` the
 /// (wrap-corrected) hold time. Returns `None` for a stale press (>5 s).
-pub fn classify_gesture(moved_host_px: i32, dur_ms: i64) -> Option<Gesture> {
+pub fn classify_gesture(moved_guest_px: i32, dur_ms: i64) -> Option<Gesture> {
     if !(0..=STALE_PRESS_MS).contains(&dur_ms) {
         return None;
     }
-    if moved_host_px >= TAP_MOVE_THRESHOLD {
+    if moved_guest_px >= TAP_MOVE_THRESHOLD {
         Some(Gesture::Drag {
             dur_ms: dur_ms.clamp(DRAG_MIN_MS, DRAG_MAX_MS),
         })
@@ -236,6 +245,37 @@ pub fn detach_purge_decision(
             }
         }
     }
+}
+
+/// Pack a guest size into one `u64` for the `AtomicU64` handoff from the
+/// off-pump refresher thread to the pump (I-03).
+pub fn pack_guest_size(w: i32, h: i32) -> u64 {
+    ((w as u32 as u64) << 32) | h as u32 as u64
+}
+
+/// Unpack a guest size packed by [`pack_guest_size`]. `None` if either
+/// dimension is zero or negative (invalid / never set).
+pub fn unpack_guest_size(p: u64) -> Option<(i32, i32)> {
+    let w = (p >> 32) as u32 as i32;
+    let h = p as u32 as i32;
+    if w <= 0 || h <= 0 {
+        None
+    } else {
+        Some((w, h))
+    }
+}
+
+/// Whether the periodic guest-size refresh is due (I-03). A backwards
+/// clock reading is never due: `since_ms` goes negative, below the interval.
+pub fn guest_refresh_due(now_ms: i64, last_ms: i64) -> bool {
+    since_ms(now_ms, last_ms) >= GUEST_REFRESH_MS
+}
+
+/// Whether a freshly queried guest size should replace the pump's current
+/// one: only on an actual change; a failed query (`None`) keeps the last
+/// good size.
+pub fn guest_size_changed(old: (i32, i32), new: Option<(i32, i32)>) -> bool {
+    matches!(new, Some(n) if n != old)
 }
 
 /// Client-area pixel → guest pixel. Clamps into the client rect instead of
@@ -395,7 +435,7 @@ mod win {
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
     use std::sync::mpsc::{self, SyncSender};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     use windows::core::PWSTR;
@@ -986,6 +1026,9 @@ mod win {
     struct Press {
         x: i32,
         y: i32,
+        /// Guest point mapped at press time (I-05); `None` falls back to
+        /// the live rect at release.
+        guest: Option<(i32, i32)>,
         t: u32,
     }
 
@@ -1006,6 +1049,9 @@ mod win {
         scroll_dirty: bool,
         scroll_last_tick: i64,
         scroll_pos: (i32, i32),
+        /// Guest point mapped at the last notch (I-05); `None` falls back
+        /// to the live rect at flush time.
+        scroll_guest: Option<(i32, i32)>,
         last_find_tick: i64,
         last_hb: i64,
         last_events: u64,
@@ -1076,21 +1122,29 @@ mod win {
             match ev.kind {
                 0 => {
                     focus_qemu(p.hwnd);
+                    // I-05: freeze the press point in guest coords now, so
+                    // a window resize/move during the press cannot remap it.
+                    let guest = screen_to_guest(p, ev.x, ev.y);
                     p.press = Some(Press {
                         x: ev.x,
                         y: ev.y,
+                        guest,
                         t: ev.data as u32,
                     });
                 }
                 2 => {
                     p.scroll_accum += ev.data;
                     p.scroll_pos = (ev.x, ev.y);
+                    p.scroll_guest = screen_to_guest(p, ev.x, ev.y);
                     p.scroll_dirty = true;
                     p.scroll_last_tick = now;
                 }
                 _ => {
                     let Some(press) = p.press.take() else { return };
-                    let mut a = screen_to_guest(p, press.x, press.y);
+                    // I-05: prefer the press point frozen at capture; the
+                    // live rect is only the fallback (and the refind+retry
+                    // below stays for a press captured mid-window-loss).
+                    let mut a = press.guest.or_else(|| screen_to_guest(p, press.x, press.y));
                     if a.is_none() {
                         // Window may have been recreated since the last
                         // pump check (QEMU restart): re-find, retry once.
@@ -1099,8 +1153,11 @@ mod win {
                         a = screen_to_guest(p, press.x, press.y);
                     }
                     let Some(a) = a else { return };
+                    // Release endpoint deliberately keeps the live rect
+                    // (I-05): you release where you release now.
                     let b = screen_to_guest(p, ev.x, ev.y).unwrap_or(a);
-                    let moved = (ev.x - press.x).abs().max((ev.y - press.y).abs());
+                    // I-07: threshold distance in guest px, not host px.
+                    let moved = guest_move_distance(a, b);
                     let dur = wrap_duration_ms(ev.data as u32, press.t);
                     let Some(g) = classify_gesture(moved, dur) else {
                         return;
@@ -1381,6 +1438,10 @@ mod win {
                  (swallowed -> adb touch gestures); Ctrl+C to stop"
             );
 
+            // I-03: paths for the guest-size refresher thread, cloned
+            // before `adb_path` moves into the sink below.
+            let refresher_adb = adb_path.clone();
+            let refresher_serial = opts.adb_serial.clone();
             let mut adb = Adb::new(adb_path, opts.adb_serial.clone());
             let start = Instant::now();
             let mut p = Pump {
@@ -1392,11 +1453,42 @@ mod win {
                 scroll_dirty: false,
                 scroll_last_tick: 0,
                 scroll_pos: (0, 0),
+                scroll_guest: None,
                 last_find_tick: -WINDOW_REFIND_MS,
                 last_hb: 0,
                 last_events: 0,
                 last_cursor: (0, 0),
             };
+            // I-03: refresh the guest size off the pump thread (the query
+            // has a 10 s timeout and must never block the pump) and hand
+            // the result over via an atomic; the pump swaps `p.guest` on
+            // its heartbeat tick, so `p.guest` stays pump-owned. The
+            // thread sleeps in 1 s slices so `STOP` breaks it promptly;
+            // `guest_refresh_due` gates the actual 30 s cadence.
+            let guest_atomic = Arc::new(AtomicU64::new(pack_guest_size(p.guest.0, p.guest.1)));
+            {
+                let a = guest_atomic.clone();
+                std::thread::spawn(move || {
+                    let started = Instant::now();
+                    let mut last_ms: i64 = 0;
+                    loop {
+                        std::thread::sleep(Duration::from_millis(1000));
+                        if STOP.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let now = now_ms(started);
+                        if !guest_refresh_due(now, last_ms) {
+                            continue;
+                        }
+                        last_ms = now;
+                        if let Some(s) = query_guest_size(&refresher_adb, &refresher_serial) {
+                            if unpack_guest_size(a.load(Ordering::SeqCst)) != Some(s) {
+                                a.store(pack_guest_size(s.0, s.1), Ordering::SeqCst);
+                            }
+                        }
+                    }
+                });
+            }
             loop {
                 if STOP.load(Ordering::SeqCst) {
                     break;
@@ -1426,7 +1518,13 @@ mod win {
                     let notches = f64::from(p.scroll_accum) / f64::from(SCROLL_UNIT);
                     p.scroll_accum = 0;
                     p.scroll_dirty = false;
-                    if let Some((gx, gy)) = screen_to_guest(&p, p.scroll_pos.0, p.scroll_pos.1) {
+                    // I-05: prefer the origin frozen at the last notch;
+                    // fall back to the live rect.
+                    let origin = p
+                        .scroll_guest
+                        .take()
+                        .or_else(|| screen_to_guest(&p, p.scroll_pos.0, p.scroll_pos.1));
+                    if let Some((gx, gy)) = origin {
                         let (gy2, dur) = scroll_fling(notches, gy, p.guest.1);
                         p.counters.scroll += 1;
                         if opts.dry_run {
@@ -1460,6 +1558,20 @@ mod win {
                 // re-install when the cursor moved over the QEMU window but
                 // the hook saw no event since the last beat.
                 if since_ms(now, p.last_hb) >= HEARTBEAT_MS {
+                    // I-03: adopt a guest size refreshed off-pump (swap
+                    // only on change; a failed refresh keeps the last
+                    // good size). Also re-check the pointer grab here -
+                    // the post-wait residual of I-01.
+                    if let Some(ns) = unpack_guest_size(guest_atomic.load(Ordering::SeqCst)) {
+                        if guest_size_changed(p.guest, Some(ns)) {
+                            println!(
+                                "mouse-bridge: guest size {}x{} -> {}x{}",
+                                p.guest.0, p.guest.1, ns.0, ns.1
+                            );
+                            p.guest = ns;
+                        }
+                    }
+                    maybe_release_grab(p.hwnd);
                     let events = hook().events_seen.load(Ordering::SeqCst);
                     let mut cur = POINT::default();
                     let cur_ok = GetCursorPos(&mut cur).is_ok();
@@ -1659,7 +1771,8 @@ mod tests {
 
     #[test]
     fn gesture_thresholds() {
-        // Move threshold: 7 px is still a tap/hold, 8 px becomes a drag.
+        // Move threshold (guest px, I-07): 7 guest px is still a tap/hold,
+        // 8 guest px becomes a drag.
         assert_eq!(classify_gesture(7, 100), Some(Gesture::Tap));
         assert_eq!(
             classify_gesture(8, 100),
@@ -1693,6 +1806,108 @@ mod tests {
         // Stale press (>5 s) is dropped, never paired with a later release.
         assert_eq!(classify_gesture(0, 5001), None);
         assert_eq!(classify_gesture(0, 9999), None);
+    }
+
+    #[test]
+    fn guest_move_distance_is_chebyshev_in_guest_px() {
+        // I-07: same point, axis moves, diagonal = max axis, both signs.
+        assert_eq!(guest_move_distance((100, 100), (100, 100)), 0);
+        assert_eq!(guest_move_distance((100, 100), (103, 100)), 3);
+        assert_eq!(guest_move_distance((100, 100), (100, 97)), 3);
+        assert_eq!(guest_move_distance((100, 100), (120, 115)), 20);
+        assert_eq!(guest_move_distance((100, 100), (80, 90)), 20);
+        assert_eq!(guest_move_distance((720, 600), (712, 601)), 8);
+    }
+
+    #[test]
+    fn guest_px_threshold_scales_with_window() {
+        // I-07 scale regressions: the threshold is 8 GUEST px, so its host
+        // meaning follows the window/guest ratio instead of being fixed.
+        // Fullscreen 2560-wide window over a 1024 guest: 8 host px of
+        // jitter is only ~3 guest px and must stay a tap (8 host px would
+        // have dragged under the old screen-px threshold).
+        let press = map_client_to_guest(1280, 720, 2560, 1440, 1024, 576).unwrap();
+        let release = map_client_to_guest(1288, 720, 2560, 1440, 1024, 576).unwrap();
+        assert_eq!(press, (512, 288));
+        assert_eq!(guest_move_distance(press, release), 3);
+        assert_eq!(
+            classify_gesture(guest_move_distance(press, release), 100),
+            Some(Gesture::Tap)
+        );
+        // Tiny window: 7 host px is ~20 guest px and must drag (7 host px
+        // would have stayed a tap under the old threshold).
+        let press = map_client_to_guest(128, 128, 256, 256, 720, 720).unwrap();
+        let release = map_client_to_guest(135, 128, 256, 256, 720, 720).unwrap();
+        assert_eq!(press, (360, 360));
+        assert_eq!(guest_move_distance(press, release), 20);
+        assert_eq!(
+            classify_gesture(guest_move_distance(press, release), 100),
+            Some(Gesture::Drag { dur_ms: 100 })
+        );
+    }
+
+    #[test]
+    fn press_guest_point_is_frozen_at_capture() {
+        // I-05 invariant, via the pure mapper: the press guest point is
+        // mapped with the rect at press time and stored; resizing the
+        // client afterwards changes the LIVE re-map of the same client
+        // coords but not the stored point.
+        let captured = map_client_to_guest(320, 180, 1280, 720, 1080, 1920);
+        assert_eq!(captured, Some((270, 480)));
+        let live_after_resize = map_client_to_guest(320, 180, 2560, 1440, 1080, 1920);
+        assert_eq!(live_after_resize, Some((135, 240)));
+        assert_ne!(captured, live_after_resize);
+    }
+
+    #[test]
+    fn guest_refresh_due_cadence() {
+        // I-03: not due before the interval, due exactly at it, and a
+        // backwards clock is never due.
+        assert!(!guest_refresh_due(29_999, 0));
+        assert!(guest_refresh_due(30_000, 0));
+        assert!(guest_refresh_due(30_001, 0));
+        assert!(!guest_refresh_due(39_999, 10_000));
+        assert!(guest_refresh_due(40_000, 10_000));
+        assert!(!guest_refresh_due(0, 10_000));
+        assert!(!guest_refresh_due(9_999, 10_000));
+        // Periodic hits on the refresh cadence (caller stamps `last`).
+        let mut last = -GUEST_REFRESH_MS;
+        let mut hits = Vec::new();
+        for now in (0..=60_000).step_by(5_000) {
+            if guest_refresh_due(now, last) {
+                hits.push(now);
+                last = now;
+            }
+        }
+        assert_eq!(hits, [0, 30_000, 60_000]);
+    }
+
+    #[test]
+    fn pack_unpack_guest_size_round_trip_and_rejects_invalid() {
+        // I-03 handoff encoding: valid sizes round-trip; 0 and negative
+        // dimensions (in either half) are rejected.
+        for size in [(1080, 1920), (720, 1280), (1, 1)] {
+            assert_eq!(
+                unpack_guest_size(pack_guest_size(size.0, size.1)),
+                Some(size)
+            );
+        }
+        assert_eq!(unpack_guest_size(0), None);
+        assert_eq!(unpack_guest_size(pack_guest_size(0, 1920)), None);
+        assert_eq!(unpack_guest_size(pack_guest_size(1080, 0)), None);
+        assert_eq!(unpack_guest_size(pack_guest_size(-1, 1920)), None);
+        assert_eq!(unpack_guest_size(pack_guest_size(1080, -1)), None);
+    }
+
+    #[test]
+    fn guest_size_changed_only_on_change() {
+        // I-03 swap decision: a new size swaps, the same size or a failed
+        // query (`None`) keeps the pump's current size.
+        let old = (1080, 1920);
+        assert!(guest_size_changed(old, Some((720, 1280))));
+        assert!(guest_size_changed(old, Some((1920, 1080))));
+        assert!(!guest_size_changed(old, Some(old)));
+        assert!(!guest_size_changed(old, None));
     }
 
     #[test]
