@@ -259,6 +259,39 @@ pub fn windows_zip_asset(release: &Release) -> Option<&Asset> {
         .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-windows-x86_64.zip"))
 }
 
+/// The experimental Linux x86_64 tarball asset
+/// (`zero-sail-<ver>-linux-x86_64.tar.gz`).
+pub fn linux_tar_asset(release: &Release) -> Option<&Asset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-linux-x86_64.tar.gz"))
+}
+
+/// The experimental macOS aarch64 tarball asset
+/// (`zero-sail-<ver>-macos-aarch64.tar.gz`; release CI builds it on the
+/// arm64 `macos-latest` runner).
+pub fn macos_tar_asset(release: &Release) -> Option<&Asset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-macos-aarch64.tar.gz"))
+}
+
+/// The download asset for a host OS (`std::env::consts::OS` values:
+/// `"windows"`, `"linux"`, `"macos"`). Unknown hosts get `None` — never
+/// another platform's asset. Used by the update flow's download step
+/// and by `--check` reporting only; the extract/swap path stays
+/// Windows-only (see [`perform_update`] and `run_update`).
+pub fn platform_asset<'a>(release: &'a Release, os: &str) -> Option<&'a Asset> {
+    match os {
+        "windows" => windows_zip_asset(release),
+        "linux" => linux_tar_asset(release),
+        "macos" => macos_tar_asset(release),
+        _ => None,
+    }
+}
+
 /// The checksum manifest asset.
 pub fn sums_asset(release: &Release) -> Option<&Asset> {
     release.assets.iter().find(|a| a.name == "SHA256SUMS.txt")
@@ -432,7 +465,33 @@ pub fn perform_update(
             latest: report.latest,
         });
     }
-    let zip_asset = windows_zip_asset(&report.release).ok_or_else(|| {
+    // Download step: resolve this host's asset through the
+    // `platform_asset` dispatcher. The verify/extract/swap steps below
+    // understand only the Windows zip, and `run_update` refuses
+    // self-update off-Windows before reaching here, so: on Windows the
+    // dispatcher yields the zip (identical to `windows_zip_asset`);
+    // off-Windows a platform tarball gets a download-manually error
+    // instead of a silent wrong-asset swap; off-Windows with no
+    // platform asset the historic windows-zip selection is kept so
+    // direct/test callers are unchanged.
+    let os = std::env::consts::OS;
+    let platform = platform_asset(&report.release, os);
+    if os != "windows" {
+        if let Some(asset) = platform {
+            return Err(format!(
+                "release {}: self-update is only supported on Windows; \
+                 download {} manually from the release page and replace \
+                 the binary yourself",
+                report.release.tag_name, asset.name
+            ));
+        }
+    }
+    let zip_asset = if os == "windows" {
+        platform
+    } else {
+        windows_zip_asset(&report.release)
+    }
+    .ok_or_else(|| {
         format!(
             "release {} has no zero-sail-*-windows-x86_64.zip asset",
             report.release.tag_name
@@ -842,6 +901,9 @@ zero-sail.exe manually.
                      default while the project has no stable release).
 
 Self-update (the swap) is Windows-only; --check works everywhere.
+On Linux/macOS, download the platform tarball
+(zero-sail-<ver>-linux-x86_64.tar.gz / -macos-aarch64.tar.gz) manually
+instead - it is experimental and runtime is untested there.
 ";
 
 /// `zero-sail update` subcommand.
@@ -855,7 +917,9 @@ pub fn run_update(args: &[String]) -> ExitCode {
     if !check && !cfg!(windows) {
         eprintln!(
             "update: self-update is only supported on Windows (this host is {}); \
-             use `zero-sail update --check` to check for a release",
+             download the newest release asset for this platform manually \
+             from the release page, or use `zero-sail update --check` \
+             to check for a release",
             std::env::consts::OS
         );
         return ExitCode::FAILURE;
@@ -876,15 +940,26 @@ pub fn run_update(args: &[String]) -> ExitCode {
                     "latest:  v{} (tag {})",
                     report.latest, report.release.tag_name
                 );
-                let zip = windows_zip_asset(&report.release)
+                let asset = platform_asset(&report.release, std::env::consts::OS)
                     .map(|a| a.name.clone())
-                    .unwrap_or_else(|| "(missing zero-sail-*-windows-x86_64.zip)".to_string());
+                    .unwrap_or_else(|| match std::env::consts::OS {
+                        "linux" => "(missing zero-sail-*-linux-x86_64.tar.gz)".to_string(),
+                        "macos" => "(missing zero-sail-*-macos-aarch64.tar.gz)".to_string(),
+                        _ => "(missing zero-sail-*-windows-x86_64.zip)".to_string(),
+                    });
                 let sums = sums_asset(&report.release)
                     .map(|a| a.name.clone())
                     .unwrap_or_else(|| "(missing SHA256SUMS.txt)".to_string());
-                println!("assets:  {zip}, {sums}");
+                println!("assets:  {asset}, {sums}");
                 if report.update_available {
-                    println!("update available - run `zero-sail update`");
+                    if cfg!(windows) {
+                        println!("update available - run `zero-sail update`");
+                    } else {
+                        println!(
+                            "update available - download the platform asset manually \
+                             from the release page (self-update is Windows-only)"
+                        );
+                    }
                     // Documented: 1 means "update available" in --check mode.
                     ExitCode::from(1)
                 } else {
@@ -1029,6 +1104,69 @@ mod tests {
         let bare = release("v0.2.0", false, &["SHA256SUMS.txt"]);
         assert!(windows_zip_asset(&bare).is_none());
         assert!(sums_asset(&release("v0.2.0", false, &[])).is_none());
+    }
+
+    #[test]
+    fn platform_asset_selection_picks_per_os_without_cross_picks() {
+        // Deliberately shuffled: selection is by pattern, not position.
+        let r = release(
+            "v0.2.0",
+            false,
+            &[
+                "zero-sail-0.2.0-macos-aarch64.tar.gz",
+                "SHA256SUMS.txt",
+                "zero-sail-0.2.0-windows-x86_64.zip",
+                "zero-sail-0.2.0-linux-x86_64.tar.gz",
+            ],
+        );
+        assert_eq!(
+            windows_zip_asset(&r).unwrap().name,
+            "zero-sail-0.2.0-windows-x86_64.zip"
+        );
+        assert_eq!(
+            linux_tar_asset(&r).unwrap().name,
+            "zero-sail-0.2.0-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            macos_tar_asset(&r).unwrap().name,
+            "zero-sail-0.2.0-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            platform_asset(&r, "windows").unwrap().name,
+            "zero-sail-0.2.0-windows-x86_64.zip"
+        );
+        assert_eq!(
+            platform_asset(&r, "linux").unwrap().name,
+            "zero-sail-0.2.0-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            platform_asset(&r, "macos").unwrap().name,
+            "zero-sail-0.2.0-macos-aarch64.tar.gz"
+        );
+        // Unknown hosts never fall back to another platform's asset.
+        assert!(platform_asset(&r, "freebsd").is_none());
+        assert!(platform_asset(&r, "").is_none());
+    }
+
+    #[test]
+    fn platform_asset_selection_missing_asset_is_none() {
+        let win_only = release(
+            "v0.2.0",
+            false,
+            &["zero-sail-0.2.0-windows-x86_64.zip", "SHA256SUMS.txt"],
+        );
+        assert!(linux_tar_asset(&win_only).is_none());
+        assert!(macos_tar_asset(&win_only).is_none());
+        assert!(platform_asset(&win_only, "linux").is_none());
+        assert!(platform_asset(&win_only, "macos").is_none());
+        assert!(platform_asset(&win_only, "windows").is_some());
+        let empty = release("v0.2.0", false, &[]);
+        assert!(windows_zip_asset(&empty).is_none());
+        assert!(linux_tar_asset(&empty).is_none());
+        assert!(macos_tar_asset(&empty).is_none());
+        assert!(platform_asset(&empty, "windows").is_none());
+        assert!(platform_asset(&empty, "linux").is_none());
+        assert!(platform_asset(&empty, "macos").is_none());
     }
 
     #[test]
