@@ -20,12 +20,13 @@ in the source, so the order is not a verified chronology. Work was paused
 ### Setup and instruments (experiments.md §1)
 
 - **Question:** What stack and protocol were used for the comparator?
-- **Setup:** | | Ours | LDPlayer |
-  |---|---|---|
-  | Hypervisor | QEMU + WHPX | VirtualBox 6.1.50, fastpipe host GL |
-  | Guest | Bliss 15, x86_64, arm64-v8a FGO via Houdini 14 | A14/SDK34, 6 vCPU / 6144 MB |
-  | Display | `virtio-vga-gl` + virglrenderer → ANGLE/D3D11 (RTX 5070) | `fastpipe` host GL, 144 Hz, VSync off |
-  | Kernel | stock | `mitigations=off nosmap nosmep cpuidle.off=1 irqaffinity=0` |
+- **Setup:** comparison table (below).
+
+|---|---|---|
+| Hypervisor | QEMU + WHPX | VirtualBox 6.1.50, fastpipe host GL |
+| Guest | Bliss 15, x86_64, arm64-v8a FGO via Houdini 14 | A14/SDK34, 6 vCPU / 6144 MB |
+| Display | `virtio-vga-gl` + virglrenderer → ANGLE/D3D11 (RTX 5070) | `fastpipe` host GL, 144 Hz, VSync off |
+| Kernel | stock | `mitigations=off nosmap nosmep cpuidle.off=1 irqaffinity=0` |
 
   Both ran FGO at high quality. One VM at a time; QEMU uses `--adb-port 5556`
   (LDPlayer owns 5555). Bench runs need a 600 s clear of qemu/LDPlayer/cargo and
@@ -47,19 +48,16 @@ in the source, so the order is not a verified chronology. Work was paused
   waived (accounts cannot match quest/team/skills); cross-stack comparisons are
   **UNMATCHED-SCENE**. Bench results, stall traces and single windows are not
   gauge movers.
-- **Evidence:** experiments.md original lines 28-59.
+
 - **Conclusion:** comparator protocol defined; no equivalence claim licensed.
-- **Next step:** TODO. Scored protocol frozen (no more user participation).
 
 ### E9: LD tail measurement (directional)
 
 - **Question:** How large is LDPlayer's present-to-present tail?
 - **Setup:** SurfaceFlinger present-to-present dedup in a real LD battle.
 - **Result:** 5,755 frames, **p90 7.89 ms**, p99 35.02 ms, 0.2% >50 ms.
-- **Evidence:** experiments.md original lines 131-136.
 - **Conclusion:** strong contrast to ours (~78 ms pooled), but **UNMATCHED-SCENE**
   and the 144 Hz cadence floor is not production.
-- **Next step:** TODO. Work paused 2026-12-13.
 
 ### E10: Matched anim-only protocol
 
@@ -71,14 +69,12 @@ in the source, so the order is not a verified chronology. Work was paused
   (CI 7.81–11.46); 0/8 vs 17/18 under 33.3 ms. But ours delivered 44–138
   frames/window (<300), only **2 counted reps/arm** (needed ≥5), and spread
   (ours 110%, LD 209–325%) exceeded the shift.
-- **Evidence:** experiments.md original lines 138-151:
   > [!WARNING]
   > **INCONCLUSIVE / gauge held.** Only 2 counted reps/arm (≥5 needed) and 44–138
   > frames/window (<300) were delivered. Spread exceeded the shift. User declined
   > further runs.
 - **Conclusion:** **INCONCLUSIVE / gauge held**; ~9× absolute gap does not qualify
   as a gauge move (see limitations below).
-- **Next step:** TODO. No further runs; user declined; work paused 2026-12-13.
 
 ### Limitations and caveats (experiments.md §3)
 
@@ -96,6 +92,4 @@ in the source, so the order is not a verified chronology. Work was paused
   - **Instrument semantics:** H14TRANSLATE cannot answer the L1 question;
     translator-JIT is an inference, not a certified attribution.
   - **No more user participation:** scored protocol is frozen.
-- **Evidence:** experiments.md original lines 153-166.
 - **Conclusion:** ruled out as gauge evidence; inconclusive as an A/B.
-- **Next step:** TODO. Do not claim equivalence or a win.

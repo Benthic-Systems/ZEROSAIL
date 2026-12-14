@@ -138,3 +138,40 @@ prints the same install hints when QEMU is not found.
   (`--guest`, `--version`, `--force`), reuses cached files under
   `images/` by default, and pins sizes/SHA-256 where upstream provides
   them (`src/prep.rs`).
+
+### Harness boot-speedup patch (in tree, `f1b8c12`)
+
+- **Question:** Which harness changes are in tree, and are their savings
+  measured?
+- **Setup:** not a guest-tuple candidate; the P1-P9 entries below are unchanged.
+- **Result:** **Harness boot-speedup patch: in tree (`f1b8c12`).** This is not a
+  guest-tuple candidate (P1–P9 below are unchanged). It contains:
+
+  - `--no-reinstall` install-skip on an operator-asserted persistent disk.
+    `pm path`/package verify still runs, and `--skip-install` dominates.
+  - Boot-poll tightening: first attempt 15 s → 5 s, then a 2 s cadence once
+    adbd answers, with batched release/model.
+  - Keyguard-dismiss poll replacing the fixed 3 s/2 s sleeps.
+  - adb-root answer poll.
+  - Batched `pm path`+`dumpsys` and immersive-seed shells.
+  - Foreground poll inside the first 6 s launch window.
+
+  Estimated savings (estimates, never measured; work paused 2026-12-13): WHPX
+  spawn→monkey 59 s → ~47–53 s; TCG cold −12–25 s; plus install actuals when
+  `--no-reinstall` is used.
+
+  The headline item is an upstream QEMU fix merged after 11.1.0: commit
+  [`3e985595ce`](https://gitlab.com/qemu-project/qemu/-/commit/3e985595ce6fb3b87021137aa49ea661f0c71eb8)
+  (WHPX XSAVE-state error handling) and commit
+  [`b63d6420ad`](https://gitlab.com/qemu-project/qemu/-/commit/b63d6420ad98510ff5bdb34ca0e83d7a29bb6719)
+  (dynamic CPUID[0xD] EBX forwarding). Issue
+  [#5031](https://gitlab.com/qemu-project/qemu/-/work_items/5031) reports that
+  backporting both made `failed to get xsave state` disappear on an Intel host
+  running 11.1.3; issue
+  [#4196](https://gitlab.com/qemu-project/qemu/-/work_items/4196), filed against
+  11.1.0, is the XSAVE buffer-length mismatch. Issue
+  [#4385](https://gitlab.com/qemu-project/qemu/-/work_items/4385) (AMD
+  VP-exit-4) reportedly persisted on `q35` machine type across upstream WHPX
+  patches. These are upstream reports; P1 was tested locally 2026-12-11 and
+  failed. This is not an established or locally verified fix.
+- **Conclusion:** estimates only; P1 negative locally.

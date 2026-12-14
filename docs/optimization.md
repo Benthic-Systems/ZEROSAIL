@@ -38,48 +38,129 @@ second change.
 
 ## Baseline tuple and measured numbers
 
-Record moved to [Bliss 16 x86_64 experiments: baseline and Phase 1](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+Baseline tuple, measured numbers and the Phase 1 matrix are in
+[Bliss 16 x86_64 experiments](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 The historical numbers are also cross-referenced from
 [snapshots.md](snapshots.md#measured-numbers-bliss-16-tcg).
 
 ## Phase 1: cold-boot experiments
 
-### Procedure
+The procedure, run records, abort criteria and command matrix are below.
+The results table stays in [Bliss 16 x86_64 experiments](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
-Record moved to [Bliss 16 x86_64 experiments: Phase 1 procedure](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+**Procedure:** one experiment at a time, sequentially, on the same host and
+the same persistent data disk (see the source Risks and notes). Never run two
+guests at once. Use two terminals. Terminal A: the watcher, started **just
+before** launching QEMU, because its elapsed clock starts at command start
+(`zero-sail watch-boot`):
 
-### What to record for every run
+```bash
+cargo run --quiet -- watch-boot --addr 127.0.0.1:5555 --interval 5 --timeout 900
+```
 
-Record moved to [Bliss 16 x86_64 experiments: per-run records](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+(Add `--adb <path>` if `adb` is not on `PATH`. The watcher prints the
+first-adbd-answer and `boot_completed=1` lines with elapsed seconds, exits 0
+on boot, 2 on its own overall timeout, 1 if adb cannot be found, and 130 on
+Ctrl-C; flag validation errors also exit 2.) Terminal B: the experiment
+itself, in the baseline shape with exactly one element changed (full commands
+in the matrix below). Baseline form, for reference:
 
-### Abort criteria
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 4 --timeout 600
+```
 
-Record moved to [Bliss 16 x86_64 experiments: abort criteria](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+There is deliberately **no** `--loadvm` and no `--snapshot-*` flag in any
+Phase 1 command: those would make the run a restore/recapture, not a cold
+boot. (There is no `--loadvm-free` flag.) Cold simply means omitting `--loadvm`
+and the snapshot flags. `--accel` takes a full string
+(`tcg,thread=multi,tb-size=2048` is one value, per `parse_config_args` in
+`src/main.rs`), as does `--cpu`; quote either value when it contains commas.
 
-### Experiment matrix (one variable each)
+**What to record for every run:**
 
-Record moved to [Bliss 16 x86_64 experiments: E0-E4 matrix](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+- Watcher line: first adbd answer, elapsed **s**.
+- Watcher line: `boot_completed=1`, elapsed **s** (or "never").
+- Supervisor summary line verbatim: `waited Xs; sys.boot_completed='…'` and the
+    final `boot-android OK` / `NOT COMPLETE` verdict. The supervisor clock starts
+    at QEMU spawn and it polls every 10 s after an initial 15 s (Phase 1
+    measurements, pre-patch; since `f1b8c12` the first attempt is at 5 s with 2 s
+    cadence once adbd answers), so `waited` cross-checks the watcher's
+    script-start clock rather than replacing it. Note the baseline watcher polled
+    at 15 s and Phase 1 uses 5 s: treat differences on the order of the poll
+    interval cautiously.
+- Screendump path from the summary. `boot-android` defaults to
+    `images/android-boot.png` and overwrites it (and the serial log,
+    `images/android-boot.log`) every run. Copy either aside before the next
+    experiment if you want to keep it (see
+    [diagnostics.md](diagnostics.md#run-outputs-and-frame-file-naming)).
 
-### Results table
+**Abort criteria:**
 
-Record moved to [Bliss 16 x86_64 experiments: results table](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
+- **No adbd answer by 10m20s after QEMU start** is the regression signature of
+    the discarded combined run (still adb-offline then). Abort and record the
+    experiment as failed. In practice the Phase 1 `--timeout 600` ends the
+    supervisor side at 600 s, just short of that point: a supervisor timeout with
+    no adbd answer is the same abort outcome. Do not raise the timeout or add a
+    second variable to chase it; stop the watcher (Ctrl-C) once the supervisor
+    summary prints.
+- `boot-android NOT COMPLETE` at 600 s with adbd up but `boot_completed` never
+    1: record the adbd time, boot_completed as missing, and mark failed. It is not
+    a winner.
+- Watcher exit 2 (its 900 s timeout) before `boot_completed=1`: failed, whatever
+    the supervisor side shows.
+- A logo/boot animation is **not** success and not a reason to stop early: it
+    appears within ~1 min and does not indicate adbd reachability (see [adb not
+    ready during long TCG boots](troubleshooting.md#adb-not-ready-during-long-tcg-boots-normal)).
+
+**Matrix (one variable each; commands verbatim):**
+
+**E1: `--smp 8`** (only change: smp 4 → 8):
+
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 8 --timeout 600
+```
+
+**E2a: minimal CPU, with AVX** (only change: cpu `max` → minimal set):
+
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+f16c,+xsave,+xsaveopt,+avx,+x2apic" --memory 8192 --smp 4 --timeout 600
+```
+
+**E2b: minimal CPU, same minus AVX** (only change versus E2a: `,+avx` dropped;
+versus baseline: only the cpu string):
+
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+f16c,+xsave,+xsaveopt,+x2apic" --memory 8192 --smp 4 --timeout 600
+```
+
+**E3: accel `tcg,thread=multi,tb-size=2048`** (only change: the accel string).
+Note `thread=multi` is already the default for x86_64 TCG, so the effective
+test is the larger `tb-size` (default ~1 GiB; the discarded combined run's
+`tb-size=256` cut went the wrong direction):
+
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel "tcg,thread=multi,tb-size=2048" --cpu max --memory 8192 --smp 4 --timeout 600
+```
+
+**E4: `--memory 6144`** (only change: memory 8192 → 6144):
+
+```bash
+cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu max --memory 6144 --smp 4 --timeout 600
+```
 
 ## Phase 2: one full cold `fgo-test` with the winner
 
-Record (template, tags and metrics; never triggered) moved to
 [Bliss 16 x86_64 experiments: Phase 2](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ### Winner tags for the new tuple
 
-Moved to [Phase 2 winner tags](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
+See [Phase 2 winner tags](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ### Metrics to compare against the baseline set
 
-Moved to [Phase 2 metrics](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
-
 ### Fresh snapshot recapture commands
 
-Moved to [Phase 2 recapture commands](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
+See [Phase 2 recapture commands](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ## Post-matrix candidates: path to playable (2026-12-11 research)
 
@@ -87,7 +168,9 @@ This section is the FPS/playability candidate table (P1–P9; part of Operation
 Zero Sail), not boot-time experiments.
 
 The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11 research report
-ranked the next candidates for getting from the ~0.7 sampled FPS TCG baseline
+ranked the next candidates for getting from an unsourced ~0.7 "sampled FPS" TCG
+baseline (no measured gameplay FPS exists for TCG; see
+[faq.md](faq.md#why-is-tcg-so-slow-what-fps-should-i-expect))
 toward playable. None of the guest-tuple entries below (P1–P9) is adopted yet.
 P1 was tested 2026-12-11 with a negative result. P8 was tested 2026-12-12:
 battle-dwell parity at 30.57 FPS, with the animation window not captured for
@@ -97,8 +180,7 @@ commit `f1b8c12`. These are proposals to test one variable at a time, in rank
 order, with the same single-variable discipline as Phase 1. Gain figures in
 the report are estimates unless a measurement is cited.
 
-**Harness boot-speedup patch: in tree (`f1b8c12`).** Record moved to
-[Bliss 16 x86_64 experiments: harness patch](experiments/bliss16-x64.md#harness-boot-speedup-patch-in-tree-f1b8c12).
+[Harness boot-speedup patch](development.md#harness-boot-speedup-patch-in-tree-f1b8c12).
 
 The P1-P9 candidate table was split by topic. See
 [Bliss 16 x86_64: P1/P2/P3/P5/P6/P9](experiments/bliss16-x64.md#post-matrix-candidates-p1p2p3p5p6p9),
@@ -108,22 +190,17 @@ The P1-P9 candidate table was split by topic. See
 
 ### P4: VirGL deep-dive
 
-Record moved to [Bliss 15 arm64: P4 VirGL deep-dive](experiments/bliss15-arm64.md#p4-virgl-deep-dive).
-
 ### VirGL combat field log (2026-12-12)
 
-Record moved to [Bliss 15 arm64: VirGL combat field log](experiments/bliss15-arm64.md#virgl-combat-field-log-2026-12-12)
+See [Bliss 15 arm64: VirGL combat field log](experiments/bliss15-arm64.md#virgl-combat-field-log-2026-12-12)
 and [DSO attribution](experiments/bliss15-arm64.md#dso-attribution-and-net-reading).
 
-Net reading and translator-close synthesis moved to
 [Bliss 15 arm64: DSO attribution and net reading](experiments/bliss15-arm64.md#dso-attribution-and-net-reading)
 and [Houdini: net reading](experiments/translators/houdini.md).
 
 > [!CAUTION]
 > Do not retry the approaches below. Each one is a confirmed dead end, and
 > work is paused as of 2026-12-13.
-
-Records moved to [Bliss 15 arm64: confirmed dead ends](experiments/bliss15-arm64.md#confirmed-dead-ends-do-not-retry).
 
 ## Risks and notes
 
