@@ -13,7 +13,8 @@ jobs:
   rust:
     name: Rust checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    # A cold Windows cache needs slightly over five minutes for clippy + tests.
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
