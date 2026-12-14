@@ -78,6 +78,12 @@ pub const ADB_DETACH_TIMEOUT: Duration = Duration::from_secs(10);
 /// kills + reaps the oldest, so a scroll burst can never grow the set
 /// (or the host process table) without bound.
 pub const ADB_DETACH_MAX_CHILDREN: usize = 64;
+/// Shutdown bound for joining the shell-writer and guest-size-refresher
+/// threads: healthy exits take milliseconds (<=8 queued short lines);
+/// past this deadline the handle is abandoned (detached) so a wedged
+/// blocking adb write can never wedge process shutdown. The process is
+/// the backstop: both threads exist only for the bridge's lifetime.
+pub const SHUTDOWN_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 /// I-10: bound of the ordered executor's queue into the persistent
 /// shell writer thread. Taps and swipes both enqueue here (`try_send`,
 /// never blocking the pump); a full queue falls back to a detached adb
@@ -376,6 +382,49 @@ pub fn guest_refresh_due(now_ms: i64, last_ms: i64) -> bool {
 /// good size.
 pub fn guest_size_changed(old: (i32, i32), new: Option<(i32, i32)>) -> bool {
     matches!(new, Some(n) if n != old)
+}
+
+/// Outcome of one poll of a shutdown-bound thread join.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellJoinOutcome {
+    /// Still running and the deadline has not passed: keep waiting.
+    Wait,
+    /// Finished (wins even at/past the deadline): join it.
+    Joined,
+    /// Still running at/past the deadline: abandon (detach) the handle.
+    Abandon,
+}
+
+/// Pure bounded-join decision, mirroring `detach_purge_decision`: a
+/// finished thread is joined at any elapsed time, a running one is
+/// waited on only until `timeout`.
+pub fn shell_join_decision(
+    finished: bool,
+    elapsed: Duration,
+    timeout: Duration,
+) -> ShellJoinOutcome {
+    if finished {
+        ShellJoinOutcome::Joined
+    } else if elapsed >= timeout {
+        ShellJoinOutcome::Abandon
+    } else {
+        ShellJoinOutcome::Wait
+    }
+}
+
+/// Whether the shell writer retries a failed line on a fresh shell:
+/// never after a successful write, and never once `stopping` (set only
+/// by `Adb::drop`); healthy-path recovery is unchanged.
+pub fn shell_should_retry(write_ok: bool, stopping: bool) -> bool {
+    !write_ok && !stopping
+}
+
+/// Whether the guest-size refresher should stop: the process-global
+/// `STOP` (Ctrl+C) or its own local stop flag (set after the pump
+/// exits, so the `WM_QUIT` path - which never sets `STOP` - also ends
+/// it without poisoning global state).
+pub fn refresher_stopping(global_stop: bool, local_stop: bool) -> bool {
+    global_stop || local_stop
 }
 
 /// Client-area pixel → guest pixel. Clamps into the client rect instead of
@@ -941,6 +990,26 @@ mod win {
         let _ = child.wait();
     }
 
+    /// Join `thread`, polling `is_finished` until `timeout`: returns
+    /// `true` once joined, `false` past the deadline, where dropping
+    /// the handle detaches the thread (process exit reaps it - both
+    /// threads joined here exist only for the bridge's lifetime). A
+    /// writer wedged in a blocking adb write can therefore delay
+    /// shutdown by at most `timeout`, never forever.
+    fn join_bounded(thread: std::thread::JoinHandle<()>, timeout: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            match shell_join_decision(thread.is_finished(), started.elapsed(), timeout) {
+                ShellJoinOutcome::Joined => {
+                    let _ = thread.join();
+                    return true;
+                }
+                ShellJoinOutcome::Abandon => return false,
+                ShellJoinOutcome::Wait => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    }
+
     /// RAII owner of the persistent shell inside the writer thread:
     /// replacing or dropping it kills + waits the old shell, so the shell
     /// process is reaped on write failure, on respawn, on channel close,
@@ -985,25 +1054,31 @@ mod win {
     /// `ADB_DETACH_TIMEOUT` → kill+wait+drop, wait `Err` → kill+wait+drop),
     /// the set is capped at `ADB_DETACH_MAX_CHILDREN` (oldest killed), and
     /// `Drop` kills + waits every remaining child and joins the shell
-    /// writer thread — so no helper process or thread outlives `Adb` on
-    /// any exit path, early return or unwind included. The persistent
-    /// shell itself has no timeout (it is meant to stay open).
+    /// writer thread under `SHUTDOWN_JOIN_TIMEOUT` — so no helper process
+    /// outlives `Adb` on any exit path, early return or unwind included,
+    /// except a writer wedged in a blocking write past that bound, which
+    /// is abandoned (detached) and whose shell is reaped at process exit
+    /// (`Adb` is a process-lifetime singleton, dropped only as
+    /// `run_bridge` returns). The persistent shell itself has no timeout
+    /// (it is meant to stay open).
     struct Adb {
         path: PathBuf,
         serial: String,
         cmd_tx: Option<SyncSender<String>>,
+        cmd_stop: Option<Arc<AtomicBool>>,
         cmd_thread: Option<std::thread::JoinHandle<()>>,
         children: Vec<(Child, Instant)>,
     }
 
     impl Adb {
         fn new(path: PathBuf, serial: String) -> Self {
-            let (cmd_tx, cmd_thread) = start_shell(&path, &serial);
+            let (cmd_tx, cmd_stop, cmd_thread) = start_shell(&path, &serial);
             println!("mouse-bridge: persistent adb shell started");
             Self {
                 path,
                 serial,
                 cmd_tx: Some(cmd_tx),
+                cmd_stop: Some(cmd_stop),
                 cmd_thread: Some(cmd_thread),
                 children: Vec::new(),
             }
@@ -1091,13 +1166,31 @@ mod win {
 
     impl Drop for Adb {
         fn drop(&mut self) {
-            // Persistent shell first: closing the channel ends the writer
-            // thread, whose ShellGuard kills + waits the shell; join
-            // so neither the thread nor the shell outlives `Adb`. Then
-            // kill + wait every remaining detached child.
+            // Persistent shell first: set the stop flag so a failing
+            // writer aborts retry instead of respawn-looping, then close
+            // the channel (writer drains <=8 queued lines, ShellGuard
+            // kills + waits the shell) under a bounded join so a writer
+            // blocked in `write_all` to a stalled shell cannot wedge
+            // shutdown or skip the cleanup below. Abandonment assumes
+            // today's single, process-lifetime `Adb`: past the bound the
+            // wedged writer is detached and its shell reaped at process
+            // exit (see the `Adb` doc above). Then kill + wait every
+            // remaining detached child.
+            if let Some(stop) = &self.cmd_stop {
+                stop.store(true, Ordering::SeqCst);
+            }
             self.cmd_tx.take();
             if let Some(thread) = self.cmd_thread.take() {
-                let _ = thread.join();
+                if !join_bounded(thread, SHUTDOWN_JOIN_TIMEOUT) {
+                    // Best-effort note only: never `println!` from Drop
+                    // (can panic on broken stdout during unwind, which
+                    // would double-panic).
+                    let _ = write!(
+                        std::io::stderr(),
+                        "mouse-bridge: WARNING shell writer did not stop within \
+                         {SHUTDOWN_JOIN_TIMEOUT:?}; detaching (process exit reaps it)\n"
+                    );
+                }
             }
             for (mut child, _started) in self.children.drain(..) {
                 kill_and_wait(&mut child);
@@ -1119,19 +1212,27 @@ mod win {
     /// executor (I-10) for taps and swipes alike. Bounded channel:
     /// `try_send` never blocks the pump; a dead or stalled shell is
     /// respawned lazily on the next line, and a full queue falls back to a
-    /// detached adb process. Returns the sender plus the thread handle so
-    /// `Adb`'s Drop can close the channel and join (P2-13); the thread's
-    /// `ShellGuard` reaps the shell on every exit, unwind included.
+    /// detached adb process. Returns the sender, the stop flag and the
+    /// thread handle so `Adb`'s Drop can set the flag, close the channel
+    /// and join under `SHUTDOWN_JOIN_TIMEOUT` (P2-13 bounded; see `Adb`);
+    /// the thread's `ShellGuard` reaps the shell on every exit, unwind
+    /// included.
     fn start_shell(
         adb: &std::path::Path,
         serial: &str,
-    ) -> (SyncSender<String>, std::thread::JoinHandle<()>) {
+    ) -> (
+        SyncSender<String>,
+        Arc<AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
         let adb = adb.to_path_buf();
         let serial = serial.to_string();
         let (tx, rx) = mpsc::sync_channel::<String>(ADB_SHELL_QUEUE_CAPACITY);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer_stop = stop.clone();
         let thread = std::thread::spawn(move || {
             let mut shell = ShellGuard(None);
-            for line in rx {
+            'lines: for line in rx {
                 loop {
                     let stale = match shell.child_mut() {
                         None => true,
@@ -1159,11 +1260,20 @@ mod win {
                         break;
                     }
                     shell.replace(None);
+                    if !shell_should_retry(false, writer_stop.load(Ordering::SeqCst)) {
+                        // Shutting down (flag set only by `Adb::drop`):
+                        // drop the line and exit the writer instead of
+                        // respawn-looping forever retrying it; the
+                        // `replace(None)` above already killed the
+                        // failed shell.
+                        break 'lines;
+                    }
                 }
             }
-            // Channel closed: ShellGuard's Drop kills + waits the shell.
+            // Channel closed or shutdown: ShellGuard's Drop kills +
+            // waits any remaining shell.
         });
-        (tx, thread)
+        (tx, stop, thread)
     }
 
     // --------------------------------------------------------- guest / adb
@@ -1662,17 +1772,25 @@ mod win {
             // has a 10 s timeout and must never block the pump) and hand
             // the result over via an atomic; the pump swaps `p.guest` on
             // its heartbeat tick, so `p.guest` stays pump-owned. The
-            // thread sleeps in 1 s slices so `STOP` breaks it promptly;
-            // `guest_refresh_due` gates the actual 30 s cadence.
+            // thread sleeps in 1 s slices so `STOP` (or the local
+            // `refresher_stop`, set after the pump exits) breaks it
+            // promptly; `guest_refresh_due` gates the actual 30 s
+            // cadence. The handle is retained so shutdown can join it
+            // under `SHUTDOWN_JOIN_TIMEOUT` instead of detaching it.
             let guest_atomic = Arc::new(AtomicU64::new(pack_guest_size(p.guest.0, p.guest.1)));
-            {
+            let refresher_stop = Arc::new(AtomicBool::new(false));
+            let refresher_thread = {
                 let a = guest_atomic.clone();
+                let stop = refresher_stop.clone();
                 std::thread::spawn(move || {
                     let started = Instant::now();
                     let mut last_ms: i64 = 0;
                     loop {
                         std::thread::sleep(Duration::from_millis(1000));
-                        if STOP.load(Ordering::SeqCst) {
+                        if refresher_stopping(
+                            STOP.load(Ordering::SeqCst),
+                            stop.load(Ordering::SeqCst),
+                        ) {
                             break;
                         }
                         let now = now_ms(started);
@@ -1681,13 +1799,19 @@ mod win {
                         }
                         last_ms = now;
                         if let Some(s) = query_guest_size(&refresher_adb, &refresher_serial) {
+                            if refresher_stopping(
+                                STOP.load(Ordering::SeqCst),
+                                stop.load(Ordering::SeqCst),
+                            ) {
+                                break; // don't store for a dead pump
+                            }
                             if unpack_guest_size(a.load(Ordering::SeqCst)) != Some(s) {
                                 a.store(pack_guest_size(s.0, s.1), Ordering::SeqCst);
                             }
                         }
                     }
-                });
-            }
+                })
+            };
             loop {
                 if STOP.load(Ordering::SeqCst) {
                     break;
@@ -1859,6 +1983,17 @@ mod win {
             }
             uninstall_hook();
             println!("mouse-bridge: stopped (hook removed)");
+            // Bounded refresher join after hook removal, so neither the
+            // hook teardown nor the liveness log above is delayed by it
+            // (the refresher is independent of the hook and of `Adb`).
+            refresher_stop.store(true, Ordering::SeqCst);
+            if !join_bounded(refresher_thread, SHUTDOWN_JOIN_TIMEOUT) {
+                let _ = write!(
+                    std::io::stderr(),
+                    "mouse-bridge: WARNING guest-size refresher did not stop within \
+                     {SHUTDOWN_JOIN_TIMEOUT:?}; detaching (process exit reaps it)\n"
+                );
+            }
             ExitCode::SUCCESS
         }
     }
@@ -2425,6 +2560,73 @@ mod tests {
             mixed,
             [Dispatch::Shell, Dispatch::DetachedFallback, Dispatch::Shell]
         );
+    }
+
+    #[test]
+    fn shell_join_decision_waits_joins_and_abandons_at_deadline() {
+        // Shutdown join bound (minor-1/minor-2): finished always joins,
+        // running waits only until the 2 s deadline, then abandons.
+        // The blocked-write stall itself is not fabricable here (no
+        // fake-process harness), so this covers the decision level.
+        use std::time::Duration;
+        assert_eq!(SHUTDOWN_JOIN_TIMEOUT, Duration::from_secs(2));
+        for elapsed in [
+            Duration::ZERO,
+            SHUTDOWN_JOIN_TIMEOUT,
+            SHUTDOWN_JOIN_TIMEOUT + Duration::from_secs(3600),
+        ] {
+            assert_eq!(
+                shell_join_decision(true, elapsed, SHUTDOWN_JOIN_TIMEOUT),
+                ShellJoinOutcome::Joined,
+                "elapsed={elapsed:?}"
+            );
+        }
+        assert_eq!(
+            shell_join_decision(false, Duration::ZERO, SHUTDOWN_JOIN_TIMEOUT),
+            ShellJoinOutcome::Wait
+        );
+        assert_eq!(
+            shell_join_decision(
+                false,
+                SHUTDOWN_JOIN_TIMEOUT - Duration::from_millis(1),
+                SHUTDOWN_JOIN_TIMEOUT
+            ),
+            ShellJoinOutcome::Wait
+        );
+        assert_eq!(
+            shell_join_decision(false, SHUTDOWN_JOIN_TIMEOUT, SHUTDOWN_JOIN_TIMEOUT),
+            ShellJoinOutcome::Abandon
+        );
+        assert_eq!(
+            shell_join_decision(
+                false,
+                SHUTDOWN_JOIN_TIMEOUT + Duration::from_secs(3600),
+                SHUTDOWN_JOIN_TIMEOUT
+            ),
+            ShellJoinOutcome::Abandon
+        );
+    }
+
+    #[test]
+    fn shell_should_retry_only_after_failure_outside_shutdown() {
+        // Minor-1: a failed write retries on a fresh shell only while
+        // not stopping (the flag is set only by `Adb::drop`, never
+        // cleared); a successful write never retries.
+        assert!(!shell_should_retry(true, false));
+        assert!(!shell_should_retry(true, true));
+        assert!(shell_should_retry(false, false));
+        assert!(!shell_should_retry(false, true));
+    }
+
+    #[test]
+    fn refresher_stopping_ors_global_and_local_flags() {
+        // Minor-2: the refresher stops on global `STOP` or its local
+        // flag (the pump-exit path, incl. `WM_QUIT` which never sets
+        // `STOP`), and only on those.
+        assert!(!refresher_stopping(false, false));
+        assert!(refresher_stopping(true, false));
+        assert!(refresher_stopping(false, true));
+        assert!(refresher_stopping(true, true));
     }
 
     #[test]
