@@ -86,26 +86,23 @@ jobs:
     name: prose-lint (Vale)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      VALE_VERSION: "3.31.0"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      # v2.1.0 runs `vale sync` (installing Std, write-good and TechTerms from
-      # .vale.ini) and finds the repo-root .vale.ini by itself. levels come
-      # from .vale.ini: every configured rule is ERROR except filler words
-      # and sentences over 40 words (WARNING). fail_on_error fails only on
-      # ERROR alerts; filter_mode: nofilter lints whole files, not just the
-      # diff. Vale.Spelling stays enabled (project terms live in the
-      # styles/config/vocabularies/zero-sail/accept.txt vocabulary).
-      - uses: errata-ai/vale-action@38bf078c328061f59879b347ca344a718a736018 # v2.1.0
-        with:
-          files: README.md,CHANGELOG.md,CONTRIBUTING.md,SECURITY.md,docs,.github
-          separator: ","
-          filter_mode: nofilter
-          fail_on_error: true
-          # Reviewdog must report warnings as warnings and only fail on
-          # Vale's error-level alerts. level: error made advisory rules
-          # blocking even though Vale reported zero errors.
-          level: warning
-          fail_level: error
+      # Pin the Vale CLI itself. Vale exits 1 only on error-level alerts and
+      # 0 when findings are warnings/suggestions, which is exactly the
+      # error-only gating required here. No reviewdog layer can promote the
+      # advisory rules into blockers.
+      - name: Install Vale
+        run: |
+          curl -fsSL "https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}/vale_${VALE_VERSION}_Linux_64-bit.tar.gz" -o vale.tar.gz
+          tar -xzf vale.tar.gz
+          sudo install -m 0755 vale /usr/local/bin/vale
+      - name: Sync styles
+        run: vale sync
+      - name: Lint prose
+        run: vale --config .vale.ini .
 
   repo-doc-rules:
     name: repo-doc-rules (scripts/check-docs.py)
@@ -113,6 +110,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
+      - name: Build CLI for help checks
+        run: cargo build
       # TODO(#25): README is 280 lines and has run IDs/rank-before-definition; remove continue-on-error after issue #25 is fixed. Do NOT weaken the script.
       - name: Check repository documentation rules
         continue-on-error: true

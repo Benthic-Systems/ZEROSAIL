@@ -151,6 +151,9 @@ pub fn civil_from_days(z: i64) -> (i32, u32, u32) {
 }
 
 /// Inverse of `civil_from_days` (for the Windows local/UTC offset).
+// Used by the date helper and its unit tests, not by the binary on
+// non-Windows hosts.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     let y = y as i64;
     let m = m as i64;
