@@ -37,5 +37,6 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test
-      - name: Build release binary
-        run: cargo build --release
+      # The release build (thin LTO) is handled by release.yml, not here.
+      # Running it on every PR made the cold-cache Windows job exceed the
+      # 5-minute cap.

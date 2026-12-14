@@ -230,6 +230,12 @@ virt
 xattr
 xattrs
 zlib
+chmodded
+FFmpeg
+Fyra
+Kato
+Mintlify
+Promptless
 
 # Acronyms used in both cases in prose, commands and logs.
 (?i)CPU
