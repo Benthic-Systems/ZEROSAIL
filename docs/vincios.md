@@ -8,7 +8,6 @@ spare-body, low-cost first build, explicitly not a finished product.
 
 > [!WARNING]
 > M0 passed 2026-12-12; M1 not run; M2 smp1 FAIL frozen branch (d2) 2026-12-13;
-> work paused 2026-12-13. Full gate status moved to
 > [VinciOS experiments](experiments/vincios.md).
 > not a blocker; measured A/B 2026-12-13 acquitted SELinux: enforcing
 > vs baseline +0.74%), and a pipeline-packed ISO carries no Joliet
@@ -137,17 +136,13 @@ limits for `inspect`/`unpack`/`apply`/`pack`/`tree-diff` are in
   components, which is a v1 licensing decision (see Gates). Nothing in
   v0 redistributes anything.
 - **Host/guest code stays Rust; no game modification.**
-- **Scratch discipline.** Record moved to
   [VinciOS experiments](experiments/vincios.md) (guest-image/build-pipeline
   evidence, not an FGO performance run).
 
 ## Gates and status
 
-Record moved to [VinciOS experiments: gates and status](experiments/vincios.md).
-
 ## Beyond v0: debloat + appliance tiers
 
-Baseline metrics and tier records moved to
 [VinciOS experiments: tier baseline metrics](experiments/vincios.md).
 
 ## Naming and IP note

@@ -1,8 +1,8 @@
 # Experiments index
 
 **Status:** paused 2026-12-13. This directory holds per-area experiment records
-moved out of the older narrative docs. The canonical score is **45/100**, the
-gauge is **12% (6–25)**, and the canonical animation p90 is **60.2 ms** against
+moved out of the older narrative docs. The canonical [score is **45/100**](score-and-gauge.md), the
+[gauge is **12% (6–25)**](score-and-gauge.md), and the canonical animation p90 is **60.2 ms** against
 the **33.3 ms** scored target. No experiment below moved those numbers.
 
 This is an index only. Results, numbers and evidence live in the linked files.
@@ -29,7 +29,6 @@ This is an index only. Results, numbers and evidence live in the linked files.
 ## TODO
 
 - PR [#24](https://github.com/redivonaut/zero-sail/pull/24) asks that the
-  Serein report be moved to
   `docs/experiments/translators/serein.md`. The PR is still open, so no Serein
   file is created here to avoid duplicating unmerged content. PR #24 review
   comment: the "Template minus baseline p90: +0.04 ms" delta has an unstated

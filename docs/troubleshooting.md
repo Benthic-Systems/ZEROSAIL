@@ -127,15 +127,13 @@ bridge.
 
 ## 32-bit VA exhaustion signature: `malloc(16777240)`
 
-Record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#download-complete-title-load-crashes-va-exhaustion).
+See [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#download-complete-title-load-crashes-va-exhaustion).
 
 ## Android-x86 Houdini stall signature (zero syscalls)
 
-Record moved to [Android-x86 9 experiments](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
-
 ## Houdini transplant ABI failure: version-tag mismatch (Android-x86 9)
 
-Record moved to [Android-x86 9 experiments: Houdini 12 transplant](experiments/android-x86-9.md#houdini-12-transplant-abi-failure-and-root-cause).
+See [Android-x86 9 experiments: Houdini 12 transplant](experiments/android-x86-9.md#houdini-12-transplant-abi-failure-and-root-cause).
 `fix2` and `fix2diag` were never live-tested (NOT TESTED); Fix1 is the zip change
 proven live. See also the [Android-x86 stall](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
 

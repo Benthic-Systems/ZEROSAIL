@@ -88,7 +88,7 @@ If `git status` shows anything under `images/` or a stray `*.iso` /
 
 Use the **Rank** scale (S / A / C / B / D / EX) defined in
 [README](README.md#rank-scale). The letters
-were formerly called tiers; do not reintroduce "Tier" wording in code,
+were previously called tiers; do not reintroduce "Tier" wording in code,
 docs, issues, or commit messages.
 
 Record results exactly as observed, modifiers included (`+` = milestone

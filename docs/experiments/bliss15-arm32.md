@@ -15,8 +15,6 @@
   (no further run, paused 2026-12-13). The heapsize discriminator and `256m`
   variant are **NOT TESTED**. `HWC=drmfb GRALLOC=gbm` was discarded.
 
-Entries are in source order; all dated entries are 2026-12-11 unless noted.
-
 ### Download complete, title load crashes (VA exhaustion)
 
 - **Question:** Why does Bliss 15 ARM32 crash while loading the title after the
@@ -34,10 +32,8 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
   - An adb-root `/proc` capture at the crash window confirms **32-bit VA
     exhaustion**: VmSize 3.65 GiB of the 4 GiB space; RSS 2.0 GiB.
 - **Evidence:** [results.md, Bliss 15 ARM32](../results.md#bliss-15-download-completes-title-load-crashes-arm32),
-  original lines 68-79; [troubleshooting.md VA signature](../troubleshooting.md#32-bit-va-exhaustion-signature-malloc16777240),
-  original lines 128-147.
+  [troubleshooting.md VA signature](../troubleshooting.md#32-bit-va-exhaustion-signature-malloc16777240),
 - **Conclusion:** confirmed (32-bit VA exhaustion, not RAM size).
-- **Next step:** TODO. Work paused 2026-12-13.
 
 ### VA exhaustion signature (verbatim record)
 
@@ -60,9 +56,7 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
   smp ruled out as a VA lever. - **Diagnostic:** The harness's smaps captures
   (below) record VmSize/RSS at 45 s / drive / late points, which is how this was
   confirmed.
-- **Evidence:** troubleshooting.md original lines 128-147.
 - **Conclusion:** confirmed; ruled out (`-memory`, `--smp 2` as VA levers).
-- **Next step:** TODO. No VA-headroom lever recorded.
 
 ### R4a / R4c / R5 / R6: low-RAM and quality levers
 
@@ -83,12 +77,10 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
     is not a VA lever here; the patched-ISO variant of the same prop is
     redundant.
 - **Evidence:** [results.md](../results.md#bliss-15-download-completes-title-load-crashes-arm32),
-  original lines 80-84; troubleshooting.md original lines 139-154. R4a numbers:
   died 20:32:13; VmSize 45 s 3,319,720 kB → drive1 3,521,592 kB → drive2
   3,870,232 kB = 3.691 GiB ≈ baseline, Δ≈0; Threads 116 → 107 → 106; title
   never rendered; supervisor **NOT LAUNCHED**. R5: VmSize 45 s 3,978,444 kB.
 - **Conclusion:** ruled out (all four arms); no VA headroom.
-- **Next step:** TODO. Work paused 2026-12-13.
 
 ### Job-worker canary / R7
 
@@ -98,7 +90,6 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
 - **Result:** **Job-worker canary:** `-job-worker-count 0` was parsed live and
   halved the post-download VA burst, but did not create headroom (already in the
   fatal envelope). No further run was attempted (work paused 2026-12-13).
-- **Evidence:** results.md original lines 85-87.
 - **Conclusion:** inconclusive as a fix; ruled out as headroom creator.
 - **Next step:** **NOT TESTED**: R7 was not run (main = no further run; paused
   2026-12-13). No further run was attempted; TODO only if work resumes.
@@ -112,9 +103,7 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
   profile): the guest never reaches `boot_completed`. Graphics init wedges with
   no usable DRM device on QEMU std-VGA. Not viable.
 - **Evidence:** [results.md, Attempted and discarded](../results.md#attempted-and-discarded),
-  original lines 139-143.
 - **Conclusion:** ruled out (not viable).
-- **Next step:** TODO. Do not retry; work paused 2026-12-13.
 
 ### Heapsize (L1) discriminator: NOT TESTED
 
@@ -129,9 +118,7 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
   prop. The discriminator boot (`getprop dalvik.vm.heapsize` +
   `/data/local.prop`) was never run (work paused 2026-12-13); a `256m` variant
   was built temp-only (initrd sha256 `72e33e94…2093aa`) and **NOT** live-tested.
-- **Evidence:** troubleshooting.md original lines 155-166. Source caution:
   `> [!CAUTION] The heapsize discriminator was never run and the \`256m\` variant
   > was never live-tested. Work was paused on 2026-12-13. Do not treat heapsize
   > tuning as a verified fix.`
 - **Conclusion:** inconclusive; **NOT TESTED**, not a verified fix.
-- **Next step:** TODO. No further run while work is paused.

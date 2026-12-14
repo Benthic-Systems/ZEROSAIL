@@ -14,6 +14,7 @@ any blocking violation was found, 0 otherwise (or with --non-blocking).
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import subprocess
 import sys
@@ -476,6 +477,160 @@ def check_docs_links(root: Path, report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Rule 7: banned migration phrases in README.md or docs/
+# ---------------------------------------------------------------------------
+def check_migration_phrases(root: Path, report) -> None:
+    targets = [root / "README.md"] + sorted((root / "docs").rglob("*.md"))
+    for path in targets:
+        if not path.is_file():
+            continue
+        name = relpath(path, root)
+        for lineno, line in enumerate(read_lines(path), 1):
+            for phrase in (
+                "original line",
+                r"lines [0-9]+-[0-9]+",
+                "record moved",
+                "migrated",
+                "formerly",
+                "source order",
+            ):
+                if re.search(phrase, line, re.I):
+                    report(name, lineno, f"banned migration phrase '{phrase}'")
+
+
+# ---------------------------------------------------------------------------
+# Rule 8: no links into target/ or gitignored paths
+# ---------------------------------------------------------------------------
+def _gitignore_patterns(root: Path) -> list[str]:
+    patterns: list[str] = []
+    gi = root / ".gitignore"
+    if gi.is_file():
+        for raw in read_lines(gi):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            patterns.append(line)
+    return patterns
+
+
+def check_gitignored_links(root: Path, report) -> None:
+    patterns = _gitignore_patterns(root)
+    for path in markdown_files(root):
+        name = relpath(path, root)
+        for lineno, line in enumerate(read_lines(path), 1):
+            for match in MD_LINK_RE.finditer(line):
+                target = normalize_link(match.group(1))
+                if target.startswith("http://") or target.startswith("https://"):
+                    continue
+                if not target:
+                    continue
+                if any(part == "target" for part in Path(target).parts):
+                    report(name, lineno, f"link points into target/: '{target}'")
+                    continue
+                for pattern in patterns:
+                    if fnmatch.fnmatch(target, pattern) or fnmatch.fnmatch(
+                        target.lstrip("./"), pattern
+                    ):
+                        report(
+                            name,
+                            lineno,
+                            f"link points into a gitignored path: '{target}'",
+                        )
+                        break
+
+
+# ---------------------------------------------------------------------------
+# Rule 9: no migration label in a heading anchor
+# ---------------------------------------------------------------------------
+def check_heading_anchors(root: Path, report) -> None:
+    for path in markdown_files(root):
+        name = relpath(path, root)
+        for lineno, line in enumerate(read_lines(path), 1):
+            if not line.lstrip().startswith("#"):
+                continue
+            if re.search(r"md-[0-9]+-[0-9]+", line):
+                report(name, lineno, "heading anchor contains a migration label")
+
+
+# ---------------------------------------------------------------------------
+# Rule 10: no table row inside a list item
+# ---------------------------------------------------------------------------
+def check_table_in_list(root: Path, report) -> None:
+    for path in markdown_files(root):
+        name = relpath(path, root)
+        lines = read_lines(path)
+        for i, line in enumerate(lines):
+            if not line.lstrip().startswith("|"):
+                continue
+            if i > 0 and lines[i - 1].strip() == "":
+                # A blank line separates the table from any list item.
+                continue
+            j = i - 1
+            while j >= 0 and not lines[j].strip():
+                j -= 1
+            if j < 0:
+                continue
+            if re.match(r"\s*([-*+]|\d+\.)\s", lines[j]):
+                report(
+                    name,
+                    i + 1,
+                    "table row inside a list item",
+                )
+
+
+# ---------------------------------------------------------------------------
+# Rule 11: at most 3 'Work paused' and 'Next step: TODO' per file
+# ---------------------------------------------------------------------------
+def check_paused_todo_counts(root: Path, report) -> None:
+    for path in markdown_files(root):
+        name = relpath(path, root)
+        lines = read_lines(path)
+        paused = [i for i, line in enumerate(lines, 1) if "Work paused" in line]
+        todos = [
+            i for i, line in enumerate(lines, 1) if "Next step: TODO" in line
+        ]
+        if len(paused) > 3:
+            report(
+                name,
+                paused[3],
+                f"more than 3 occurrences of 'Work paused' ({len(paused)})",
+            )
+        if len(todos) > 3:
+            report(
+                name,
+                todos[3],
+                f"more than 3 occurrences of 'Next step: TODO' ({len(todos)})",
+            )
+
+
+# ---------------------------------------------------------------------------
+# Rule 12: Score/gauge mentions must link to the definition page
+# ---------------------------------------------------------------------------
+DEFINITION_PAGE = "score-and-gauge.md"
+
+
+def check_score_links(root: Path, report) -> None:
+    for path in markdown_files(root):
+        name = relpath(path, root)
+        lines = read_lines(path)
+        text = "\n".join(lines)
+        if relpath(path, root) == "docs/experiments/" + DEFINITION_PAGE:
+            continue
+        if "Score 45/100" not in text and "gauge 12%" not in text:
+            continue
+        if DEFINITION_PAGE in text:
+            continue
+        for lineno, line in enumerate(lines, 1):
+            if "Score 45/100" in line or "gauge 12%" in line:
+                report(
+                    name,
+                    lineno,
+                    "score/gauge value without a link to the definition page",
+                )
+                break
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
@@ -533,6 +688,12 @@ def main(argv: list[str] | None = None) -> int:
             check_readme_artifacts,
             check_docs_h1,
             check_rank_usage,
+            check_migration_phrases,
+            check_gitignored_links,
+            check_heading_anchors,
+            check_table_in_list,
+            check_paused_todo_counts,
+            check_score_links,
         ):
             try:
                 check(root, report)

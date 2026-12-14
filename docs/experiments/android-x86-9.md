@@ -26,10 +26,8 @@ transplant sub-variants is not verifiable from the source beyond the dated
   pushes it into the guest.
 - **Result:** Houdini 9 loads (`Found /system/lib/libhoudini.so version 3`).
 - **Evidence:** [results.md, Blockers fixed](../results.md#blockers-fixed-along-the-way),
-  original lines 28-32.
 - **Conclusion:** confirmed (blocker fixed for Houdini 9 loading; it does not
   fix the stall below).
-- **Next step:** TODO. Work paused 2026-12-13.
 
 ### Post-disclaimer stall (Houdini 9)
 
@@ -59,11 +57,9 @@ transplant sub-variants is not verifiable from the source beyond the dated
   > \`+AVX\` variant was never run, so SSE-only CPUID gating was ruled out on
   > enriched SSE evidence alone.` Also
   [troubleshooting.md, stall signature](../troubleshooting.md#android-x86-houdini-stall-signature-zero-syscalls),
-  original lines 168-185.
 - **Conclusion:** ruled out (network problem, SSE-only CPUID gating); confirmed
   local-wait/translator-incompatibility reading. The `+AVX` variant is
   **NOT TESTED** (main = never run / closed).
-- **Next step:** TODO. No further run; work paused 2026-12-13.
 
 ### Stall signature: zero syscalls (verbatim record)
 
@@ -87,9 +83,8 @@ transplant sub-variants is not verifiable from the source beyond the dated
   version; a translator incompatibility, not a network problem. - **Fix:** No
   fix is recorded in README. Do not chase DNS/network first; classify with the
   diagnostics below and see the [README stall section](../../README.md#results-at-a-glance). Source:
-  troubleshooting.md lines 168-185.
+  troubleshooting.md .
 - **Conclusion:** confirmed (signature), no fix recorded.
-- **Next step:** TODO. Do not chase DNS/network first.
 
 ### Houdini 12 transplant: ABI failure and root cause
 
