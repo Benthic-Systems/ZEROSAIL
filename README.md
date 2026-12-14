@@ -99,7 +99,7 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 | Area | Status | Recorded state |
 |---|---|---|
 | Battle presentation | Partial (not yet stable) | Production-bound, not display-bound: battle frame production is ~34 ms median against the 33.3 ms budget for a stable 30 FPS, and animation p90 is 60–73 ms (~2× that budget). In the dated recorded capture: median 33.0 FPS, mean 27.3 FPS (SF ring p50 30.3 ms); menus 30–34 FPS; ~9.5% of frames >50 ms (stutter tail) — the median sits near 30 FPS, stability does not, so stable 30 FPS is not yet achieved |
-| FPS unlock / 60 FPS | Not done | Display/presentation route is closed: the game produces frames at ~34–35 ms (title/map tests), essentially unchanged at a 144 Hz refresh — at 144 Hz it still gave 28.7 FPS — and no in-game high-FPS option is exposed. Getting past ~34 FPS needs faster frame production (translator/engine), not display pacing, and editing the game itself is a non-goal (see [Non-goals](#non-goals)). No 144 FPS battle claim for any emulator (see "doesn't do" above) |
+| FPS unlock / 60 FPS | Not done | Display/presentation route is closed: the game produces frames at ~34–35 ms (title/map tests), essentially unchanged at 144 Hz (which gave 28.7 FPS), and no in-game high-FPS option is exposed. Getting past ~34 FPS needs faster frame production (translator/engine), not display pacing — but translator replacement **closed 2026-12-13** (Houdini 14 blobs byte-identical to LD's; A14 transplant flat), so no gauge-moving lever remains. Editing the game is a non-goal (see [Non-goals](#non-goals)). No 144 FPS battle claim for any emulator (see "doesn't do" above) |
 | Game progress | Partial | Bliss 15 arm64/WHPX: Rank EX (tutorial battle fought and resolved). Bliss 16/TCG: Rank B + D (title + login, tutorial to `BattleScene` setup). Bliss 15 ARM32: Rank C+ (download done, title-load crash). Android-x86 9: Rank A (disclaimer, then stall). Details: [Phase 4 results](#phase-4-results-so-far) below |
 | FGO runs under QEMU/WHPX | Done | Boots on all three guest profiles (Rank S), reaches gameplay in the Android guest. Bliss 16 arm64 needs TCG on the tested host |
 | Audio | Working | Host audio by default (`intel-hda`/`hda-duplex`, `dsound` on Windows); mutes/stutters only while dragging the QEMU window |
@@ -110,11 +110,12 @@ is in [Phase 4 results](#phase-4-results-so-far) below.
 | Hardware probe & CI | Done | Probe: native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; failures leave sysinfo's value untouched. CI: Windows runs `cargo fmt --check`, then cargo test + release build; Linux/macOS run `cargo test` in CI (runtime still untested); `actions/checkout` v5 (Node 24); no clippy step |
 | Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and `zero-sail update` (checksum-verified, plus a minisign gate over `SHA256SUMS.txt` whose pins are empty placeholders today — it warns `not-configured` and proceeds checksum-only, fail-closed once real keys are pinned) from GitHub releases exist — see [Packaging](#packaging) |
 
-Overall: 45/100 toward the goal (December 2026 synthesis judgment: audio and seamless input
-are done; battle frame production is ~34 ms median against the 33.3 ms budget for a stable
-30 FPS, and animation p90 is 60–73 ms — those are the remaining gap. The score moves only
-on a >15% bench win confirmed on a repeat boot and shown in a battle-window test.) Best
-current evidence: [results.md](docs/results.md) and [optimization.md](docs/optimization.md).
+Overall: **45/100** toward the goal — audio and seamless input are done; battle-animation
+p90 is **60.2 ms** (canonical) against the 33.3 ms budget, so stable 30 FPS is **not
+achieved**. P(stable-30) is held at **12% (6–25)**; the score/gauge move only on a scored,
+matched anim-only window. Investigation **paused 2026-12-13** at the user's request. Best
+evidence: [experiments.md](docs/experiments.md), [results.md](docs/results.md),
+[optimization.md](docs/optimization.md).
 
 Local workspace note (2026-12-12): ~14 GiB of stale guest images was deleted from the
 development machine during the storage cleanup. Local-machine cleanup only — no code change,
@@ -244,6 +245,7 @@ per-guest narratives: [results.md](docs/results.md).
 | [Results](docs/results.md) | The detailed Phase 4 evidence behind the table above |
 | [Troubleshooting](docs/troubleshooting.md) | Recorded failure signatures: symptom → cause → fix/diagnostic |
 | [Diagnostics](docs/diagnostics.md) | Automatic and manual captures, in-guest tool builds, frame naming, QMP notes |
+| [Experiments](docs/experiments.md) | Performance experiments: method, results, findings, limitations (paused 2026-12-13) |
 | [Optimization](docs/optimization.md) | Single-variable boot/load experiments, measured baselines, lever table |
 | [FAQ](docs/faq.md) | Honest answers and known limitations |
 | [Compatibility](docs/compatibility.md) | Tested QEMU/adb/guest versions, host caveats, per-guest Ranks, untested combinations |

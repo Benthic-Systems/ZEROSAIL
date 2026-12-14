@@ -346,7 +346,7 @@ established or locally verified fix.
 | P4 | VirGL `virtio-vga-gl` + `HWC=drm_minigbm`/`GRALLOC=minigbm_arcvm` | Guest Mesa virgl forwards GLES to the host `libvirglrenderer`/ANGLE GPU (the research report notes the host DLLs are present in the installed QEMU), removing SwiftShader from the guest CPU path; needs modeset, so drop `nomodeset HWACCEL=0`, plus `video=<res>` in the append. | **Verified shape in combat 2026-12-12** — FGO-under-VirGL measured on arm64 (field log below); arm32 still pending — status, evidence and TODOs in [P4 — VirGL deep-dive](#p4--virgl-deep-dive). |
 | P5 | TCG `tb-size=2048`, separately `--smp 8`, as sustained-FPS single variables | `tb-size=2048` delays full TB-cache flush/retranslation of hot Unity+`ndk_translation` code; `--smp 8` gives job/render workers more vCPUs. Boot time is not the metric (Phase 1 E3/E1 already boot slower — see the results table above). | Untried for *sustained* FPS; modest at best *(est. 0–50%)* and each is a tuple change that invalidates snapshots, so only after P3 (P2 is deprioritized — see above). Never combine the two. |
 | P6 | Bridge-version identification props | Query Bliss15's in-system Houdini version (`ro.dalvik.vm.native.bridge` / logcat `Found … libhoudini.so`) and Bliss16's `ro.ndk_translation.version` to select the correct transplant candidate. | Diagnostic only, trivial cost — grab during any scheduled run; Bliss15's Houdini version is currently unrecorded locally. De-risks P7. |
-| P7 | Houdini 13 transplant into Bliss16 | Intel Houdini 13.0.0a (WSA13, `wsa-13` branch) replaces `libndk_translation` and has no documented F16C requirement, avoiding the F16C gate entirely; needs props + binfmt_misc registration and a repacked/overlay system image (Bliss `system.sfs` is read-only). | Licensing-gated — do not bundle or commit the blobs; treated like the user-local `houdini9_y.sfs` precedent at most, and there is no official endpoint for Houdini 13. Maintainer decision required before this leaves the documented-option state; staged smoke test (Houdini loads, test binary runs) before any FGO attempt. |
+| P7 | ~~Houdini 13 transplant into Bliss16~~ **SUPERSEDED/CLOSED 2026-12-13 (no action pending).** Replacement was exercised with the user-supplied Houdini 14 blobs (LD's own version), not H13: (1) X6 build identity — byte-identical to LD's recorded 9,318,400 / 7,634,944 B ⇒ build hypothesis DEAD; (2) X8 — H14 549.6 ms n=10 CLEAN, flat in the unofficial Zenith-17.2 A14 guest ⇒ A14/Houdini-14 era not the gap (acquitted). Original H13/WSA13-into-Bliss16 proposal below predates the blobs, was never executed — history only. | Intel Houdini 13.0.0a (WSA13, `wsa-13` branch) replaces `libndk_translation` and has no documented F16C requirement, avoiding the F16C gate entirely; needs props + binfmt_misc registration and a repacked/overlay system image (Bliss `system.sfs` is read-only). | Licensing-gated — do not bundle or commit the blobs; treated like the user-local `houdini9_y.sfs` precedent at most, and there is no official endpoint for Houdini 13. Maintainer decision required before this leaves the documented-option state; staged smoke test (Houdini loads, test binary runs) before any FGO attempt. |
 | P8 | `-accel whpx,ssd=off` on any working WHPX route | Disabling WHPX's separate security domain gives a significant MMIO performance increase (QEMU WHPX doc); software-rendered framebuffers are MMIO-heavy. | **Tested 2026-12-12 — dwell parity; animation pending** (Bliss 15 WHPX route, single variable vs the r5/r6 baselines): (battle dwell median 32.711 ms = 30.57 FPS — identical to baseline; no dwell headroom in this measurement). The discriminating metric — attack-animation FPS (r6 same-session baseline: period-avg 7.34 FPS / median 11.46; r5: period-avg 8.83 FPS / tail-median 13.10) — was not captured for the `ssd=off` variable and remains open/unmeasured (animation on the `ssd`-on VirGL route was later measured in the field log below; no `ssd=off` capture is currently armed. In-combat input was verified: host taps → guest `BTN_MOUSE`). Methodology note: continuous 2.5 s adb polling degraded guest frame pacing to ~18 FPS (measurement artifact); 8 s polling verified cadence-clean (30.6 FPS); baselines used one-shot samples. Security tradeoff (a Hyper-V mitigation switched off) — documented local research-VM setting only; never a shipped default. |
 | P9 | `--machine pc` probe for WHPX F16C on the old binary | QEMU's WHPX quick-start uses `-M pc` while the local default is `q35`; XSAVE handling is accel-level, not chipset-level, so the prior is low. | Low prior *(est. <10%)*; a one-flag cold test worth running only if P1 is unavailable. Issue #4385 persisting on `q35` argues machine type is not the lever. |
 
@@ -451,9 +451,11 @@ are translation-bound. Every cheap lever measured flat or negative
 (P8 `ssd=off` dwell parity, `-force-gfx-direct`, 低解像度;
 `VIRGL_DISABLE_MT` is a Windows no-op; mid-battle `wm size` invalid,
 pre-launch downscale untried but deprioritized — fill is not the wall).
-The only remaining 2×-scale path is translator replacement (P7); a P7
-desk study + `libhoudini.so` hot-region analysis + G1/G2 closure ranking
-were commissioned 2026-12-12 (research handoff Task 3).
+Translator replacement (P7 = Houdini 13 into Bliss16) was **closed 2026-12-13**: the
+user supplied Houdini 14 (LD's own), byte-identical to LD's blobs (build hypothesis
+dead) and flat in the Zenith/A14 transplant (H14 549.6 n=10 CLEAN, acquitted). The P7
+desk study + `libhoudini.so` hot-region analysis + G1/G2 closure ranking commissioned
+2026-12-12 (research handoff Task 3) now describe a retired path — no ~2× lever remains.
 
 ### Confirmed dead ends (do not retry)
 
@@ -480,7 +482,7 @@ were commissioned 2026-12-12 (research handoff Task 3).
 - **More F16C feature-subset permutations on QEMU 11.1.0** —
   locally proven SIGILL with `+f16c,+xsave` (no AVX) and with AVX;
   retesting subsets on the old binary is confounded. Change the
-  binary (P1) or avoid the path (P7) instead of reshuffling flags.
+  binary (P1); translator replacement (P7) was closed 2026-12-13 — see above.
 - **`HWC=drmfb GRALLOC=gbm` on std VGA** — local boot wedge with
   no DRM device present; the documented DRM pairings need an
   actual DRM device (P4).
