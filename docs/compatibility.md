@@ -3,7 +3,7 @@
 Tested-version facts from the README/docs record (guest versions, FGO
 build) and from run artifacts (the §1 host tool versions), plus the
 recorded reference-host environment. Anything not listed as tested is
-**untested** — do not read silence as support. Results per guest are in
+**untested**. Do not read silence as support. Results per guest are in
 the [README Phase 4 results](../README.md#phase-4-results-so-far) table;
 this page does not restate blockers, it indexes them.
 
@@ -20,9 +20,9 @@ this page does not restate blockers, it indexes them.
 | QEMU | 11.1.0, build `e470268ff4` | `cargo run -- check-qemu` prints the located QEMU and its version on your machine. |
 | adb (Android platform-tools) | 37.0.4 | Located via `ZERO_SAIL_ADB` / PATH / WinGet install; see [development.md](development.md#environment-variables). |
 | Windows accelerator | `whpx` (Windows Hypervisor Platform / `HypervisorPlatform` feature) | The tested fast path on Windows; see [README Prerequisites](../README.md#prerequisites-phase-1). |
-| Reference host CPU | AMD Ryzen 7 5700X3D | **XSAVE caveat (below)** — results on other CPUs may differ. |
-| Linux accelerator | `kvm` | **Untested** — portable by design (`probe.rs` recommends it), no recorded guest runs. |
-| macOS accelerator | `hvf` | **Untested** — portable by design, no recorded guest runs. |
+| Reference host CPU | AMD Ryzen 7 5700X3D | **XSAVE caveat (below)**: results on other CPUs may differ. |
+| Linux accelerator | `kvm` | **Untested**, portable by design (`probe.rs` recommends it), no recorded guest runs. |
+| macOS accelerator | `hvf` | **Untested**, portable by design, no recorded guest runs. |
 | Software emulation | `tcg` | TCG guest/game runs are Bliss 16 only (slow; see §3); boot timing is generic. |
 
 ### Host CPU caveat: WHPX + XSAVE (Ryzen 7 5700X3D reference host)
@@ -38,7 +38,7 @@ limitation). Signatures and fixes:
 [troubleshooting.md](troubleshooting.md#whpx-crashes-with--cpu-host-or-max-xsave--vp-exit)
 and
 [troubleshooting.md Bliss 16](troubleshooting.md#ndk_translation-khasf16c-abort-and-sigill-with-vex-bliss-16).
-Other CPUs/QEMU builds may not show this — do not generalise either
+Other CPUs/QEMU builds may not show this. Do not generalise either
 way without a test run.
 
 ## 2. Guest versions
@@ -52,7 +52,7 @@ way without a test run.
 Per-guest kernel append lines, paths, and accel/CPU constraints:
 [guests.md](guests.md). Game under test: **FGO v2.141.1 (code 506)**,
 from user-supplied splits in `images/fgo/` under the ABI directory in
-[user-guide §4](user-guide.md#4-put-your-fgo-splits-in-place) — never
+[user-guide §4](user-guide.md#4-put-your-fgo-splits-in-place), never
 bundled or downloaded by Zero Sail.
 
 ## 3. Per-guest Rank results
@@ -66,9 +66,9 @@ are in the README and [troubleshooting.md](troubleshooting.md).
 |---|---|---|---|---|---|
 | Android-x86 9.0-r2 | armeabi-v7a | WHPX | Disclaimer (Rank A) | Post-disclaimer stall | [results.md: Android-x86 9 stall](results.md#android-x86-9--post-disclaimer-stall) |
 | BlissOS 15.9.2 (Android 12) | armeabi-v7a | WHPX | Download complete (Rank C+) | Title-load crash: 32-bit VA exhaustion | [results.md: Bliss 15 ARM32](results.md#bliss-15--download-completes-title-load-crashes-arm32) |
-| BlissOS 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4) | Bare `qemu64` instant `0xdead0000` (missing SSE4.2-family gate); enriched string required — see [results.md: Bliss 15](results.md#bliss-15--download-completes-title-load-crashes-arm32) |
+| BlissOS 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4) | Bare `qemu64` instant `0xdead0000` (missing SSE4.2-family gate); enriched string required; see [results.md: Bliss 15](results.md#bliss-15--download-completes-title-load-crashes-arm32) |
 | BlissOS 16.9.7 (Android 13) | arm64-v8a | WHPX | Installs only | `ndk_translation` F16C check; SIGILL if VEX exposed | [results.md: Bliss 16 / TCG](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
-| BlissOS 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached — tutorial flow to `BattleScene` setup (Rank B title rendered + Rank D login) | TCG load times (~15 min title LOADING; endpoint still TIPS LOADING into battle); WHPX arm64 blocked upstream | [results.md: Bliss 16 / TCG](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
+| BlissOS 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached, tutorial flow to `BattleScene` setup (Rank B title rendered + Rank D login) | TCG load times (~15 min title LOADING; endpoint still TIPS LOADING into battle); WHPX arm64 blocked upstream | [results.md: Bliss 16 / TCG](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
 
 Rank scale (S/A/C/B/D/EX, `+`/`−` modifiers): see
 [README rank scale](../README.md#rank-scale-what-done-means-for-research).
@@ -76,21 +76,21 @@ A clean, documented Play Integrity rejection would count as Rank D;
 the recorded Bliss 16 Rank D result is instead a completed
 fresh-install login (existing-save transfer untested). A
 `requestIntegrityToken` ran during that run's download; no integrity
-rejection dialog was observed and `TopLogin` still completed — no
+rejection dialog was observed and `TopLogin` still completed. No
 token success/failure claim beyond that.
 
 ### Explicitly untested combinations
 
-- **Linux (`kvm`) × every guest** — untested.
-- **macOS (`hvf`) × every guest** — untested.
-- **TCG × Android-x86 9 / Bliss 15** — no recorded runs; TCG is only
+- **Linux (`kvm`) × every guest**: untested.
+- **macOS (`hvf`) × every guest**: untested.
+- **TCG × Android-x86 9 / Bliss 15**: no recorded runs; TCG is only
   recorded for Bliss 16 arm64 (above) and for generic boot timing in
   [user-guide.md](user-guide.md#7-how-long-things-take-measured-not-promised).
 - **Any QEMU/adb version other than §1, any guest version other than
-  §2, any FGO version other than 2.141.1 (code 506)** — untested.
+  §2, any FGO version other than 2.141.1 (code 506)**: untested.
   The in-game download and game data are version-locked to the game
   build (see [README Packaging](../README.md#packaging)).
-- **WHPX × `-cpu host`/`max`** — tested and known-broken on the
+- **WHPX × `-cpu host`/`max`**: tested and known-broken on the
   reference host (XSAVE, §1); untried elsewhere.
 
 If you run an untested combination, please file an issue with the
