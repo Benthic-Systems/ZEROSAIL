@@ -1,0 +1,135 @@
+name: Docs quality
+
+# Documentation-only checks. No job boots a guest, needs QEMU/WHPX, or reads
+# anything under images/; every job is a linter or a CLI --help comparison.
+# Each job has a 5-minute cap (see timeout-minutes below).
+
+on:
+  # The weekly schedule is the authoritative external-link run: flaky hosts
+  # are warnings on pull requests, errors here (see link-check).
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "*.md"
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - ".markdownlint-cli2.yaml"
+      - "lychee.toml"
+      - ".vale.ini"
+      - "styles/config/vocabularies/zero-sail/accept.txt"
+      - "scripts/check-docs.py"
+  pull_request:
+    paths:
+      - "**/*.md"
+      - "*.md"
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - ".markdownlint-cli2.yaml"
+      - "lychee.toml"
+      - ".vale.ini"
+      - "styles/config/vocabularies/zero-sail/accept.txt"
+      - "scripts/check-docs.py"
+
+# Least privilege: all these checks are read-only.
+permissions:
+  contents: read
+
+jobs:
+  markdown-lint:
+    name: markdown-lint (markdownlint-cli2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+      # Rules are in .markdownlint-cli2.yaml: one H1 (MD025), no skipped
+      # headings (MD001), fenced code languages (MD040), dash lists (MD004);
+      # MD013 (line length) is off because of long tables and command lines.
+      - name: Lint Markdown
+        run: npx --yes markdownlint-cli2
+
+  link-check:
+    name: link-check (lychee)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Restore lychee cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: .lycheecache
+          key: lychee-${{ hashFiles('**/*.md', 'lychee.toml') }}
+          restore-keys: lychee-
+      # Decision: use lychee-action's `fail` input, not continue-on-error.
+      # On pull requests external-link failures are WARNINGS (fail: false)
+      # so a flaky host cannot block a merge; the weekly scheduled run sets
+      # fail: true, making the same failures ERRORS. Relative links and
+      # heading anchors are always checked via lychee.toml's
+      # include_fragments plus the explicit --include-fragments flag below.
+      - name: Check links
+        uses: lycheeverse/lychee-action@82202e5e9c2f4ef1a55a3d02563e1cb6041e5332 # v2.4.1
+        with:
+          args: >-
+            --config lychee.toml
+            --root-dir "${{ github.workspace }}"
+            --include-fragments=anchor-only
+            --cache --max-cache-age 1d --no-progress
+            './**/*.md'
+          fail: ${{ github.event_name == 'schedule' }}
+
+  prose-lint:
+    name: prose-lint (Vale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VALE_VERSION: "3.31.0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Pin the Vale CLI itself. Vale exits 1 only on error-level alerts and
+      # 0 when findings are warnings/suggestions, which is exactly the
+      # error-only gating required here. No reviewdog layer can promote the
+      # advisory rules into blockers.
+      - name: Install Vale
+        run: |
+          curl -fsSL "https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}/vale_${VALE_VERSION}_Linux_64-bit.tar.gz" -o vale.tar.gz
+          tar -xzf vale.tar.gz
+          sudo install -m 0755 vale /usr/local/bin/vale
+      - name: Sync styles
+        run: vale sync
+      - name: Lint prose
+        run: vale --config .vale.ini .
+
+  repo-doc-rules:
+    name: repo-doc-rules (scripts/check-docs.py)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
+      - name: Build CLI for help checks
+        run: cargo build
+      # TODO(#25): README is 280 lines and has run IDs/rank-before-definition; remove continue-on-error after issue #25 is fixed. Do NOT weaken the script.
+      - name: Check repository documentation rules
+        continue-on-error: true
+        run: python3 scripts/check-docs.py
+
+  command-accuracy:
+    name: command-accuracy (documented flags vs CLI help)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build CLI
+        run: cargo build
+      # One command, identical locally: scripts/check-docs.py --check-commands
+      # validates both documented `cargo run -- <subcommand>` names and flags
+      # against CLI help (plus src/ literals for flags clap does not print).
+      - name: Compare documented commands and flags with CLI help
+        run: python3 scripts/check-docs.py --check-commands

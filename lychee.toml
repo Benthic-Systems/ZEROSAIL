@@ -1,0 +1,29 @@
+# lychee config for .github/workflows/docs.yml (link-check job).
+# Relative links and heading anchors are checked everywhere; external hosts
+# get retries and a short timeout so flakiness does not block a merge.
+
+# Display.
+verbose = "info"
+format = "compact"
+no_progress = true
+
+# Check local relative links AND heading anchors (CLI: --include-fragments).
+# "anchor-only" covers `#some-heading`; text fragments are not used here.
+include_fragments = "anchor-only"
+
+# Retry/timeout behaviour for external links.
+max_retries = 3
+retry_wait_time = 2
+timeout = 15
+
+# actions/cache restores .lycheecache between runs; docs.yml passes --cache.
+cache = true
+max_cache_age = "1d"
+
+# Local-only supervisor addresses (QMP / adb / guest) are never reachable
+# from CI, so they are excluded rather than reported as broken links.
+exclude = [
+  "localhost",
+  "127.0.0.1",
+  "10.0.2.15",
+]

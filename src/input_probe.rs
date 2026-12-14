@@ -14,6 +14,10 @@
 //! BGRA buffers exactly like the C# helper: R/G/B compared, alpha
 //! ignored, threshold 0, rounded to 3 decimals.
 
+// Most helpers below are used only by the Windows implementation
+// or by unit tests; do not flag them as dead code on other hosts.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 

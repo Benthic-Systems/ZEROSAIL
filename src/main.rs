@@ -508,7 +508,7 @@ fn parse_config_args(args: &[String], mut cfg: QemuConfig) -> QemuConfig {
                 // with a note, like a missing/unparseable numeric
                 // above leaves its setting unchanged.
                 if let Some(v) = next {
-                    if v.split_once('=').map_or(false, |(k, _)| !k.is_empty()) {
+                    if v.split_once('=').is_some_and(|(k, _)| !k.is_empty()) {
                         cfg.setprops.push(v.clone());
                     } else {
                         eprintln!("note: ignoring malformed --setprop {v:?} (expected KEY=VALUE)");

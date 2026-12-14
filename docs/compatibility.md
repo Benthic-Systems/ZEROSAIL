@@ -7,7 +7,6 @@
 > **untested**. Do not read silence as support. Results per guest are in
 > the [README Phase 4 results](../README.md#phase-4-results-so-far)
 > table; this page does not restate blockers, it indexes them.
-
 > Versions in §1 are the recorded test-environment versions for the
 > reference host, taken from tool output (run artifacts) rather than
 > the README/docs text. Re-verify on your own machine
@@ -65,11 +64,11 @@ are in the README and [troubleshooting.md](troubleshooting.md).
 
 | Guest | Bundle | Accelerator | Furthest reached | First blocker | Evidence |
 |---|---|---|---|---|---|
-| Android-x86 9.0-r2 | armeabi-v7a | WHPX | Disclaimer (Rank A) | Post-disclaimer stall | [results.md: Android-x86 9 stall](results.md#android-x86-9--post-disclaimer-stall) |
-| BlissOS 15.9.2 (Android 12) | armeabi-v7a | WHPX | Download complete (Rank C+) | Title-load crash: 32-bit VA exhaustion | [results.md: Bliss 15 ARM32](results.md#bliss-15--download-completes-title-load-crashes-arm32) |
-| BlissOS 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4) | Bare `qemu64` instant `0xdead0000` (missing SSE4.2-family gate); enriched string required; see [results.md: Bliss 15](results.md#bliss-15--download-completes-title-load-crashes-arm32) |
-| BlissOS 16.9.7 (Android 13) | arm64-v8a | WHPX | Installs only | `ndk_translation` F16C check; SIGILL if VEX exposed | [results.md: Bliss 16 / TCG](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
-| BlissOS 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached, tutorial flow to `BattleScene` setup (Rank B title rendered + Rank D login) | TCG load times (~15 min title LOADING; endpoint still TIPS LOADING into battle); WHPX arm64 blocked upstream | [results.md: Bliss 16 / TCG](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
+| Android-x86 9.0-r2 | armeabi-v7a | WHPX | Disclaimer (Rank A) | Post-disclaimer stall | [results.md: Android-x86 9 stall](results.md#android-x86-9-post-disclaimer-stall) |
+| BlissOS 15.9.2 (Android 12) | armeabi-v7a | WHPX | Download complete (Rank C+) | Title-load crash: 32-bit VA exhaustion | [results.md: Bliss 15 ARM32](results.md#bliss-15-download-completes-title-load-crashes-arm32) |
+| BlissOS 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4) | Bare `qemu64` instant `0xdead0000` (missing SSE4.2-family gate); enriched string required | [results.md: Bliss 15](results.md#bliss-15-download-completes-title-load-crashes-arm32) |
+| BlissOS 16.9.7 (Android 13) | arm64-v8a | WHPX | Installs only | `ndk_translation` F16C check; SIGILL if VEX exposed | [results.md: Bliss 16 / TCG](results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
+| BlissOS 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached, tutorial flow to `BattleScene` setup (Rank B title rendered + Rank D login) | TCG load times (~15 min title LOADING; endpoint still TIPS LOADING into battle); WHPX arm64 blocked upstream | [results.md: Bliss 16 / TCG](results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
 
 Rank scale (S/A/C/B/D/EX, `+`/`−` modifiers): see
 [README rank scale](../README.md#rank-scale-what-done-means-for-research).

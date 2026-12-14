@@ -49,7 +49,7 @@ That package id is the commonly published WinGet id for QEMU
 (verified against the WinGet package listing for
 `SoftwareFreedomConservancy.QEMU`). If WinGet is unavailable, use the
 QEMU download page named by `check-qemu` instead:
-<https://www.qemu.org/download/#windows>; after a manual install, add
+<https://www.qemu.org/download/>; after a manual install, add
 `C:\Program Files\qemu` to PATH, or set `ZERO_SAIL_QEMU`.
 
 ### Android platform-tools (`adb`)

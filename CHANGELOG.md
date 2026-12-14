@@ -94,7 +94,7 @@ but undecided; see [README Packaging](README.md#packaging).
     the first click inside the window grabs the pointer, Ctrl+Alt+G
     releases, and Android classifies the mouse as a mouse, so
     clicks are taps (live-verified on Bliss 15: guest `BTN_MOUSE`
-    + UI reaction). The original PowerShell probe synthesized
+    - UI reaction). The original PowerShell probe synthesized
     clicks/drags/keys at the SDL window with before/after
     pixel-diff verification.
   - Experimental `--usb-tablet` flag (windowed only, default off;
@@ -328,7 +328,7 @@ but undecided; see [README Packaging](README.md#packaging).
     `--memory` does not suppress prompts.
   - `zero-sail checkpoint save|list|restore|delete`: wraps the repo's
     disk-file checkpoint convention (`images/checkpoints/<name>.qcow2`
-    + `.sha256` + `.txt` record, the layout the 2026-12-11
+    - `.sha256` + `.txt` record, the layout the 2026-12-11
     post-download checkpoints established; `savevm` is
     migration-blocked on the WHPX path, so checkpoints are disk
     files, not internal snapshots). `save` copies the profile data
