@@ -450,6 +450,38 @@ def check_docs_links(root: Path, report) -> None:
     docs_dir = root / "docs"
     if not readme.is_file() or not docs_dir.is_dir():
         return
+
+    # The experiments index links to every experiment record with paths that
+    # are relative to docs/experiments/ (not the repo root).  Cover the whole
+    # tree recursively so nested records (comparators/, translators/) count
+    # too; the index itself is exempt.
+    experiments_dir = docs_dir / "experiments"
+    index = experiments_dir / "README.md"
+    if index.is_file():
+        exp_links = {
+            normalize_link(m.group(1))
+            for line in read_lines(index)
+            for m in MD_LINK_RE.finditer(line)
+        }
+        for path in sorted(experiments_dir.rglob("*.md")):
+            if path == index:
+                continue
+            rel_to_index = relpath(path, experiments_dir)
+            filename = path.name
+            linked = any(
+                link == rel_to_index
+                or link == filename
+                or link.endswith("/" + rel_to_index)
+                for link in exp_links
+            )
+            if not linked:
+                report(
+                    relpath(index, root),
+                    1,
+                    f"{relpath(path, root)} is not linked from "
+                    "docs/experiments/README.md",
+                )
+
     lines = read_lines(readme)
     start, end = find_documentation_section(lines)
     if start is None:

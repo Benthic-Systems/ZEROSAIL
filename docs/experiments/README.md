@@ -25,13 +25,9 @@ This is an index only. Results, numbers and evidence live in the linked files.
 - [VinciOS: guest-image/build-pipeline gates](vincios.md) - 2026-12-12 to 2026-12-13; M1/M3 NOT TESTED. This is guest-image and build-pipeline evidence, **not** an FGO performance run.
 - [Houdini translator identity and A14 transplant](translators/houdini.md) - X6/X8, H14 blobs; P7 CLOSED 2026-12-13.
 - [LDPlayer comparator](comparators/ldplayer.md) - E9/E10, matched-protocol attempt; INCONCLUSIVE.
+- [FPS investigation: E1-E10 experiment catalogue and scoring rule](fps-investigation.md) - entries dated 2026-12-11 to 2026-12-13; work paused 2026-12-13. Cross-area catalogue of E1-E10 with the scored anim-only-window rule for moving the gauge; score 45/100 and gauge 12% (6-25) unchanged.
+- [Serein (external ARM64 translator) and FGO performance](serein.md) - no start date stated in the source (paused 2026-12-13), so listed in source document order, not a verified chronology. External Serein/Berberis translator study kept in a separate GPL-3.0 tree, **not** integrated into Zero Sail; the "+0.04 ms" template comparator is resolved here.
 
-## TODO
+## Notes
 
-- PR [#24](https://github.com/redivonaut/zero-sail/pull/24) asks that the
-  `docs/experiments/translators/serein.md`. The PR is still open, so no Serein
-  file is created here to avoid duplicating unmerged content. PR #24 review
-  comment: the "Template minus baseline p90: +0.04 ms" delta has an unstated
-  comparator (0.00 vs baseline1, +0.04 vs baseline2, +0.02 vs mean; baseline
-  repeat variation 0.04 ms). **Comparator for +0.04 ms pending clarification
-  (PR #24 review comment).** Do not compute or choose a comparator.
+- PR [#24](https://github.com/redivonaut/zero-sail/pull/24) is merged. The "+0.04 ms" comparator its review flagged is resolved in [serein.md](serein.md): +0.04 ms versus baseline2, 0.00 ms versus baseline1, +0.02 ms versus the two-baseline mean, against 0.04 ms baseline repeat variation.

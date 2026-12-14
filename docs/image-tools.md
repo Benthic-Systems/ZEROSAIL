@@ -1,8 +1,8 @@
 # Image tools (`zero-sail image`)
 
 `zero-sail image` is a pure-Rust pipeline for unpacking, modifying, and
-repacking the Bliss guest image. It is Tier 1 of the "own Bliss OS" plan,
-and it avoids a full AOSP build.
+repacking the Bliss guest image. It is Tier 1 of the "own Bliss OS" plan
+(a plan stage, not a Rank), and it avoids a full AOSP build.
 
 The Bliss stack is three nested containers:
 

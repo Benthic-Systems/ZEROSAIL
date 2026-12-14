@@ -63,9 +63,13 @@ download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
 promise; see
 [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
-Gameplay FPS details are recorded in [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md).
-60 fps is not a target on this stack; TCG has no gameplay FPS number. The only
-~0.7 figure in the docs is an unmeasured research-report estimate, not a
+The project's headline status is blunt: the stable-30 FPS target is not
+achieved. Battle-animation p90 is 60.2 ms against a 33.3 ms budget, the
+[score is 45/100 and the gauge 12% (6-25)](experiments/score-and-gauge.md), and the investigation
+was paused 2026-12-13 (see the [caution block](../README.md)). Gameplay FPS
+details are recorded in [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md).
+60 fps is not a target on this stack; TCG has no gameplay FPS measurement. The
+only ~0.7 figure in the docs is an unmeasured research-report estimate, not a
 measurement.
 
 Why not just use WHPX (the fast path) for Bliss 16? On the tested

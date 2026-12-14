@@ -114,9 +114,9 @@ jobs:
       - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
       - name: Build CLI for help checks
         run: cargo build
-      # TODO(#25): README is 280 lines and has run IDs/rank-before-definition; remove continue-on-error after issue #25 is fixed. Do NOT weaken the script.
+      # Blocking gate: the former issue #25 deferral is removed. README is
+      # within the 150-line limit, so this check is no longer advisory.
       - name: Check repository documentation rules
-        continue-on-error: true
         run: python3 scripts/check-docs.py
 
   command-accuracy:

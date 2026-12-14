@@ -133,11 +133,11 @@ cargo run -- boot-android --guest bliss16 --accel tcg --cpu max \
     --loadvm bliss16-tcg-max-smp4-8192
 
 # Checkpoint at the end of a run (e.g. post-download)
-cargo run -- fgo-test --guest bliss16 --accel tcg --cpu max --rounds 30 \
-    --snapshot-before-shutdown bliss16-downloaded
+cargo run -- fgo-test --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 4 --rounds 30 \
+    --snapshot-before-shutdown bliss16-download-tcg-max-smp4-8192
 
 # Resume a restored mid-download session without reinstalling/relaunching
-cargo run -- fgo-test --guest bliss16 --accel tcg --cpu max --rounds 30 \
+cargo run -- fgo-test --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 4 --rounds 30 \
     --loadvm bliss16-download-tcg-max-smp4-8192 --skip-install
 ```
 

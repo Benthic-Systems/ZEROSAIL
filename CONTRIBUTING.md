@@ -88,8 +88,8 @@ If `git status` shows anything under `images/` or a stray `*.iso` /
 
 Use the **Rank** scale (S / A / C / B / D / EX) defined in
 [README](README.md#rank-scale). The letters
-were previously called tiers; do not reintroduce "Tier" wording in code,
-docs, issues, or commit messages.
+were previously called tiers; do not reintroduce "Tier" as a name for the
+Rank scale in code, docs, issues, or commit messages.
 
 Record results exactly as observed, modifiers included (`+` = milestone
 fully completed, `−` = milestone entered but not achieved). Current results
@@ -124,9 +124,9 @@ Applies to every `*.md` file in the repo:
   `[text](https://…)` or `<https://…>`.
 - **Line length:** wrap prose at ~80 columns; tables, code blocks and long
   links are exempt.
-- **Terminology:** Rank (never Tier), "guest" for an Android image, and
-  "supervisor"/"harness" for the Rust process. Define a term on first use
-  or link the glossary in the README.
+- **Terminology:** Rank (never "Tier" for the rank scale), "guest" for an
+  Android image, and "supervisor"/"harness" for the Rust process. Define a
+  term on first use or link the glossary in the README.
 
 ## CI checks
 
@@ -154,11 +154,11 @@ Canonical commands stay in [docs/development.md](docs/development.md#build-test-
   letter (see [README](README.md#rank-scale)),
   checks that a documented `cargo run -- <subcommand>` exists, and that
   every docs page is linked from the
-  [README Documentation list](README.md#documentation). This check is
-  currently temporarily non-blocking via a TODO pointing to
-  [issue #25](https://github.com/redivonaut/zero-sail/issues/25) while
-  README editorial cleanup is pending. The check is not weakened: the same
-  rules still run and are reported, only the gate is deferred.
+  [README Documentation list](README.md#documentation). This is a blocking
+  gate: the former
+  [issue #25](https://github.com/redivonaut/zero-sail/issues/25) deferral is
+  removed because the README is within the 150-line limit, so failures now
+  block CI.
 - **Command accuracy:** `python3 scripts/check-docs.py --check-commands`
   compares documented flags with `cargo run -- help` and each subcommand's
   help, and fails on any flag that no help output mentions.
