@@ -63,19 +63,8 @@ download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
 promise; see
 [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
-On FPS: **60 fps is not a target on this stack**, and loading/static
-screens do not measure gameplay. The measured `gfxinfo` example
-(recorded in [diagnostics.md](diagnostics.md#gfxinfo-and-frame-time-readings))
-is from loading screens: 5 frames, median 1000 ms frame time. The
-opening disclaimer screen is static (identical frames over
-12 s–45 s), so frame counts there measure how often a static screen
-is submitted, not how gameplay renders. Gameplay FPS is recorded
-only for Bliss 15 arm64/WHPX, which reached battle gameplay: dwell
-median **30.57 FPS** (32.711 ms), attack animation period-avg
-**8.83 FPS** r5 (113.2 ms) vs **7.34 FPS** same-session baseline r6
-(136.2 ms), tail-medians 13.10 / 11.46. TCG has no gameplay FPS
-number yet; details in
-[README Phase 4 results](../README.md#phase-4-results-so-far).
+Gameplay FPS details moved to [Bliss 15 arm64: FAQ FPS answer](experiments/bliss15-arm64.md#faq-fps).
+60 fps is not a target on this stack; TCG has no gameplay FPS number.
 
 Why not just use WHPX (the fast path) for Bliss 16? On the tested
 host it is blocked: under WHPX the arm64 bundle aborts in

@@ -28,6 +28,8 @@ CLI (src/main.rs)
 
 `probe::run()`: OS/arch, CPU brand, hypervisor-present, hardware virtualization (CPUID or inferred from a running hypervisor), memory, disks (SSDs first). Pure, unit-tested `recommend_accel(os, arch, has_virt)`: `whpx` for Windows x86_64 with virt, `kvm` for Linux x86_64/aarch64 with virt, `hvf` for macOS aarch64 or macOS x86_64 with virt, otherwise `tcg`. Run subcommands default to this; `--accel` overrides, which is how the Bliss 16 TCG form is spelled ([guests.md](guests.md)).
 
+<a id="qemu-command-line-qemuconfigbuild_args"></a>
+
 ## QEMU command line (`QemuConfig::build_args`)
 
 `-accel`, `-m`, `-smp`, display, QMP `tcp:127.0.0.1:4444,server=on,wait=off` (port from `qmp_port`, default 4444). Display `-display sdl` with `--window`, else `-display none`; headless with GL-capable `--vga-device`: `-display egl-headless,gl=on` (a GL device cannot realize under `-display none`) plus `-vnc 127.0.0.1:<qmp+1>` (`--vnc-port`, `0` disables) for screendumps.

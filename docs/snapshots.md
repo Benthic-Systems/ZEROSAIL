@@ -49,34 +49,10 @@ state) instead.
 
 ## Measured numbers (Bliss 16, TCG)
 
-From the README-recorded measurement on Bliss 16 under TCG:
-
-- Cold boot to `sys.boot_completed=1`: **~3 min**.
-- Restore of the boot snapshot to `boot_completed=1`: **`waited 26s`**.
-- Boot snapshot VM state on the data qcow2: **5.81 GiB**.
-
-Cold-boot milestones measured separately with an external adb watcher
-polling `getprop sys.boot_completed` every 15 s (2026‑12‑11, Bliss 16
-TCG): adbd first answered a shell command **2m10s** after QEMU start
-(`sys.boot_completed` still empty), and `boot_completed=1` was observed
-by **≤3m14s**. The logo/boot animation appears within ~1 min and does
-not indicate adbd reachability.
-
+Record moved to [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements).
 ## Status of `--snapshot-before-shutdown`
 
-`--snapshot-before-shutdown` is implemented and unit-tested; its first
-full classification-run use completed on 2026-12-11 (Bliss 16/TCG),
-capturing `bliss16-downloaded-tcg-max-smp4-8192` (7.58 GiB) at the end
-of the run. The run's `bliss16-login-tcg-max-smp4-8192` snapshot is
-restore-verified (restore waited 27 s; the screendump matched the
-capture-time TIPS LOADING frame), and `--skip-install` was first fully
-exercised there: restoring the 77.4% download checkpoint resumed the
-download to completion. The tag inventory on `bliss16-data.qcow2` and
-the full run narrative are in
-[results.md](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host). (The unit test
-`args_include_loadvm_when_configured` in `supervisor.rs` pins that
-`--loadvm` emits `-loadvm`, while the two snapshot-capture hooks emit no
-QEMU argument at all.)
+Record moved to [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements).
 
 **Host-side file-copy checkpoint (2026-12-11, Bliss 15 WHPX).** This
 is the disk-file checkpoint convention, distinct from the `savevm`
