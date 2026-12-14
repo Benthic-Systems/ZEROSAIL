@@ -266,7 +266,10 @@ pub fn windows_zip_asset(release: &Release) -> Option<&Asset> {
     release
         .assets
         .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-windows-x86_64.zip"))
+        .find(|a| {
+            (a.name.starts_with("zero-sail-") || a.name.starts_with("zerosail-"))
+                && a.name.ends_with("-windows-x86_64.zip")
+        })
 }
 
 /// The experimental Linux x86_64 tarball asset
@@ -275,7 +278,10 @@ pub fn linux_tar_asset(release: &Release) -> Option<&Asset> {
     release
         .assets
         .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-linux-x86_64.tar.gz"))
+        .find(|a| {
+            (a.name.starts_with("zero-sail-") || a.name.starts_with("zerosail-"))
+                && a.name.ends_with("-linux-x86_64.tar.gz")
+        })
 }
 
 /// The experimental macOS aarch64 tarball asset
@@ -285,7 +291,10 @@ pub fn macos_tar_asset(release: &Release) -> Option<&Asset> {
     release
         .assets
         .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-macos-aarch64.tar.gz"))
+        .find(|a| {
+            (a.name.starts_with("zero-sail-") || a.name.starts_with("zerosail-"))
+                && a.name.ends_with("-macos-aarch64.tar.gz")
+        })
 }
 
 /// The download asset for a host OS (`std::env::consts::OS` values:
