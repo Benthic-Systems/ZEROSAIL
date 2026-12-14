@@ -9,12 +9,17 @@ on:
 permissions:
   contents: read
 
+# Each check is its own job so a cold Windows cache stays under the
+# five-minute cap. All jobs are SHA-pinned and need no QEMU guest, WHPX,
+# images/ or FGO files. build.rs uses the checked-in shell /init fallback;
+# the pinned musl build lives in release.yml. These jobs prove code
+# portability only, not guest runtime support.
+
 jobs:
-  rust:
-    name: Rust checks (${{ matrix.os }})
+  fmt:
+    name: cargo fmt (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # A cold Windows cache needs slightly over five minutes for clippy + tests.
-    timeout-minutes: 8
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -23,21 +28,40 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
-
-      # These jobs prove code portability only, not guest runtime support:
-      # no QEMU guest is booted here, and no image assets or FGO files are used.
-      # build.rs uses the checked-in shell /init fallback when the musl
-      # artifact is absent; the pinned musl build lives in release.yml.
+          components: rustfmt
       - name: Check formatting
         run: cargo fmt --check
+
+  clippy:
+    name: cargo clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
       # --all-targets includes test targets, so helpers used only by unit
       # tests are not reported as dead code on non-Windows hosts.
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    name: cargo test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
       - name: Run tests
         run: cargo test
-      # The release build (thin LTO) is handled by release.yml, not here.
-      # Running it on every PR made the cold-cache Windows job exceed the
-      # 5-minute cap.
