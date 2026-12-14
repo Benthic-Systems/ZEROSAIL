@@ -1,11 +1,12 @@
 # Compatibility
 
-Tested-version facts from the README/docs record (guest versions, FGO
-build) and from run artifacts (the §1 host tool versions), plus the
-recorded reference-host environment. Anything not listed as tested is
-**untested**. Do not read silence as support. Results per guest are in
-the [README Phase 4 results](../README.md#phase-4-results-so-far) table;
-this page does not restate blockers, it indexes them.
+> [!NOTE]
+> Tested-version facts from the README/docs record (guest versions, FGO
+> build) and from run artifacts (the §1 host tool versions), plus the
+> recorded reference-host environment. Anything not listed as tested is
+> **untested**. Do not read silence as support. Results per guest are in
+> the [README Phase 4 results](../README.md#phase-4-results-so-far)
+> table; this page does not restate blockers, it indexes them.
 
 > Versions in §1 are the recorded test-environment versions for the
 > reference host, taken from tool output (run artifacts) rather than

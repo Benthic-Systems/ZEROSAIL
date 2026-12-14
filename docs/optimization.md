@@ -8,6 +8,10 @@ set (Bliss 16.9.7, QEMU 11.1.0, Ryzen 7 5700X3D host). Phase 1 results below
 are the 2026-12-11 same-session matrix; Phase 2 is conditional on a Phase 1
 winner.
 
+> [!WARNING]
+> Work paused 2026-12-13. No VMs, recorders, or builds are running. The
+> experiments below are a historical record, not a queue of runs to start.
+
 ## Principle: one variable, cold boots first
 
 Snapshot tags encode the **accel/cpu/smp/memory/machine tuple**: a snapshot
@@ -298,8 +302,8 @@ the report are estimates unless a measurement is cited.
 **Harness boot-speedup patch: in tree (`f1b8c12`).** This is not a guest-tuple
 candidate (P1–P9 below are unchanged). It contains:
 
-- `--no-reinstall` install-skip on an operator-asserted persistent disk. `pm
-  path`/package verify still runs, and `--skip-install` dominates; see
+- `--no-reinstall` install-skip on an operator-asserted persistent disk.
+  `pm path`/package verify still runs, and `--skip-install` dominates; see
   [snapshots.md](snapshots.md).
 - Boot-poll tightening: first attempt 15 s → 5 s, then a 2 s cadence once adbd
   answers, with batched release/model.
@@ -365,8 +369,8 @@ this host (not WARP-only).
 
 Headless VirGL plumbing is live (`97cc990`: headless GL devices auto-use
 `-display egl-headless,gl=on`); the Bliss 15 WHPX headless VirGL boot-smoke
-**PASSed 2026-12-11 21:27** (boot 32 s to `sys.boot_completed=1`; GLES `Mesa,
-virgl (ANGLE (NVIDIA GeForce RTX 5070…), OpenGL ES 2.0 Mesa 24.0.8`).
+**PASSed 2026-12-11 21:27** (boot 32 s to `sys.boot_completed=1`; GLES
+`Mesa, virgl (ANGLE (NVIDIA GeForce RTX 5070…), OpenGL ES 2.0 Mesa 24.0.8`).
 FGO-under-VirGL remained unresolved: `fgo-test` virgl-r1 **HUNG at Unity gfx
 init** (last Unity log `Product Name: Fate/GO` 21:29:47, no disclaimer and no
 Fatal signal through log end 21:33:10, on the smoke's `GRALLOC=minigbm_arcvm`
@@ -408,14 +412,14 @@ Next candidate V2 `HWC=drmfb` was prepped temp-only but never run (work paused
 
 The verified VirGL shape ran FGO combat end-to-end on Bliss 15 arm64 (WHPX, 8
 GiB, `-smp 4`, windowed `sdl,gl=on` + `-device virtio-vga-gl`, append
-`video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no `nomodeset
-HWACCEL=0`; encoded in the launcher as `--virgl` (2026-12-12); see
-[usage.md](usage.md) for the command forms). Rings: `zero-sail-guest-tools
-census-cap` (formerly `scripts/census-cap.sh`; pre/post screencaps +
-head-ordered `top -H` census + SF `--latency` BLAST ring, ~5–6 s cadence),
-parsed with `zero-sail parse-anim`. Caveats: ~42% of raw >50 ms ring "spikes"
-are recaptures of the same frame (dedupe before quoting totals), and the
-quoted dwell median is a tail statistic. Both caveats are documented in
+`video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm`, no
+`nomodeset HWACCEL=0`; encoded in the launcher as `--virgl` (2026-12-12); see
+[usage.md](usage.md) for the command forms). Rings:
+`zero-sail-guest-tools census-cap` (formerly `scripts/census-cap.sh`; pre/post
+screencaps + head-ordered `top -H` census + SF `--latency` BLAST ring, ~5–6 s
+cadence), parsed with `zero-sail parse-anim`. Caveats: ~42% of raw >50 ms ring
+"spikes" are recaptures of the same frame (dedupe before quoting totals), and
+the quoted dwell median is a tail statistic. Both caveats are documented in
 [diagnostics.md](diagnostics.md). Per-file medians shift ±1 ms between
 parse-filter generations; every A/B below is same-generation.
 
@@ -452,6 +456,10 @@ Zenith/A14 transplant (H14 549.6 n=10 CLEAN, acquitted). The P7 desk study +
 2026-12-12 (research handoff Task 3) now describe a retired path. No ~2× lever
 remains.
 
+> [!CAUTION]
+> Do not retry the approaches below. Each one is a confirmed dead end, and
+> work is paused as of 2026-12-13.
+
 ### Confirmed dead ends (do not retry)
 
 - **`icount` for FPS**: system emulation falls back to single-threaded
@@ -480,8 +488,8 @@ remains.
 - **`HWC=drmfb GRALLOC=gbm` on std VGA**: local boot wedge with no DRM device
   present; the documented DRM pairings need an actual DRM device (P4).
 - **`dumpsys gfxinfo` as FPS evidence**: locally established undercount of
-  Unity's surface (see [diagnostics.md](diagnostics.md)); use `zero-sail
-  measure-fps` bursts on animated screens only.
+  Unity's surface (see [diagnostics.md](diagnostics.md)); use
+  `zero-sail measure-fps` bursts on animated screens only.
 - **`-force-gfx-direct` for combat FPS**: tested 2026-12-12 (ring `e5d`): no
   gain (34.9 vs 35.7 ms med-of-med), attack worst-frame worse (59.1 vs 54.6 ms),
   one ART-GC SIGSEGV boot crash. UnityMain is compute-bound in R state; removing
@@ -496,9 +504,9 @@ remains.
 
 - **Never run two guests concurrently.** Every run binds QMP `127.0.0.1:4444`,
   the adb hostfwd `127.0.0.1:5555`, and the serial socket `127.0.0.1:7777`, and
-  opens the same per-guest data disk (`images/bliss16-data.qcow2` for this guest;
-  see the profile table in [guests.md](guests.md#profile-table)). A second guest
-  collides on all four.
+  opens the same per-guest data disk (`images/bliss16-data.qcow2` for this
+  guest; see the profile table in [guests.md](guests.md#profile-table)). A
+  second guest collides on all four.
 - **No WHPX variants in this matrix.** The Phase 1 matrix is TCG-only (Bliss 16
   arm64 needs it on this host). On the reference host WHPX is only viable with
   `-cpu qemu64`: `host`/`max` trip the XSAVE signatures, and the minimal-CPU

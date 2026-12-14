@@ -43,11 +43,12 @@ callback 17:48:36); no integrity rejection dialog was observed and
 `TopLogin` still completed. No token success/failure claim beyond
 that. No promises beyond the recorded fresh-install result.
 
-Project non-goals that bound any answer here: no bypassing Play
-Integrity / anti-tamper, no redistributing FGO or Android images,
-no modifying the game; use only with your own account/APK at your
-own risk, since emulators are unsupported by the publisher. See
-[README non-goals](../README.md#non-goals).
+> [!CAUTION]
+> Project non-goals that bound any answer here: no bypassing Play
+> Integrity / anti-tamper, no redistributing FGO or Android images,
+> no modifying the game. Use only with your own account/APK at your
+> own risk, since emulators are unsupported by the publisher. See
+> [README non-goals](../README.md#non-goals).
 
 ## Why is TCG so slow? What FPS should I expect?
 

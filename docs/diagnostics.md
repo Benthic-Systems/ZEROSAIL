@@ -8,6 +8,10 @@ results](../README.md#phase-4-results-so-far); this page is about *how to
 capture*, not re-explaining results. Frame naming below is from
 `run_fgo_test`/`capture_smaps` in `src/supervisor.rs`.
 
+> [!WARNING]
+> Work paused 2026-12-13. No VMs or recorders are running. The capture steps
+> below document past runs, not a session queued to start.
+
 ## Automatic captures in `fgo-test`
 
 Everything below is best-effort: a failed capture is recorded in the step log,
@@ -27,8 +31,8 @@ outputs](user-guide.md#8-where-outputs-go)).
   the full dump to `fgo-logcat.txt`, and prints filtered highlights into the
   step log. Capture happens on the install-failure exit and at the end of a
   normal run.
-- **smaps / maps snapshots.** `capture_smaps` resolves the game pid (`pidof
-  com.aniplex.fategrandorder`), then records the
+- **smaps / maps snapshots.** `capture_smaps` resolves the game pid
+  (`pidof com.aniplex.fategrandorder`), then records the
   `VmSize|VmRSS|VmData|VmStk|Threads` lines from `/proc/<pid>/status`, the first
   20 lines of `/proc/<pid>/smaps_rollup`, and the full `/proc/<pid>/maps`, into
   `fgo-smaps-<label>.txt` and `fgo-maps-<label>.txt`. Labels used: `45s`, each
@@ -48,8 +52,8 @@ outputs](user-guide.md#8-where-outputs-go)).
     state, CPU/time and game-data sizes; pulled to `fgo-stall-snapshot.txt`,
     repeated late as `fgo-stall-snapshot2.txt`.
   - **Network strace:** when `images/strace-guest/strace` and its musl loader are
-    present, a ~30 s follow-forks trace filtered to network syscalls (`-e
-    trace=network`), pulled to `fgo-strace.txt`.
+    present, a ~30 s follow-forks trace filtered to network syscalls
+    (`-e trace=network`), pulled to `fgo-strace.txt`.
 - **Tombstone.** At the end, the newest
   `/storage/emulated/0/Android/data/com.aniplex.fategrandorder/files/tombstone_*`
   is pulled to `tombstone_00.txt` if present (full register/backtrace evidence
@@ -67,8 +71,8 @@ tooling](troubleshooting.md#diagnostic-tooling-pointers).
 
 The supervisor talks to the guest as `adb -s 127.0.0.1:<port>`; the default
 forwarded port is **5555** (`--adb-port` overrides it). The commands below use
-5555. Substitute your port if you changed it. Run them while a guest is up
-(for example during a `--window` run).
+5555. Substitute your port if you changed it. Run them while a guest is up (for
+      example during a `--window` run).
 
 ### Screencap (binary-safe on Windows)
 
@@ -78,11 +82,12 @@ Capture a PNG straight to a host file, byte-for-byte:
 cmd.exe /c "adb -s 127.0.0.1:5555 exec-out screencap -p > images\fgo-test\manual.png"
 ```
 
-The general form is `cmd.exe /c "adb -s 127.0.0.1:<port> exec-out screencap -p
-> file.png"`. Do **not** use a plain PowerShell `>` redirect for this: it
-corrupts the binary PNG. Routing the redirect through `cmd.exe` keeps the
-bytes untouched. (The supervisor's own QMP screendumps do not have this
-problem. QEMU writes the file directly.)
+The general form is
+`cmd.exe /c "adb -s 127.0.0.1:<port> exec-out screencap -p > file.png"`.
+Do **not** use a plain PowerShell `>` redirect for this: it corrupts the
+binary PNG. Routing the redirect through `cmd.exe` keeps the bytes untouched.
+(The supervisor's own QMP screendumps do not have this problem. QEMU writes
+the file directly.)
 
 ### Logcat dump
 
@@ -131,6 +136,10 @@ render. The opening disclaimer is likewise a static screen (identical frames
 over 12 s–45 s in the harness's own observations), so a near-zero frame rate
 there says nothing about in-game performance either. 60 fps is not a target on
 this stack; see the FAQ for the slow-TCG context.
+
+> [!NOTE]
+> Loading-screen and static-screen frame numbers are not gameplay FPS. Use
+> animated screens only when comparing frame rates.
 
 ### RAM sampling (`zero-sail memsample`)
 
@@ -182,9 +191,9 @@ Downloads Alpine x86_64 packages (musl binaries + shared libs) into
 `images/strace-guest/` (gitignored): `strace` (+ musl loader/libc, elfutils
 libdw/libelf/libasm, zlib, xz, libbz2, libzstd, musl-fts) for network/syscall
 tracing of the game, and `eu-stack` (+ libstdc++/libgcc_s) for userspace stack
-samples. The Rust port (`src/prep.rs`) shares the APK helpers with `zero-sail
-prep linux-smoke` and caches APKs in `images/cache/`. The Rust prep is the
-only strace path now.
+samples. The Rust port (`src/prep.rs`) shares the APK helpers with
+`zero-sail prep linux-smoke` and caches APKs in `images/cache/`. The Rust prep
+is the only strace path now.
 
 ### Build `pcdump`
 
@@ -272,6 +281,10 @@ Android-x86 stall-point memory figures have no surviving artifact); use a
 separate `--screendump-dir` per experiment/guest when prior captures must
 survive.
 
+> [!TIP]
+> Use a separate `--screendump-dir` per experiment or guest when earlier
+> captures must survive.
+
 ## Serial log caveats
 
 - Default path `images/android-boot.log`, shared by `boot-android` and
@@ -312,8 +325,8 @@ under headless `egl-headless,gl=on` + GL scanout it returns `no surface`
 deterministically, and windowed `sdl,gl=on` (optimization.md P4) may show
 black frames. Do not judge frames or FPS hashes from QMP there. Since
 `5269df8` the supervisor automatically falls back to a loopback VNC/RFB
-screendump for headless GL (unless `--vnc-port 0` disables it); `adb
-screencap` (see [Manual captures](#manual-captures-over-adb)) remains the
+screendump for headless GL (unless `--vnc-port 0` disables it);
+`adb screencap` (see [Manual captures](#manual-captures-over-adb)) remains the
 independent cross-check. Research finding 2026-12-11; since `97cc990` headless
 GL devices automatically use `-display egl-headless,gl=on` (`-display none`
 fails virtio-gpu-gl realize), so `--vga-device` can emit GL devices in both
@@ -336,19 +349,19 @@ submission count for a window whose screen (see below) visibly animates.
 cargo run -- measure-fps --seconds 30 --interval 0.25
 ```
 
-Defaults: `--port 4444`, `--seconds 30`, `--interval 0.25`, `--out
-images/fps-burst`. The tool holds one QMP connection to `127.0.0.1:<port>` for
-the burst, negotiates `qmp_capabilities`, then repeatedly issues `screendump`
-(PNG first, PPM fallback, the supervisor's format order; unlike the
-supervisor, this tool holds one QMP connection for the whole burst) at
-`--interval` for the window. It never sends a QMP quit/shutdown command; it
-disconnects when done. Because the connection is held for the whole burst, run
-it between supervisor operations, per the [QMP notes](#qmp-notes) above. Do
-not run it while a supervisor screendump or snapshot is expected to land. Each
-frame is saved as `frame-<index>-<timestamp>-t<elapsed>s.png` (`.ppm` on the
-fallback path) and hashed with SHA-256 over its raw bytes; a per-frame line
-reports whether the hash changed from the previous frame and how long that
-dump took.
+Defaults: `--port 4444`, `--seconds 30`, `--interval 0.25`,
+`--out images/fps-burst`. The tool holds one QMP connection to
+`127.0.0.1:<port>` for the burst, negotiates `qmp_capabilities`, then
+repeatedly issues `screendump` (PNG first, PPM fallback, the supervisor's
+format order; unlike the supervisor, this tool holds one QMP connection for
+the whole burst) at `--interval` for the window. It never sends a QMP
+quit/shutdown command; it disconnects when done. Because the connection is
+held for the whole burst, run it between supervisor operations, per the [QMP
+notes](#qmp-notes) above. Do not run it while a supervisor screendump or
+snapshot is expected to land. Each frame is saved as
+`frame-<index>-<timestamp>-t<elapsed>s.png` (`.ppm` on the fallback path) and
+hashed with SHA-256 over its raw bytes; a per-frame line reports whether the
+hash changed from the previous frame and how long that dump took.
 
 The closing summary block (pasteable into docs/PRs) reports:
 
@@ -422,8 +435,8 @@ Measure on an **animated** screen (title art, not LOADING/disclaimer),
 untouched; use a ≥60 s hold for a sustained claim.
 
 - **BLAST layer name:** list layers and query the game's
-  `SurfaceView[com.aniplex.fategrandorder/…](BLAST)#0` layer via `dumpsys
-  SurfaceFlinger --latency '<BLAST layer>'`. The similarly named
+  `SurfaceView[com.aniplex.fategrandorder/…](BLAST)#0` layer via
+  `dumpsys SurfaceFlinger --latency '<BLAST layer>'`. The similarly named
   `ActivityRecordInputSink …` layer returns all-zero rows and measures nothing.
 - **Ring-buffer caveat:** `--latency` keeps only the last 127 presented frames
   (~4 s at 30 fps), so its median present interval is a final-window number, not
@@ -442,8 +455,9 @@ untouched; use a ≥60 s hold for a sustained claim.
   ```
 
 Write braced `${12}`-style field forms in the guest shell, never bare `$12`
-(`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe `getconf
-CLK_TCK`, else state the assumed 100) and elapsed seconds for cores/thread.
+(`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe
+`getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for
+cores/thread.
 - **Clean-segment check (2026-12-11 r4, Bliss 15 arm64 WHPX, untapped
   `--hold-open` dwell):** title (SF `--latency` BLAST layer, tail-40, 127/127
   valid) median 32.711 ms = **30.57 FPS**, period identical; census 1.454 cores
@@ -462,12 +476,12 @@ CLK_TCK`, else state the assumed 100) and elapsed seconds for cores/thread.
   Zero frames ≤20 ms in the animation window (never exceeds the cap during
   combat); dwell stays 30.57 FPS. Interpretation: raster/CPU-bound during
   effects, not vsync-cap-bound.
-- **Mid-battle `wm size` downscale lesson (2026-12-11 evening):** `wm size
-  640x480` set mid-battle only letterboxed. The Unity surface does not resize
-  live (system restart-app toast), so that attempt is invalid as a raster test.
-  Correct method (set size before app launch) was never measured. Pre-launch
-  downscale stayed untried and deprioritized (fill is not the wall; work paused
-  2026-12-13).
+- **Mid-battle `wm size` downscale lesson (2026-12-11 evening):**
+  `wm size 640x480` set mid-battle only letterboxed. The Unity surface does not
+  resize live (system restart-app toast), so that attempt is invalid as a raster
+  test. Correct method (set size before app launch) was never measured.
+  Pre-launch downscale stayed untried and deprioritized (fill is not the wall;
+  work paused 2026-12-13).
 - **TailRows param-collision note (2026-12-11 evening):** a `$tailRows`
   parameter collision in the temp `measure_fps` script was fixed live (temp
   script only, distinct from the r4 `..` bug above); any pre-fix tail slices
@@ -485,16 +499,17 @@ CLK_TCK`, else state the assumed 100) and elapsed seconds for cores/thread.
   configs.
 - **DSO attribution tooling (2026-12-12):** `tools/pcdump` (SEIZE sampler) works
   under `adb root` + Permissive SELinux; `zero-sail-guest-tools dso-attr` drives
-  it and attributes the dump with the shared `pcattr` core (`zero-sail
-  attribute-pcdump` on the host) mapping SAMPLE RIP values (x86_64 `R64` index
-  16) through the dumped maps. Combat result on UnityMain (250 samples): 80.4%
-  `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena (`[anon:Mem_0x20000000]`),
-  6.0% `libc.so`, 0.4% `libart.so`; zero samples in libunity/Mesa/virgl/SF. The
-  pegged vCPU is the ARM translator runtime (~93% combined with the JIT arena).
-- **One-command combat bracket:** `zero-sail-guest-tools census-cap <prefix>
-  <n>` (formerly `scripts/census-cap.sh`) = pre/post screencaps + head-ordered
-  `top -H` census + SF `--latency` BLAST ring; parse with `zero-sail parse-anim
-  <prefix>`.
+  it and attributes the dump with the shared `pcattr` core
+  (`zero-sail attribute-pcdump` on the host) mapping SAMPLE RIP values (x86_64
+  `R64` index 16) through the dumped maps. Combat result on UnityMain (250
+  samples): 80.4% `libhoudini.so`, 2.4% `libtcb.so`, 10.8% JIT arena
+  (`[anon:Mem_0x20000000]`), 6.0% `libc.so`, 0.4% `libart.so`; zero samples in
+  libunity/Mesa/virgl/SF. The pegged vCPU is the ARM translator runtime (~93%
+  combined with the JIT arena).
+- **One-command combat bracket:**
+  `zero-sail-guest-tools census-cap <prefix> <n>` (formerly
+  `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census
+  + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
 - **Attack-window interpretation update (2026-12-12):** the r5/r6
   "raster/CPU-bound" reading is refined by attribution. Under VirGL the
   attack-effect cost is dominated by Houdini translation (translator runtime +
