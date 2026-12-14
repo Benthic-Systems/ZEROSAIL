@@ -31,8 +31,10 @@ jobs:
       # artifact is absent; the pinned musl build lives in release.yml.
       - name: Check formatting
         run: cargo fmt --check
+      # --all-targets includes test targets, so helpers used only by unit
+      # tests are not reported as dead code on non-Windows hosts.
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test
       - name: Build release binary

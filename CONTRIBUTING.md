@@ -163,8 +163,9 @@ Canonical commands stay in [docs/development.md](docs/development.md#build-test-
   compares documented flags with `cargo run -- help` and each subcommand's
   help, and fails on any flag that no help output mentions.
 - **Rust checks:** `cargo fmt --check` for formatting,
-  `cargo clippy -- -D warnings` for lints, and `cargo test` for unit tests.
-  None of these need a guest or QEMU.
+  `cargo clippy --all-targets -- -D warnings` for lints (includes test
+  targets), and `cargo test` for unit tests. None of these need a guest or
+  QEMU.
 
 CI runners have no QEMU, WHPX or FGO files, so no CI job boots a guest;
 runtime support remains untested outside Windows (see

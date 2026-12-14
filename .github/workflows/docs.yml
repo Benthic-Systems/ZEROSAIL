@@ -101,7 +101,11 @@ jobs:
           separator: ","
           filter_mode: nofilter
           fail_on_error: true
-          level: error
+          # Reviewdog must report warnings as warnings and only fail on
+          # Vale's error-level alerts. level: error made advisory rules
+          # blocking even though Vale reported zero errors.
+          level: warning
+          fail_level: error
 
   repo-doc-rules:
     name: repo-doc-rules (scripts/check-docs.py)
