@@ -8,7 +8,7 @@ this file imports Serein code into Zero Sail (MIT/Apache-2.0).
 > [!IMPORTANT]
 > Current understanding: Serein runs FGO on a separate Android Virtual Device (AVD) under Android 11 but misses stable 30 frames per second (FPS) (animation p90 49.93 ms vs the 33.3 ms requirement).
 > Profiling attributes most sampled time to diffuse just-in-time (JIT) translated guest code (60.20%) plus guest kernel and emulator pipe time (about 30.75%), with no single hotspot.
-> Integer pairwise min/max templates are 53x to 75x faster in host isolation and pass differential correctness, yet change FGO animation p90 by +0.04 ms.
+> Integer pairwise min/max templates are 53x to 75x faster in host isolation and pass differential correctness, yet change FGO animation p90 by +0.04 ms versus baseline2 (0.00 ms versus baseline1).
 > Conclusion for the tested path: ruled out as an FGO frame-rate lever on this setup. Paused 2026-12-13. No follow-up template work is recommended.
 
 How to read this file: each entry follows Question, Setup, Result, Evidence,
@@ -410,14 +410,17 @@ Whole-window p90 for reference: 49.97, 49.87, and 49.96 ms respectively.
 - `ANIM 1 guestUp 348.937-377.554s n=743 median=33.33 p90=50.01 p99=149.83 spike>50ms=10.8%` (baseline1)
 - `ANIM 1 guestUp 428.871-457.487s n=834 median=33.34 p90=49.97 p99=100.05 spike>50ms=8.8%` (baseline2)
 - `ANIM 1 guestUp 838.304-866.887s n=793 median=33.33 p90=50.01 p99=116.69 spike>50ms=10.6%` (template1)
-- Baseline repeat variation: 0.04 ms in p90. Template minus baseline:
-  +0.04 ms. No crashes or rendering differences in either build; the
+- Baseline repeat variation: 0.04 ms in p90 (50.01 minus 49.97).
+  Template1 minus baseline2 p90: +0.04 ms (50.01 minus 49.97); minus
+  baseline1: 0.00 ms; minus the two-baseline mean (49.99 ms): +0.02 ms.
+  No crashes or rendering differences in either build; the
   template build completed the quest (clear/bond screen captured).
 - Caveat: baseline animations were Turn 2 to 3; the template animation was
   Turn 4, because the battle was resumed from the saved mid-battle state
   with one enemy already down. Same quest, servants, field, renderer, CPU
-  settings, and marking rule. With a 0.04 ms delta against 0.04 ms repeat
-  variation, this offset cannot plausibly hide a material effect.
+  settings, and marking rule. With a +0.04 ms delta versus baseline2
+  (0.00 ms versus baseline1) against 0.04 ms repeat variation, this
+  offset cannot plausibly hide a material effect.
 - A second template animation was **NOT TESTED**: the battle was won during
   template1, and re-entering the quest would have changed the turn state
   again. Per the stop rule, the trial ended here instead.
@@ -425,7 +428,8 @@ Whole-window p90 for reference: 49.97, 49.87, and 49.96 ms respectively.
 **Conclusion.** **FAIL for stable 30 FPS, and no clear improvement.**
 Ruled out as an FGO frame-rate lever on this setup: removing a verified
 50x to 75x per-instruction overhead changed the animation p90 by
-+0.04 ms (nothing). The p90 sits at the same 50.0 ms cadence step (three
++0.04 ms versus baseline2, 0.00 ms versus baseline1 (nothing). The p90
+sits at the same 50.0 ms cadence step (three
 16.67 ms display periods) in both builds, with about 9% to 11% of
 intervals over 50 ms either way, consistent with the Entry 2 picture
 (diffuse JIT guest execution,
