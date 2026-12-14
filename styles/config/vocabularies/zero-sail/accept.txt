@@ -43,7 +43,7 @@ MiB
 BlissOS
 Bliss
 (?i)bliss16
-VinciOS
+(?i)VinciOS
 (?i)vinci
 (?i)FGO
 (?i)APK
@@ -54,7 +54,7 @@ Gapps
 BattleScene
 VINCI_OS
 SEIZE
-LDPlayer
+(?i)LDPlayer
 LD
 Aniplex
 Delightworks
@@ -241,3 +241,13 @@ Promptless
 (?i)CPU
 (?i)PID
 (?i)UID
+(?i)ART
+Berberis
+microbenchmark
+Serein
+untemplated
+Untimed
+google_apis
+versionName
+versionCode
+goldfish_pipe

@@ -1,8 +1,8 @@
 # Phase 4 results (evidence)
 
 This page holds the detailed evidence behind the Phase 4 summary table in
-the [README](../README.md#phase-4-results-so-far). Rank terms follow the
-[README rank scale](../README.md#rank-scale-what-done-means-for-research).
+the [README](../README.md#results-at-a-glance). Rank terms follow the
+[README rank scale](../README.md#rank-scale).
 
 FGO v2.141.1, from user-supplied splits in `images/fgo/` (never
 committed). Normal flow: Type-Moon logo → fiction disclaimer → CONNECTING
@@ -38,15 +38,11 @@ claim. Existing-save transfer (引継ぎ) was **not** tested.
    reactive GOT IT tap targets the glyph centre ~(617,202) @1024×768.
    BACK is a designed no-op on that window.
 
-<a id="android-x86-9--post-disclaimer-stall"></a>
-
 ## Android-x86 9: post-disclaimer stall
 
-Record moved to [Android-x86 9: post-disclaimer stall and Houdini 12 transplant](experiments/android-x86-9.md#post-disclaimer-stall).
+Record moved to [Android-x86 9: post-disclaimer stall and Houdini 12 transplant](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
 The `+AVX` variant was never run (NOT TESTED); SSE-only CPUID gating was ruled
 out on enriched SSE evidence alone. Work paused 2026-12-13.
-
-<a id="bliss-15--download-completes-title-load-crashes-arm32"></a>
 
 ## Bliss 15: download completes, title load crashes (ARM32)
 
@@ -56,8 +52,6 @@ Detailed records moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32
 Rank B/EX r4, title/battle FPS, r5/r6, VirGL r1/r2). The 32.711 ms / 30.57 FPS
 label resolution is recorded in the arm64 file.
 
-<a id="bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host"></a>
-
 ## Bliss 16: x86_64 guest; arm64 bundle needs TCG on this host
 
 Record moved to [Bliss 16 x86_64 experiments](experiments/bliss16-x64.md)
@@ -66,4 +60,4 @@ Record moved to [Bliss 16 x86_64 experiments](experiments/bliss16-x64.md)
 ## Attempted and discarded
 
 - **`HWC=drmfb GRALLOC=gbm` on Bliss 15** (candidate low-VA graphics
-  profile): record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#drmfb-gbm-discarded).
+  profile): record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#hwcdrmfb-grallocgbm-discarded).

@@ -5,7 +5,7 @@
 > build) and from run artifacts (the §1 host tool versions), plus the
 > recorded reference-host environment. Anything not listed as tested is
 > **untested**. Do not read silence as support. Results per guest are in
-> the [README Phase 4 results](../README.md#phase-4-results-so-far)
+> the [README Phase 4 results](../README.md#results-at-a-glance)
 > table; this page does not restate blockers, it indexes them.
 > Versions in §1 are the recorded test-environment versions for the
 > reference host, taken from tool output (run artifacts) rather than
@@ -19,7 +19,7 @@
 |---|---|---|
 | QEMU | 11.1.0, build `e470268ff4` | `cargo run -- check-qemu` prints the located QEMU and its version on your machine. |
 | adb (Android platform-tools) | 37.0.4 | Located via `ZERO_SAIL_ADB` / PATH / WinGet install; see [development.md](development.md#environment-variables). |
-| Windows accelerator | `whpx` (Windows Hypervisor Platform / `HypervisorPlatform` feature) | The tested fast path on Windows; see [README Prerequisites](../README.md#prerequisites-phase-1). |
+| Windows accelerator | `whpx` (Windows Hypervisor Platform / `HypervisorPlatform` feature) | The tested fast path on Windows; see [README Prerequisites](../README.md#quick-start). |
 | Reference host CPU | AMD Ryzen 7 5700X3D | **XSAVE caveat (below)**: results on other CPUs may differ. |
 | Linux accelerator | `kvm` | **Untested**, portable by design (`probe.rs` recommends it), no recorded guest runs. |
 | macOS accelerator | `hvf` | **Untested**, portable by design, no recorded guest runs. |
@@ -57,7 +57,7 @@ bundled or downloaded by Zero Sail.
 
 ## 3. Per-guest Rank results
 
-Mirrors the [README Phase 4 table](../README.md#phase-4-results-so-far)
+Mirrors the [README Phase 4 table](../README.md#results-at-a-glance)
 (FGO 2.141.1): "furthest reached" is exactly as recorded there, and the
 table below is the per-guest Rank index. Blocker narratives and evidence
 are in the README and [troubleshooting.md](troubleshooting.md).
@@ -71,7 +71,7 @@ are in the README and [troubleshooting.md](troubleshooting.md).
 | BlissOS 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached, tutorial flow to `BattleScene` setup (Rank B title rendered + Rank D login) | TCG load times (~15 min title LOADING; endpoint still TIPS LOADING into battle); WHPX arm64 blocked upstream | [results.md: Bliss 16 / TCG](results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host) |
 
 Rank scale (S/A/C/B/D/EX, `+`/`−` modifiers): see
-[README rank scale](../README.md#rank-scale-what-done-means-for-research).
+[README rank scale](../README.md#rank-scale).
 A clean, documented Play Integrity rejection would count as Rank D;
 the recorded Bliss 16 Rank D result is instead a completed
 fresh-install login (existing-save transfer untested). A
@@ -89,7 +89,7 @@ token success/failure claim beyond that.
 - **Any QEMU/adb version other than §1, any guest version other than
   §2, any FGO version other than 2.141.1 (code 506)**: untested.
   The in-game download and game data are version-locked to the game
-  build (see [README Packaging](../README.md#packaging)).
+  build (see [README Packaging](../docs/packaging.md)).
 - **WHPX × `-cpu host`/`max`**: tested and known-broken on the
   reference host (XSAVE, §1); untried elsewhere.
 

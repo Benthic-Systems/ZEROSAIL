@@ -9,7 +9,7 @@ spare-body, low-cost first build, explicitly not a finished product.
 > [!WARNING]
 > M0 passed 2026-12-12; M1 not run; M2 smp1 FAIL frozen branch (d2) 2026-12-13;
 > work paused 2026-12-13. Full gate status moved to
-> [VinciOS experiments](experiments/vincios.md#gates-and-status).
+> [VinciOS experiments](experiments/vincios.md).
 > not a blocker; measured A/B 2026-12-13 acquitted SELinux: enforcing
 > vs baseline +0.74%), and a pipeline-packed ISO carries no Joliet
 > descriptor, so its volume label is unverified. No bootability is
@@ -143,12 +143,12 @@ limits for `inspect`/`unpack`/`apply`/`pack`/`tree-diff` are in
 
 ## Gates and status
 
-Record moved to [VinciOS experiments: gates and status](experiments/vincios.md#gates-and-status).
+Record moved to [VinciOS experiments: gates and status](experiments/vincios.md).
 
 ## Beyond v0: debloat + appliance tiers
 
 Baseline metrics and tier records moved to
-[VinciOS experiments: tier baseline metrics](experiments/vincios.md#tier-baseline-metrics).
+[VinciOS experiments: tier baseline metrics](experiments/vincios.md).
 
 ## Naming and IP note
 

@@ -44,7 +44,7 @@ How ARM APKs run on each x86 guest differs per profile:
 |---|---|---|
 | Android-x86 9.0-r2 | None bundled (Houdini 9 sideload) | The ISO's `/system/lib/libhoudini.so` is a 0-byte placeholder; the guest `enable_nativebridge` service loops mounting `houdini9_y.sfs` from `/data/media/0/arm/`. `zero-sail prep --guest android-x86` fetches that sfs and the harness pushes it into the guest before launching ARM apps (`push_houdini_if_present` in `supervisor.rs`). |
 | Bliss 15.9.2 | Houdini in-system | Bliss ships Houdini + libnb under `/system`, so no sideload is needed (per `zero-sail prep --guest bliss`). |
-| Bliss 16.9.7 | `libndk_translation` | Not Houdini; see the accel constraint below and [README Phase 4](../README.md#phase-4-results-so-far). |
+| Bliss 16.9.7 | `libndk_translation` | Not Houdini; see the accel constraint below and [README Phase 4](../README.md#results-at-a-glance). |
 
 > **Houdini blob expiry (2028-02-01, unenforced).** A user-supplied
 > Houdini 14 blob (not shipped, `14.0.0_z.leidian_com1.0a`) carries the
@@ -106,7 +106,7 @@ applies). Two host-specific constraints qualify those defaults:
   the bare model explicitly (e.g. to reproduce the historical
   bare-default ARM32 experiments). Validated live in r4 (Rank EX,
   2026-12-11) with no explicit `--cpu`; see
-  [README Phase 4](../README.md#phase-4-results-so-far) and
+  [README Phase 4](../README.md#results-at-a-glance) and
   [results.md](results.md).
 - **Bliss 16's arm64 bundle needs `--accel tcg --cpu max` on this
   host.** Under WHPX the `libndk_translation` path aborts on its
@@ -125,4 +125,4 @@ applies). Two host-specific constraints qualify those defaults:
 
 Results per guest/bundle are deliberately not restated here; they are
 recorded once, with evidence, in
-[README Phase 4 results](../README.md#phase-4-results-so-far).
+[README Phase 4 results](../README.md#results-at-a-glance).

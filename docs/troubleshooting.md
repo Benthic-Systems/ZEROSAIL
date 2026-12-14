@@ -4,7 +4,7 @@ Symptom → cause → fix/diagnostic, from README and code evidence only.
 Where a fix is recorded, it is already the harness default; this page
 explains the signature so a recurrence is recognisable. Entries record
 full failure signatures and may quote Phase 4 numbers as evidence;
-[README Phase 4 results](../README.md#phase-4-results-so-far) remains
+[README Phase 4 results](../README.md#results-at-a-glance) remains
 the results summary.
 
 ## WHPX crashes with `-cpu host` or `max` (xsave / VP exit)
@@ -32,8 +32,6 @@ the results summary.
   warnings), but the game still SIGILLs at `ConvertF16F32+15`;
   Bliss 16 arm64 remains TCG-only here. The failure signatures
   above remain the recorded behaviour of QEMU 11.1.0 on this host.
-
-<a id="ndk_translation-khasf16c-abort-and-sigill-with-vex-bliss-16"></a>
 
 ## `ndk_translation` kHasF16C abort, and SIGILL with VEX (Bliss 16)
 
@@ -129,17 +127,17 @@ bridge.
 
 ## 32-bit VA exhaustion signature: `malloc(16777240)`
 
-Record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#va-exhaustion-title-load-crash).
+Record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#download-complete-title-load-crashes-va-exhaustion).
 
 ## Android-x86 Houdini stall signature (zero syscalls)
 
-Record moved to [Android-x86 9 experiments](experiments/android-x86-9.md#post-disclaimer-stall).
+Record moved to [Android-x86 9 experiments](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
 
 ## Houdini transplant ABI failure: version-tag mismatch (Android-x86 9)
 
-Record moved to [Android-x86 9 experiments: Houdini 12 transplant](experiments/android-x86-9.md#houdini-12-transplant).
+Record moved to [Android-x86 9 experiments: Houdini 12 transplant](experiments/android-x86-9.md#houdini-12-transplant-abi-failure-and-root-cause).
 `fix2` and `fix2diag` were never live-tested (NOT TESTED); Fix1 is the zip change
-proven live. See also the [Android-x86 stall](experiments/android-x86-9.md#post-disclaimer-stall).
+proven live. See also the [Android-x86 stall](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
 
 ## Clicks in the SDL window do not reach the guest
 

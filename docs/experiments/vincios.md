@@ -40,7 +40,7 @@ Entries are in source order; M0 is 2026-12-12, M2/SELinux 2026-12-13.
   > vs baseline +0.74%), and a pipeline-packed ISO carries no Joliet
   > descriptor, so its volume label is unverified. No bootability is
   > claimed for a rebuilt image until M2 passes.
-- **Evidence:** [vincios.md](../vincios.md#gates-and-status), original lines 9-19.
+- **Evidence:** [vincios.md](../vincios.md), original lines 9-19.
 - **Conclusion:** M0 confirmed; rebuilt-image bootability **NOT TESTED**.
 - **Next step:** TODO. Work paused 2026-12-13.
 
@@ -56,8 +56,6 @@ Entries are in source order; M0 is 2026-12-12, M2/SELinux 2026-12-13.
 - **Evidence:** vincios.md original lines 147-151.
 - **Conclusion:** confirmed policy (not a measured result).
 - **Next step:** TODO. No action.
-
-<a id="gates-and-status"></a>
 
 ### Gates and status (M0-M3, vincios.md lines 153-177)
 
@@ -88,8 +86,6 @@ Entries are in source order; M0 is 2026-12-12, M2/SELinux 2026-12-13.
   **NOT TESTED / blocked**.
 - **Next step:** TODO. Work paused 2026-12-13; bare-`qemu64` hedge specced but
   not flown.
-
-<a id="tier-baseline-metrics"></a>
 
 ### Beyond v0: debloat + appliance tier baseline metrics
 

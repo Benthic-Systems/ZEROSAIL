@@ -87,13 +87,13 @@ If `git status` shows anything under `images/` or a stray `*.iso` /
 ## Terminology: Rank, not Tier
 
 Use the **Rank** scale (S / A / C / B / D / EX) defined in
-[README](README.md#rank-scale-what-done-means-for-research). The letters
+[README](README.md#rank-scale). The letters
 were formerly called tiers; do not reintroduce "Tier" wording in code,
 docs, issues, or commit messages.
 
 Record results exactly as observed, modifiers included (`+` = milestone
 fully completed, `−` = milestone entered but not achieved). Current results
-are in the [README Phase 4 table](README.md#phase-4-results-so-far): Rank B
+are in the [README Phase 4 table](README.md#results-at-a-glance): Rank B
 and Rank D were reached on Bliss 16 under TCG (2026-12-11), and Rank EX on
 Bliss 15 arm64/WHPX. Do not claim more without screendump/logcat evidence.
 
@@ -151,7 +151,7 @@ Canonical commands stay in [docs/development.md](docs/development.md#build-test-
 - **Repo doc rules:** `python3 scripts/check-docs.py` keeps the README under
   150 lines and free of run IDs, commit hashes and timestamps, requires an
   H1 on every docs page and the Rank scale defined before the first rank
-  letter (see [README](README.md#rank-scale-what-done-means-for-research)),
+  letter (see [README](README.md#rank-scale)),
   checks that a documented `cargo run -- <subcommand>` exists, and that
   every docs page is linked from the
   [README Documentation list](README.md#documentation). This check is

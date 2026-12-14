@@ -51,8 +51,6 @@ in the source, so the order is not a verified chronology. Work was paused
 - **Conclusion:** comparator protocol defined; no equivalence claim licensed.
 - **Next step:** TODO. Scored protocol frozen (no more user participation).
 
-<a id="e9-ld-tail-measurement"></a>
-
 ### E9: LD tail measurement (directional)
 
 - **Question:** How large is LDPlayer's present-to-present tail?
@@ -62,8 +60,6 @@ in the source, so the order is not a verified chronology. Work was paused
 - **Conclusion:** strong contrast to ours (~78 ms pooled), but **UNMATCHED-SCENE**
   and the 144 Hz cadence floor is not production.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="e10-matched-anim-only-protocol"></a>
 
 ### E10: Matched anim-only protocol
 
@@ -76,7 +72,7 @@ in the source, so the order is not a verified chronology. Work was paused
   frames/window (<300), only **2 counted reps/arm** (needed ≥5), and spread
   (ours 110%, LD 209–325%) exceeded the shift.
 - **Evidence:** experiments.md original lines 138-151:
-  >  [!WARNING]
+  > [!WARNING]
   > **INCONCLUSIVE / gauge held.** Only 2 counted reps/arm (≥5 needed) and 44–138
   > frames/window (<300) were delivered. Spread exceeded the shift. User declined
   > further runs.

@@ -4,18 +4,18 @@ A clean-Windows first run: install the prerequisites, prepare one guest
 image, boot it once, then run `fgo-test` with your own FGO splits.
 Result evidence, blockers and the rank scale live in the
 [README](../README.md). See
-[Phase 4 results](../README.md#phase-4-results-so-far). This page
+[Phase 4 results](../README.md#results-at-a-glance). This page
 links there instead of restating them. Build/test commands and repo
 layout are in [development.md](development.md); failure signatures are
 in [troubleshooting.md](troubleshooting.md).
 
 Rank terms below follow the
-[README rank scale](../README.md#rank-scale-what-done-means-for-research):
+[README rank scale](../README.md#rank-scale):
 **S** Android boots, **A** FGO launches, **C** asset download
 progresses, **B** title renders, **D** login reached, **EX** beyond
 the standard scale (past Rank D, e.g. sustained gameplay). Bliss 16
 under TCG reached both Rank B and Rank D on 2026-12-11 (see
-[README Phase 4](../README.md#phase-4-results-so-far)).
+[README Phase 4](../README.md#results-at-a-glance)).
 
 Every step below is also checked interactively by the first-run
 wizard **`zero-sail setup`** (QEMU/adb/HypervisorPlatform prereqs,
@@ -28,7 +28,7 @@ the disk-file checkpoint convention (`images/checkpoints/<name>.qcow2` +
 sha256 records; not internal snapshots; `savevm` is
 WHPX-blocked). save/restore need the guest shut down, and
 restore/delete need `--yes` when stdin is not a terminal. See the
-README [Packaging](../README.md#packaging) section and
+README [Packaging](../docs/packaging.md) section and
 [packaging.md §3](packaging.md).
 
 ## 1. Install prerequisites
@@ -69,7 +69,7 @@ in addition to PATH and `ZERO_SAIL_ADB`/`FGO_EMU_ADB`.
 WHPX, QEMU's Windows hardware accelerator, needs the
 `HypervisorPlatform` optional feature. Check it in an elevated
 PowerShell (the command recorded in the
-[README prerequisites](../README.md#prerequisites-phase-1)):
+[README prerequisites](../README.md#quick-start)):
 
 ```powershell
 Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform
@@ -264,7 +264,7 @@ cargo run -- input-probe --title-pattern qemu `
 Normal flow recorded in the README: Type-Moon logo → fiction
 disclaimer → CONNECTING → data-update dialog (1.37 GB) → title →
 login/tutorial. Where a run actually stops depends on the guest;
-see [Phase 4 results](../README.md#phase-4-results-so-far).
+see [Phase 4 results](../README.md#results-at-a-glance).
 
 ### The SDL window
 
@@ -302,7 +302,7 @@ the 1.37 GB data update, then a LOADING screen on the way to the
 title. On Bliss 16/TCG the title rendered after a long LOADING screen
 (about 15 minutes measured) and the fresh-install login completed
 (TopLogin, then tutorial scenes); see
-[README Phase 4](../README.md#phase-4-results-so-far). Other guests
+[README Phase 4](../README.md#results-at-a-glance). Other guests
 top out earlier (Bliss 15: download complete, then a title-load
 crash). Treat any long LOADING screen as a slow load in progress, not
 a hang you need to fix; screendumps, logcat and smaps from the run
@@ -365,7 +365,7 @@ convention (`images/checkpoints/<name>.qcow2` + sha256 + metadata
 record, the layout the 2026-12-11 checkpoints established) is
 wrapped by `zero-sail checkpoint save|list|restore|delete`; see
 [snapshots.md](snapshots.md) and the README
-[Packaging](../README.md#packaging) section. Shut the guest down
+[Packaging](../docs/packaging.md) section. Shut the guest down
 first: save/restore check the disk's write lock and refuse it while a
 running guest holds it. restore/delete confirm interactively and need
 `--yes` when stdin is not a terminal. restore keeps a `.bak` of the

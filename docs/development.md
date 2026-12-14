@@ -80,7 +80,7 @@ The prep commands are **host-side prep only**: `zero-sail prep` runs
 before a guest boot and writes into `images/` only. It is embedded in
 `zero-sail.exe`; `zero-sail setup` offers to run the profile's prep
 in-process (2026-12-12), and the planned packaging flow would automate
-prep further (README, [Packaging](../README.md#packaging)). All prep
+prep further (README, [Packaging](../docs/packaging.md)). All prep
 (Android / Bliss profiles, linux-smoke, strace-guest) is Rust.
 
 ## `images/` policy

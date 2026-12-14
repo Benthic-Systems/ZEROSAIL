@@ -17,8 +17,6 @@
 
 Entries are in source order; all dated entries are 2026-12-11 unless noted.
 
-<a id="va-exhaustion-title-load-crash"></a>
-
 ### Download complete, title load crashes (VA exhaustion)
 
 - **Question:** Why does Bliss 15 ARM32 crash while loading the title after the
@@ -35,7 +33,7 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
     was a null deref in `libhoudini.so`), independent of guest RAM (6/8/10 GiB).
   - An adb-root `/proc` capture at the crash window confirms **32-bit VA
     exhaustion**: VmSize 3.65 GiB of the 4 GiB space; RSS 2.0 GiB.
-- **Evidence:** [results.md, Bliss 15 ARM32](../results.md#bliss-15--download-completes-title-load-crashes-arm32),
+- **Evidence:** [results.md, Bliss 15 ARM32](../results.md#bliss-15-download-completes-title-load-crashes-arm32),
   original lines 68-79; [troubleshooting.md VA signature](../troubleshooting.md#32-bit-va-exhaustion-signature-malloc16777240),
   original lines 128-147.
 - **Conclusion:** confirmed (32-bit VA exhaustion, not RAM size).
@@ -66,8 +64,6 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
 - **Conclusion:** confirmed; ruled out (`-memory`, `--smp 2` as VA levers).
 - **Next step:** TODO. No VA-headroom lever recorded.
 
-<a id="r4a-r4c-r5-r6"></a>
-
 ### R4a / R4c / R5 / R6: low-RAM and quality levers
 
 - **Question:** Do SMP, low-RAM properties or screen-quality args create VA
@@ -86,15 +82,13 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
     (`malloc(16777240)` → `bad_alloc`, VmSize 45 s 3,978,444 kB). Low-RAM mode
     is not a VA lever here; the patched-ISO variant of the same prop is
     redundant.
-- **Evidence:** [results.md](../results.md#bliss-15--download-completes-title-load-crashes-arm32),
+- **Evidence:** [results.md](../results.md#bliss-15-download-completes-title-load-crashes-arm32),
   original lines 80-84; troubleshooting.md original lines 139-154. R4a numbers:
   died 20:32:13; VmSize 45 s 3,319,720 kB → drive1 3,521,592 kB → drive2
   3,870,232 kB = 3.691 GiB ≈ baseline, Δ≈0; Threads 116 → 107 → 106; title
   never rendered; supervisor **NOT LAUNCHED**. R5: VmSize 45 s 3,978,444 kB.
 - **Conclusion:** ruled out (all four arms); no VA headroom.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="job-worker-canary-r7"></a>
 
 ### Job-worker canary / R7
 
@@ -109,8 +103,6 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
 - **Next step:** **NOT TESTED**: R7 was not run (main = no further run; paused
   2026-12-13). No further run was attempted; TODO only if work resumes.
 
-<a id="drmfb-gbm-discarded"></a>
-
 ### `HWC=drmfb GRALLOC=gbm` discarded
 
 - **Question:** Is `HWC=drmfb GRALLOC=gbm` a viable low-VA graphics profile on
@@ -123,8 +115,6 @@ Entries are in source order; all dated entries are 2026-12-11 unless noted.
   original lines 139-143.
 - **Conclusion:** ruled out (not viable).
 - **Next step:** TODO. Do not retry; work paused 2026-12-13.
-
-<a id="heapsize-discriminator"></a>
 
 ### Heapsize (L1) discriminator: NOT TESTED
 

@@ -16,20 +16,16 @@
 Dates: 2026-12-11 for X6/X8/E6, correction 2026-12-13. Source order where no
 date is given.
 
-<a id="x6-build-identity"></a>
-
 ### E2: Translator build identity (X6)
 
 - **Question:** Is LD's Houdini build different and faster?
 - **Setup:** user supplied Houdini 14 (LD's own); hashes/sizes vs LD's recorded
   9,318,400 / 7,634,944 B.
 - **Result:** **byte-identical. Verdict:** build-identity **DEAD**.
-- **Evidence:** [experiments.md E2](../experiments.md#e2-translator-build-identity-x6),
+- **Evidence:** [experiments.md E2](../../experiments.md#e2-translator-build-identity-x6),
   original lines 74-79; P7 row below.
 - **Conclusion:** ruled out (build identity).
 - **Next step:** TODO. No action.
-
-<a id="x8-a14-houdini-14"></a>
 
 ### E3: Android-14 / Houdini-14 transplant (X8, Zenith)
 
@@ -38,7 +34,7 @@ date is given.
   direct-path launcher; H14 bench n=10.
 - **Result:** **H14 549.6 ns/round, n=10 CLEAN**, flat; witness 14/34.
 - **Evidence:** experiments.md original lines 81-87;
-  [optimization.md net reading](../optimization.md).
+  [optimization.md net reading](../../optimization.md).
 - **Conclusion:** A14 **acquitted with claim limits**; translator replacement
   CLOSED.
 - **Next step:** TODO. No action.
@@ -54,8 +50,6 @@ date is given.
 - **Conclusion:** bench is **not frame-time evidence**; bench-only arms excluded
   from gauge reasoning.
 - **Next step:** TODO. No action.
-
-<a id="p7-correction"></a>
 
 ### P7: Houdini 13 transplant into Bliss16 (SUPERSEDED/CLOSED)
 

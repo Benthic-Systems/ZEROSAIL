@@ -4,7 +4,7 @@ A runbook for capturing evidence from a Zero Sail guest run: what `fgo-test`
 already captures automatically, what to capture by hand over adb, and how to
 build the in-guest diagnostic tools. Recorded failure signatures and their
 causes stay in [troubleshooting.md](troubleshooting.md) and [README Phase 4
-results](../README.md#phase-4-results-so-far); this page is about *how to
+results](../README.md#results-at-a-glance); this page is about *how to
 capture*, not re-explaining results. Frame naming below is from
 `run_fgo_test`/`capture_smaps` in `src/supervisor.rs`.
 
@@ -458,8 +458,9 @@ Write braced `${12}`-style field forms in the guest shell, never bare `$12`
 (`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe
 `getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for
 cores/thread.
+
 - FPS clean-segment, r4/r5/r6, ring-caveat and DSO-attribution records moved to
-  [Bliss 15 arm64: FPS method notes](experiments/bliss15-arm64.md#fps-method-notes).
+  [Bliss 15 arm64: FPS method notes](experiments/bliss15-arm64.md#fps-method-notes-and-attribution-diagnosticsmd-461-518).
 
 ### What to expect
 

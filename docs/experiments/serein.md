@@ -14,7 +14,7 @@ this file imports Serein code into Zero Sail (MIT/Apache-2.0).
 How to read this file: each entry follows Question, Setup, Result, Evidence,
 Conclusion, Next step. Work that was defined but not run is marked
 **NOT TESTED** explicitly. Acronyms are expanded on first use. See also the
-[README glossary](../../README.md#quick-glossary).
+[README glossary](../../README.md#glossary).
 
 Context and closed paths, for the record:
 
@@ -488,4 +488,4 @@ Pinned versions for reproduction: Serein commit
 - **`call` / `slow` / `interp`:** Berberis profile counter kinds:
   interpreter call from translated code, template slow path, and outright
   interpretation.
-- For general terms, see the [README glossary](../../README.md#quick-glossary).
+- For general terms, see the [README glossary](../../README.md#glossary).

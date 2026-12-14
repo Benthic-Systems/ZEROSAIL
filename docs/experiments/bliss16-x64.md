@@ -20,8 +20,6 @@
 
 Entries are in source order; all runs are dated 2026-12-11 unless noted.
 
-<a id="whpx-f16c-sigill"></a>
-
 ### WHPX F16C check and VEX SIGILL
 
 - **Question:** Can the arm64 FGO bundle run under WHPX on Bliss 16?
@@ -35,13 +33,11 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
   translator-emitted VEX F16C convert (`ConvertF16F32+15`). The post-fix Weil
   binary already contains the XSAVE fixes and still SIGILLs identically:
   Bliss 16/WHPX is closed until an upstream `#4196`-class fix lands.
-- **Evidence:** [results.md, Bliss 16](../results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host),
+- **Evidence:** [results.md, Bliss 16](../results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host),
   original lines 115-124; CHANGELOG.md lines 477-483 (F16C subset failure).
 - **Conclusion:** ruled out (WHPX closed for this bundle on this host).
 - **Next step:** TODO. Do not retry feature-subset permutations; work paused
   2026-12-13.
-
-<a id="tcg-classification-run"></a>
 
 ### TCG classification run and snapshots
 
@@ -78,8 +74,6 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
   tested. A fresh install's first login.
 - **Conclusion:** confirmed (Rank B/D under TCG); Rank EX **NOT TESTED**.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="baseline-and-phase-1"></a>
 
 ### Baseline tuple and Phase 1 cold-boot experiments (E0-E4)
 
@@ -251,8 +245,6 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
   combined run is a regression.
 - **Next step:** TODO. Work paused 2026-12-13; do not combine "best of" changes.
 
-<a id="phase-2-never-triggered"></a>
-
 ### Phase 2: one full cold `fgo-test` with the winner (never triggered)
 
 - **Question:** Would a full run with the Phase 1 winner improve the baseline
@@ -306,6 +298,7 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
   # Verify the restore under the identical tuple, and record its `waited`:
   cargo run --quiet -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 8 --timeout 300 --loadvm bliss16-tcg-max-smp8-8192-q35
   ```
+
 - **Result:** Exactly one full run, cold (no `--loadvm`, no `--skip-install`),
   carrying only the winner's single tuple change. Template: substitute the
   winner row's one changed element and tag, and keep everything else at
@@ -336,8 +329,6 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
 - **Conclusion:** **NOT TESTED** (Phase 2 never triggered; no changed-tuple run
   or snapshots from this matrix).
 - **Next step:** TODO. Work paused 2026-12-13; no winner to carry forward.
-
-<a id="harness-patch"></a>
 
 ### Harness boot-speedup patch (in tree, `f1b8c12`)
 
@@ -378,8 +369,6 @@ Entries are in source order; all runs are dated 2026-12-11 unless noted.
 - **Conclusion:** estimates only; P1 negative locally.
 - **Next step:** TODO. Work paused 2026-12-13.
 
-<a id="candidate-table"></a>
-
 ### Post-matrix candidates P1/P2/P3/P5/P6/P9
 
 The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11 research report
@@ -390,9 +379,9 @@ single-variable discipline as Phase 1.
 P1 was tested 2026-12-11 with a negative result. P8 was tested 2026-12-12 (see
 the Bliss 15 arm64 file). From the P1-P9 candidate table (optimization.md
 original lines 334-345). P4 and
-its deep-dive live in [bliss15-arm64.md](bliss15-arm64.md#p4--virgl-deep-dive),
-P8 in [bliss15-arm64.md](bliss15-arm64.md#p8-ssd-off), and P7 in
-[translators/houdini.md](translators/houdini.md#p7-correction). Gain figures are
+its deep-dive live in [bliss15-arm64.md](bliss15-arm64.md#p4-virgl-deep-dive),
+P8 in [bliss15-arm64.md](bliss15-arm64.md#p8--accel-whpxssdoff), and P7 in
+[translators/houdini.md](translators/houdini.md). Gain figures are
 estimates unless a measurement is cited.
 
 | # | Candidate | Mechanism (one line) | Status |
@@ -409,8 +398,6 @@ estimates unless a measurement is cited.
 - **Conclusion:** P1 tested negative; P2/P3/P5/P9 **NOT TESTED**; P6 moot
   (diagnostic only). P4/P7/P8 moved to their topical files as noted above.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="snapshot-measurements"></a>
 
 ### Snapshot measurements and `--snapshot-before-shutdown`
 
@@ -439,7 +426,7 @@ estimates unless a measurement is cited.
   capture-time TIPS LOADING frame), and `--skip-install` was first fully
   exercised there: restoring the 77.4% download checkpoint resumed the
   download to completion. The tag inventory on `bliss16-data.qcow2` and
-  the full run narrative are in [results.md](../results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host).
+  the full run narrative are in [results.md](../results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host).
   The unit test `args_include_loadvm_when_configured` in `supervisor.rs`
   pins that `--loadvm` emits `-loadvm`, while the two snapshot-capture hooks emit no
   QEMU argument at all.

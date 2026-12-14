@@ -2,7 +2,7 @@
 
 Honest answers and limits, based only on what the README and docs
 record. Evidence lives in
-[README Phase 4 results](../README.md#phase-4-results-so-far); first
+[README Phase 4 results](../README.md#results-at-a-glance); first
 run steps in [user-guide.md](user-guide.md); failure signatures in
 [troubleshooting.md](troubleshooting.md).
 
@@ -29,8 +29,8 @@ the guest log shows `TopLoginRequest:requestCompleted` +
 `NetworkManager:EndTopLogin` (guest 18:39:44) and the tutorial flow
 through to `BattleScene` setup, with Rank B (title rendered, touch
 verified) reached earlier in the same run (see
-[README rank scale](../README.md#rank-scale-what-done-means-for-research)
-and [Phase 4 results](../README.md#phase-4-results-so-far)). Rank EX
+[README rank scale](../README.md#rank-scale)
+and [Phase 4 results](../README.md#results-at-a-glance)). Rank EX
 was not assessed on that run; its endpoint was still TIPS LOADING
 into battle. Rank EX was reached on Bliss 15 arm64 under WHPX
 (2026-12-11 r4: tutorial battle entered and combat resolved,
@@ -63,7 +63,7 @@ download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
 promise; see
 [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
-Gameplay FPS details moved to [Bliss 15 arm64: FAQ FPS answer](experiments/bliss15-arm64.md#faq-fps).
+Gameplay FPS details moved to [Bliss 15 arm64: FAQ FPS answer](experiments/bliss15-arm64.md#faq-fps-answer-faqmd-66-78).
 60 fps is not a target on this stack; TCG has no gameplay FPS number.
 
 Why not just use WHPX (the fast path) for Bliss 16? On the tested
@@ -178,5 +178,5 @@ v0.1.0-pre.3, and again in v0.1.0-pre.4, experimental Linux/macOS
 tarballs ship alongside the
 Windows zip, but they are runtime-untested and not a support claim;
 see [platforms.md](platforms.md)); see
-[README packaging](../README.md#packaging) and
+[README packaging](../docs/packaging.md) and
 [CHANGELOG.md](../CHANGELOG.md).

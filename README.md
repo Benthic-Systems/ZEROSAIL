@@ -4,277 +4,120 @@
 [![Rust](https://img.shields.io/badge/rust-2021-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-**Goal: play Fate/Grand Order at a stable 30 FPS under QEMU/WHPX on Windows, with
-working audio and seamless input. The target is LDPlayer-class performance with a
-clean-room approach.** See [Status](#status).
+Zero Sail is a Rust research supervisor that boots Android guests in QEMU and
+records how far Fate/Grand Order (FGO) gets. It runs on Windows with QEMU's
+WHPX (Windows Hypervisor Platform) accelerator, needs your own FGO files, and
+has not reached its 30 FPS target. This is a prototype, not a product.
 
 > [!CAUTION]
-> **Stable 30 FPS is NOT achieved.** Battle-animation p90 is 60.2 ms against the 33.3 ms budget. Score 45/100, gauge 12% (6-25), investigation paused 2026-12-13.
+> Stable 30 FPS is **not achieved**. Battle-animation p90 is 60.2 ms against a
+> 33.3 ms budget. Score 45/100, gauge 12% (6-25), investigation paused
+> 2026-12-13. No stable release exists beyond the pre-release `v0.1.0-pre.4`.
 
-Zero Sail (`zero-sail`) is a Rust research supervisor/launcher: it boots Android
-*guests* (virtual Android PCs in QEMU), drives them over QMP (QEMU's control
-socket), a serial console and adb, and records where the game blocks. No game
-modification, no integrity-check bypass; you bring your own FGO APK splits and
-guest images. A prototype, not a product.
+## Rank scale
 
-Windows-first: QEMU's `whpx` accelerator is WHPX (Windows Hypervisor Platform, real CPU
-virtualization, fast); `kvm` (Linux) and `hvf` (macOS) are selected by the probe but
-untested. Aimed at studying FGO-on-emulator behaviour, Android-on-x86 ARM translation
-(Houdini/`ndk_translation`: layers letting ARM apps run on x86 guests), or QEMU-based
-Android bring-up on Windows.
+Ranks describe research progress, not a finished product. Modifiers: `+` means
+the milestone was fully completed; `-` means it was entered but not reached.
 
-![Zero Sail GUI launcher: guest profiles on the left, per-profile
-QEMU settings (accelerator, vCPUs, RAM, display, audio) on the right, serial log at the
-bottom](docs/assets/gui-polish.png)
+- **Rank S**: Android boots under this launcher.
+- **Rank A**: FGO installs and launches.
+- **Rank C**: The asset download progresses.
+- **Rank B**: The title screen renders and touch input works.
+- **Rank D**: Login is reached; emulator checks may still block there.
+- **Rank EX**: Beyond Rank D, such as tutorial combat resolved. Not claimed for
+  every guest.
 
-*The `zero-sail gui` launcher on an empty checkout. Profiles read "missing" until
-`zero-sail prep` (or `setup`) fetches the guest files. The TUI twin (`zero-sail play`)
-shares the same settings file.*
+The letters follow game flow, so Rank C comes before Rank B. Formerly called
+tiers; use "Rank" everywhere.
 
-## Try it
+## Results at a glance
 
-On Windows, with QEMU and adb installed ([Prerequisites](#prerequisites-phase-1) below; full
-[user guide](docs/user-guide.md#1-install-prerequisites)):
+| Guest | Bundle | Accelerator | Best rank reached | Blocked by | Details |
+|---|---|---|---|---|---|
+| Android-x86 9 | armeabi-v7a | WHPX | Rank A | Post-disclaimer stall | [Stall and Houdini transplant](docs/experiments/android-x86-9.md) |
+| Bliss 15 | armeabi-v7a | WHPX | Rank C+ | Title-load crash from 32-bit VA exhaustion | [ARM32 evidence](docs/experiments/bliss15-arm32.md) |
+| Bliss 15 | arm64-v8a | WHPX | Rank EX | Bare `qemu64` fails; translator cost | [arm64 evidence](docs/experiments/bliss15-arm64.md) |
+| Bliss 15 | arm64-v8a | TCG (software emulation) | Rank B | Load times and translator cost | [arm64 evidence](docs/experiments/bliss15-arm64.md) |
+| Bliss 16 | arm64-v8a | WHPX | Not reached | `ndk_translation` F16C check ends in SIGILL | [x64 evidence](docs/experiments/bliss16-x64.md) |
+| Bliss 16 | arm64-v8a | TCG (software emulation) | Rank B | Load times; login endpoint unresolved | [x64 evidence](docs/experiments/bliss16-x64.md) |
+
+Audio works and the mouse-to-touch bridge accepts real taps, but neither moves
+the gauge. The gauge and score move only on a scored, matched animation-only
+window, which was not completed. Full per-run evidence:
+[results](docs/results.md) and [experiments index](docs/experiments/README.md).
+
+## Quick start
+
+On Windows, install QEMU (`qemu-system-x86_64`) and Android platform-tools
+(`adb`), then enable the optional HypervisorPlatform feature. You supply your
+own FGO splits under `images/fgo/<abi>/`.
 
 ```bash
 cargo build --release
-cargo run -- setup --guest bliss --yes  # checks prereqs/files/splits; offers prep
-cargo run -- prep --guest bliss          # download/extract a guest into images/
-cargo run -- gui                         # graphical launcher (or: cargo run -- play)
+cargo run -- setup --guest bliss --yes
+cargo run -- prep --guest bliss
+cargo run -- fgo-test --guest bliss --window
 ```
 
-Put your own FGO splits under `images/fgo/<abi>/` first (`fgo-test` defaults to
-`images/fgo/armeabi_v7a`), then run `cargo run -- fgo-test --guest bliss --window`.
+A graphical launcher is available with `cargo run -- gui` (or `cargo run -- play`
+for the terminal UI). See the [user guide](docs/user-guide.md) for each
+step. `cargo test` needs no guest. WHPX needs hardware virtualisation; TCG
+does not, but is much slower. QEMU is driven over QMP (its control socket), a
+serial console and adb.
 
-## What it does / doesn't do
+## Phases
 
-**Does:**
-
-- Boots Android-x86 9, BlissOS 15 and BlissOS 16 guests in QEMU (each with its own data disk
-  and ARM bridge), headless (screendump-driven) or windowed with the mouse-to-touch bridge,
-  from the CLI, the `play` TUI or the `gui` window.
-- Captures evidence hands-off: timed screendumps, full logcat, `smaps`/`maps`, in-guest PC
-  samples, stall snapshots and network strace where the guest allows it, plus host-side FPS
-  and boot-timing tools.
-- Persists each guest on its own data disk, captures QEMU VM state after boot as internal
-  snapshots to restore instead of cold-booting, and checkpoints runs as host-side file
-  copies (`zero-sail checkpoint`).
-- Gives interactive launchers (`play` TUI and `gui` egui window, sharing one settings file):
-  pick a profile, start/stop the VM, edit settings and tail the serial log, plus FGO launch
-  and checkpoint management in the TUI.
-- Provides the first-run wizard (`zero-sail setup`), offline disk tools
-  (`zero-sail disk info|snapshots|compact`: compact reclaims space offline; guest TRIM
-  paths measured no host reclaim) and read-only RAM sampling (`zero-sail memsample`) to
-  JSONL. All Rust (no Python): prep, diagnostics and analysis are subcommands of the same
-  binary. Details in Status below.
-
-**Doesn't:**
-
-- Bundle anyone's FGO APK splits or Android guest images. You supply both, and prep
-  downloads only the official guest/tool images.
-- Bypass Play Integrity/anti-tamper, modify the game, or unlock its frame rate. There is no
-  60 FPS claim, and no claim that LDPlayer runs FGO battle at 144 FPS (retracted: battle
-  presented at ~33 ms median in the user-driven capture; 144 unique frames were verified
-  only at Name Entry idle, see [results.md](docs/results.md)).
-- Promise a finished product: no tagged stable release (latest tag v0.1.0-pre.4,
-  pre-release), icon or installer yet. The first-run UX half is done; packaging is not.
-
-## Status
-
-Status (December 2026), a research-prototype milestone tracker, not a product claim;
-numbers recorded, not promised. This is the one canonical status table; per-guest evidence
-is in [Phase 4 results](#phase-4-results-so-far) below.
-
-| Area | Status | Recorded state |
-|---|---|---|
-| Battle presentation | Partial (not yet stable) | Production-bound, not display-bound: battle frame production ~34 ms median against the 33.3 ms budget, animation p90 60–73 ms. Dated capture: median 33.0 FPS, mean 27.3 FPS, ~9.5% of frames >50 ms. Median ≈30 FPS, stability not yet. Details: [results.md](docs/results.md) |
-| FPS unlock / 60 FPS | Not done | Display/presentation route closed: ~34–35 ms production (title/map), unchanged at 144 Hz (28.7 FPS), no in-game high-FPS option. Getting past ~34 FPS needs faster frame production, not display pacing. Translator replacement **closed 2026-12-13** (Houdini 14 blobs byte-identical to LD's; A14 flat), so no gauge-moving lever remains. Editing the game is a non-goal. |
-| Game progress | Partial | Bliss 15 arm64/WHPX: Rank EX (tutorial battle fought and resolved). Bliss 16/TCG: Rank B + D (title + login, tutorial to `BattleScene` setup). Bliss 15 ARM32: Rank C+ (download done, title-load crash). Android-x86 9: Rank A (disclaimer, then stall). Details: [Phase 4 results](#phase-4-results-so-far) below |
-| FGO runs under QEMU/WHPX | Done | Boots on all three guest profiles (Rank S), reaches gameplay in the Android guest. Bliss 16 arm64 needs TCG on the tested host |
-| Audio | Working | Host audio by default (`intel-hda`/`hda-duplex`, `dsound` on Windows); mutes/stutters only while dragging the QEMU window |
-| Input | Working | Rust mouse-to-touch bridge (`bridge`, auto-spawned for `--window`): taps/drags/scroll land as real touches FGO accepts; experimental `--usb-tablet` (windowed only, not the shipped path) also exists |
-| Guest RAM & measurement | Done | 6144 MiB (6 GiB) default for fgo-test and the launchers (since 69ae8f4); boot-android remains 4096 MiB; `--memory` overrides. Battle windows at 6144 MB: min MemAvailable 3.30 GiB, swap delta 0, no LMK. `zero-sail memsample` samples host QEMU working set/private/peak and guest meminfo/vmstat/zram to JSONL beside a run, read-only, changing no launch argument. So the `-m 6144` (6 GiB) A/B is decided from data, not guesses |
-| Storage | Done | ISO volume-label bug fixed (`tools/iso-label`); `/sdcard` mounts reliably. Persistent `DATA=` disk per profile: discard args attached, but guest-TRIM host reclaim not measured on the tested IDE/sda image (scratch tests: no host reclaim through guest TRIM paths; offline compact is the measured reclaim path, see usage.md Storage). Disk-file checkpoints; `zero-sail disk info\|snapshots\|compact` for offline inspection/reclaim |
-| Launchers (`play` + `gui`) | Done | `play` TUI and `gui` share `images/launcher-settings.json`: profile picker, VM start/stop, per-profile settings, serial-log tail in both; FGO launch and checkpoints in the TUI; update banner in the GUI. Settings cover CPU model and kernel-append override (GUI/TUI parity) plus machine/VGA/audio device/USB tablet/RAM guard; loadvm/snapshot tags, ports and bridge toggle are deferred knobs, not persisted settings |
-| Hardware probe & CI | Done | Probe: native disk-kind enrichment (Windows `IOCTL` seek-penalty via `IOCTL_STORAGE_QUERY_PROPERTY`/`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) replaces the old PowerShell/CIM lookup; failures leave sysinfo's value untouched. CI: Windows runs `cargo fmt --check`, then cargo test + release build; Linux/macOS run `cargo test` in CI (runtime still untested); `actions/checkout` v5 (Node 24); no clippy step |
-| Release packaging | Not done | No tagged stable release (latest tag v0.1.0-pre.4, pre-release), icon or installer yet; `setup`, both launchers and `zero-sail update` (checksum-verified, plus a minisign gate over `SHA256SUMS.txt` whose pins are empty placeholders today; it warns `not-configured` and proceeds checksum-only, fail-closed once real keys are pinned) from GitHub releases exist. See [Packaging](#packaging) |
-
-Overall: **45/100** toward the goal. Audio and seamless input are done; battle-animation
-p90 is **60.2 ms** (canonical) against the 33.3 ms budget, so stable 30 FPS is **not
-achieved**. P(stable-30) is held at **12% (6–25)**; the score/gauge move only on a scored,
-matched anim-only window. Investigation **paused 2026-12-13** at the user's request. Best
-evidence: [experiments.md](docs/experiments.md), [results.md](docs/results.md),
-[optimization.md](docs/optimization.md).
-
-Rank definitions: [below](#rank-scale-what-done-means-for-research); evidence: [Phase 4
-results](#phase-4-results-so-far), [results.md](docs/results.md).
-
-## Install and build
-
-### Prerequisites (Phase 1+)
-
-- **QEMU**: `qemu-system-x86_64` on PATH, or set `ZERO_SAIL_QEMU`.
-- **Android platform-tools**: `adb`, or set `ZERO_SAIL_ADB`.
-- **Windows only:** the `HypervisorPlatform` optional feature for WHPX. Check it in an
-  elevated PowerShell:
-
-```powershell
-Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform
-```
-
-TCG (software emulation) does not need the feature. Step-by-step install help: [user
-guide](docs/user-guide.md#1-install-prerequisites).
-
-### Build and test
-
-```bash
-cargo build --release   # target/release/zero-sail.exe
-cargo test              # unit tests (no QEMU or adb needed)
-```
-
-## Usage
-
-Try-it commands above, plus housekeeping:
-
-```bash
-cargo run -- fgo-test --guest bliss --window # install/launch/drive FGO
-cargo run -- disk info images/bliss-data.qcow2   # disk size + snapshots; compact reclaims space
-cargo run -- memsample --secs 1800 --interval 10 # in a second terminal, beside a run (RAM audit)
-cargo run -- update --check                  # is a newer release available? (exit 1 = yes)
-```
-
-- `--window` opens the SDL window and auto-spawns the Rust input bridge. The first click
-  grabs the pointer; Ctrl+Alt+G releases it.
-- Bliss 16's arm64 bundle needs `--accel tcg --cpu max` on the tested host and is slow.
-  Allow many `--rounds`.
-- `zero-sail setup` checks prerequisites, guest files and splits, then prints the exact next
-  command.
-
-More examples:
-
-```bash
-cargo run -- probe --json                    # machine-readable hardware report
-cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --timeout 900
-cargo run -- boot-android --guest bliss16 --accel tcg --cpu max \
-    --snapshot-after-boot bliss16-tcg-max-smp4-8192
-cargo run -- checkpoint save --profile bliss --name post-download
-cargo run -- image inspect --iso images/bliss-v15.9.2.iso   # guest-image pipeline
-```
-
-Every subcommand, with examples and the shared flags, is in [docs/usage.md](docs/usage.md);
-`zero-sail help` prints the built-in text.
-
-## Rank scale (what "done" means for research)
-
-Formerly called tiers; the letters are retained. Listed in the order the game flow reaches
-them (download before title, despite the B/C lettering). Modifiers: `+` = milestone fully
-completed (exceeds the minimum definition); `−` = milestone entered but not achieved (e.g.
-its loading screen/dialog reached, the milestone itself not rendered).
-
-- **S**: Android boots under this launcher
-- **A**: FGO installs/launches (splash screen)
-- **C**: Asset download progresses
-- **B**: Title screen renders, touch input works
-- **D**: Login reached (integrity/emulator checks may block here; a clean, documented
-  rejection is a valid result)
-- **EX**: beyond the standard scale. Reserved for results past Rank D (e.g. sustained
-  tutorial/gameplay). Unquantifiable/outside this ladder; reached on Bliss 15 arm64 WHPX
-  (2026-12-11 r4).
-
-### Quick glossary
-
-- **WHPX**: Windows Hypervisor Platform, QEMU's Windows hardware accelerator (fast; real
-  CPU virtualization).
-- **TCG**: QEMU's software CPU emulation (Tiny Code Generator): no hardware virtualization
-  needed, but much slower.
-- **VA**: virtual address space, the memory a process can address; 32-bit processes cap
-  at 4 GiB.
-- **Houdini / `ndk_translation`**: ARM-to-x86 translation layers letting ARM apps run
-  (Houdini on Android-x86 and Bliss 15; `ndk_translation` on Bliss 16).
-- **smaps / RSS**: `/proc/<pid>/smaps` memory mappings; RSS (resident set size) is RAM
-  actually held.
-- **Run IDs**: `rN` = FPS measurement round; `RN` = bring-up experiment run (e.g. R4c).
-  Results carry their date.
-
-## Phase 4 results so far
-
-FGO v2.141.1, from user-supplied splits in `images/fgo/` (never committed). Normal flow:
-Type-Moon logo → fiction disclaimer → CONNECTING → data-update dialog (1.37 GB) → title →
-login/tutorial. VirGL is QEMU's virtual-GPU renderer.
-
-| Guest | Bundle | Accelerator | Furthest reached | First blocker |
-|---|---|---|---|---|
-| Android-x86 9.0-r2 | armeabi-v7a | WHPX | Disclaimer (Rank A) | Post-disclaimer stall |
-| Bliss 15.9.2 (Android 12) | armeabi-v7a | WHPX | Download complete (Rank C+) | Title-load crash: 32-bit VA exhaustion |
-| Bliss 15.9.2 | arm64-v8a | WHPX, enriched default `-cpu` | Battle entered + combat resolved (Rank EX, 2026-12-11 r4); VirGL combat measured 2026-12-12 | Bare `qemu64` dies instantly (`0xdead0000`); VirGL arm64 r1 never launched (superseded, the `_arcvm`/1024×768 shape works) |
-| Bliss 16.9.7 (Android 13) | arm64-v8a | WHPX | Installs only | `ndk_translation` F16C check; SIGILL if VEX exposed |
-| Bliss 16.9.7 | arm64-v8a | TCG, `-cpu max` | Login reached, tutorial flow to `BattleScene` setup (Rank B + Rank D) | TCG load times (~15 min title LOADING); WHPX arm64 blocked upstream |
-
-Rank D was reached on Bliss 16/TCG (2026-12-11, fresh install) and Rank EX on Bliss 15
-arm64/WHPX (2026-12-11 r4: tutorial battle entered and combat resolved, tutorial only). Rank
-EX is **not** claimed for Bliss 16: its endpoint was still TIPS LOADING into battle.
-Existing-save transfer (引継ぎ) was not tested on either run. Full evidence, caveats and
-per-guest narratives: [results.md](docs/results.md).
+- Phase 1, prerequisites and hardware probe: done.
+- Phase 2, guest prep and first boot: done.
+- Phase 3, input, audio and evidence capture: done.
+- Phase 4, FGO progress and FPS investigation: paused, stable 30 FPS unmet.
+- Phase 5, first-run UX: done; release packaging and signing not done.
+- Details: [development](docs/development.md), [packaging](docs/packaging.md).
 
 ## Documentation
 
-| Doc | What it covers |
-|---|---|
-| [Usage](docs/usage.md) | Subcommands with examples, plus the shared flags |
-| [User guide](docs/user-guide.md) | Clean-Windows first run: prerequisites, guest prep, first boot, your own splits, screens and timings |
-| [Launcher](docs/launcher.md) | `zero-sail play` (TUI) and `zero-sail gui`: screens, keybindings, shared settings JSON |
-| [Architecture](docs/architecture.md) | CLI, supervisor, QEMU/QMP/serial/adb driving, the `DATA=` disk, and run outputs |
-| [Guests](docs/guests.md) | Guest profiles, kernel append lines, ARM bridges, accel/CPU constraints, prep commands |
-| [Image tools](docs/image-tools.md) | `zero-sail image`: inspect/unpack/apply/pack/tree-diff for the Bliss ISO → system.sfs → system.img stack |
-| [VinciOS](docs/vincios.md) | Patched-BlissOS 15.9.2 guest image (codename `vinci`, v0 Proto Border): naming, patch set, build sequence, gates. Build automation unfinished, boot gates not run (work paused 2026-12-13) |
-| [Snapshots](docs/snapshots.md) | Snapshot capture/restore flags, tag rules, and restore trade-offs |
-| [Results](docs/results.md) | The detailed Phase 4 evidence behind the table above |
-| [Troubleshooting](docs/troubleshooting.md) | Recorded failure signatures: symptom → cause → fix/diagnostic |
-| [Diagnostics](docs/diagnostics.md) | Automatic and manual captures, in-guest tool builds, frame naming, QMP notes |
-| [Experiments](docs/experiments.md) | Performance experiments: method, results, findings, limitations (paused 2026-12-13) |
-| [Optimization](docs/optimization.md) | Single-variable boot/load experiments, measured baselines, lever table |
-| [FAQ](docs/faq.md) | Honest answers and known limitations |
-| [Compatibility](docs/compatibility.md) | Tested QEMU/adb/guest versions, host caveats, per-guest Ranks, untested combinations |
-| [Platforms](docs/platforms.md) | Windows/Linux/macOS support matrix and platform-assumption audit |
-| [Development](docs/development.md) | Build/test commands, repo layout, environment variables, `images/` policy |
-| [Packaging](docs/packaging.md) | First-run UX (implemented) and release-packaging analysis |
-| [Changelog](CHANGELOG.md) | Milestone log grouped by theme; latest tag v0.1.0-pre.4 (pre-release), no stable tag yet |
+Start here depending on what you want to do:
 
-## Packaging
+- [User guide](docs/user-guide.md): first run on Windows.
+- [Usage](docs/usage.md): every subcommand and shared flag.
+- [Launcher](docs/launcher.md): the `play` and `gui` interfaces.
+- [Guests](docs/guests.md): profiles, bridges and accelerator limits.
+- [Architecture](docs/architecture.md): code map and data flow.
+- [Image tools](docs/image-tools.md): inspect, unpack, apply and pack images.
+- [VinciOS](docs/vincios.md): patched-BlissOS guest-image research.
+- [Snapshots](docs/snapshots.md): capture and restore flags.
+- [Results](docs/results.md): the evidence behind the table above.
+- [Troubleshooting](docs/troubleshooting.md): failure signatures.
+- [Diagnostics](docs/diagnostics.md): capture tools and frame naming.
+- [Experiments](docs/experiments.md): performance experiment index.
+- [Optimization](docs/optimization.md): boot and lever experiments.
+- [Compatibility](docs/compatibility.md): tested versions and combinations.
+- [Platforms](docs/platforms.md): host support matrix.
+- [FAQ](docs/faq.md): honest answers and limits.
+- [Development](docs/development.md): build, layout and environment.
+- [Packaging](docs/packaging.md): release status and decisions.
+- [Changelog](CHANGELOG.md): milestone history.
+- [Experiments index](docs/experiments/README.md): per-guest evidence files.
 
-Goal: a double-clickable `zero-sail.exe` whose first run takes a user from a clean checkout
-to a bootable FGO guest, without bundling anyone else's game data. The **first-run UX half
-is implemented** (`zero-sail setup`, `checkpoint`, the `play` TUI and the `gui` window);
-**release packaging** is partly automated: each pre-release tag publishes the
-portable Windows zip, experimental Linux/macOS tarballs and a regenerated
-`SHA256SUMS.txt` automatically (the shipped archives contain only the binary.
-The docs-in-zip layout proposed in packaging.md §2 was never adopted); still
-open are the icon, an installer, a stable release process and the signing
-ceremony (placeholder pins, see below). See
-[docs/packaging.md](docs/packaging.md).
+## Glossary
 
-## Contributing
-
-Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md)
-(build/test commands, repo layout, `images/` policy, Rank terminology, PR expectations) and
-[SECURITY.md](SECURITY.md) for the local threat model and vulnerability reporting.
-
-Release build: `cargo build --release` → `zero-sail.exe`; `zero-sail help` lists the
-first-run UX (`setup`, `play`, `gui`). `zero-sail update` self-updates from GitHub releases
-(checksum-verified zip swap, plus a detached-minisign gate over `SHA256SUMS.txt`
-whose pins are empty placeholders today; it warns `not-configured` and proceeds
-checksum-only, fail-closed once real keys are pinned; see
-[docs/packaging.md](docs/packaging.md#6-self-update-mvp-implemented-2026-12-12)).
+- **WHPX**: Windows Hypervisor Platform, QEMU's fast Windows accelerator.
+- **TCG**: Tiny Code Generator, QEMU's software emulation; no hardware support
+  needed, much slower.
+- **VA**: virtual address space; a 32-bit process caps at 4 GiB.
+- **RSS**: resident set size, RAM actually held by a process.
+- **QMP**: QEMU Machine Protocol, the local control socket.
+- **ABI**: application binary interface, for example `arm64-v8a`.
+- **VNC**: Virtual Network Computing, used for remote display capture.
 
 ## Non-goals
 
-No bypassing Play Integrity / anti-tamper, no redistributing FGO or Android images, no
-modifying the game. Use only with your own account/APK at your own risk. Emulators are
-unsupported by the publisher.
+No bypassing Play Integrity or anti-tamper, no modifying the game, no
+redistributing FGO or guest images. Use only your own account and files, at
+your own risk. The publisher does not support emulators.
 
 ## License
 
-Dual-licensed under MIT OR Apache-2.0 (`LICENSE-MIT` / `LICENSE-APACHE`; `Cargo.toml`
-declares the same). This covers the Zero Sail code only: QEMU is an external process we
-launch (its own GPL terms apply to it), guest images are downloaded under their own
-licenses, and FGO itself is user-supplied and not covered. See Non-goals above.
+MIT OR Apache-2.0 for Zero Sail code. QEMU, guest images and FGO keep their own
+licences and are not redistributed here. See [CONTRIBUTING.md](CONTRIBUTING.md)
+and [SECURITY.md](SECURITY.md) before contributing.

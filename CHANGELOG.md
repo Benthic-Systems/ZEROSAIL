@@ -13,7 +13,7 @@ below); there is no tagged stable release yet, so only the stable
 release process itself is still TBD - Phase 5 first-run UX (setup
 wizard, checkpoint commands, the interactive `play` launcher) is
 implemented; stable release packaging (icon, installer) is planned
-but undecided; see [README Packaging](README.md#packaging).
+but undecided; see [README Packaging](docs/packaging.md).
 
 ## [Unreleased]
 
@@ -251,7 +251,7 @@ but undecided; see [README Packaging](README.md#packaging).
     with taps, and classify from screendumps + logcat. No proprietary
     data is bundled or downloaded.
   - Results so far, recorded once in
-    [README Phase 4 results](README.md#phase-4-results-so-far):
+    [README Phase 4 results](README.md#results-at-a-glance):
     Rank A (launch) reached wherever the bundle launches; the
     1.37 GB download completes on Bliss 15 ARM32 (Rank C+; Rank B−
     attempted: title loading reached, title never rendered), followed

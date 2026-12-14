@@ -2,7 +2,7 @@
 
 Runbook for the Bliss 16 TCG boot-time experiments that follow the
 classification baseline recorded in [README Phase 4
-results](../README.md#phase-4-results-so-far). This page is the experiment
+results](../README.md#results-at-a-glance). This page is the experiment
 plan and results record; measured numbers below are the 2026-12-11 baseline
 set (Bliss 16.9.7, QEMU 11.1.0, Ryzen 7 5700X3D host). Phase 1 results below
 are the 2026-12-11 same-session matrix; Phase 2 is conditional on a Phase 1
@@ -38,7 +38,7 @@ second change.
 
 ## Baseline tuple and measured numbers
 
-Record moved to [Bliss 16 x86_64 experiments: baseline and Phase 1](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: baseline and Phase 1](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 The historical numbers are also cross-referenced from
 [snapshots.md](snapshots.md#measured-numbers-bliss-16-tcg).
 
@@ -46,40 +46,40 @@ The historical numbers are also cross-referenced from
 
 ### Procedure
 
-Record moved to [Bliss 16 x86_64 experiments: Phase 1 procedure](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: Phase 1 procedure](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
 ### What to record for every run
 
-Record moved to [Bliss 16 x86_64 experiments: per-run records](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: per-run records](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
 ### Abort criteria
 
-Record moved to [Bliss 16 x86_64 experiments: abort criteria](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: abort criteria](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
 ### Experiment matrix (one variable each)
 
-Record moved to [Bliss 16 x86_64 experiments: E0-E4 matrix](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: E0-E4 matrix](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
 ### Results table
 
-Record moved to [Bliss 16 x86_64 experiments: results table](experiments/bliss16-x64.md#baseline-and-phase-1).
+Record moved to [Bliss 16 x86_64 experiments: results table](experiments/bliss16-x64.md#baseline-tuple-and-phase-1-cold-boot-experiments-e0-e4).
 
 ## Phase 2: one full cold `fgo-test` with the winner
 
 Record (template, tags and metrics; never triggered) moved to
-[Bliss 16 x86_64 experiments: Phase 2](experiments/bliss16-x64.md#phase-2-never-triggered).
+[Bliss 16 x86_64 experiments: Phase 2](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ### Winner tags for the new tuple
 
-Moved to [Phase 2 winner tags](experiments/bliss16-x64.md#phase-2-never-triggered).
+Moved to [Phase 2 winner tags](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ### Metrics to compare against the baseline set
 
-Moved to [Phase 2 metrics](experiments/bliss16-x64.md#phase-2-never-triggered).
+Moved to [Phase 2 metrics](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ### Fresh snapshot recapture commands
 
-Moved to [Phase 2 recapture commands](experiments/bliss16-x64.md#phase-2-never-triggered).
+Moved to [Phase 2 recapture commands](experiments/bliss16-x64.md#phase-2-one-full-cold-fgo-test-with-the-winner-never-triggered).
 
 ## Post-matrix candidates: path to playable (2026-12-11 research)
 
@@ -98,34 +98,32 @@ order, with the same single-variable discipline as Phase 1. Gain figures in
 the report are estimates unless a measurement is cited.
 
 **Harness boot-speedup patch: in tree (`f1b8c12`).** Record moved to
-[Bliss 16 x86_64 experiments: harness patch](experiments/bliss16-x64.md#harness-patch).
+[Bliss 16 x86_64 experiments: harness patch](experiments/bliss16-x64.md#harness-boot-speedup-patch-in-tree-f1b8c12).
 
 The P1-P9 candidate table was split by topic. See
-[Bliss 16 x86_64: P1/P2/P3/P5/P6/P9](experiments/bliss16-x64.md#candidate-table),
-[Bliss 15 arm64: P4](experiments/bliss15-arm64.md#p4--virgl-deep-dive) and
-[P8](experiments/bliss15-arm64.md#p8-ssd-off), and
-[Houdini: P7](experiments/translators/houdini.md#p7-correction).
-
-<a id="p4--virgl-deep-dive"></a>
+[Bliss 16 x86_64: P1/P2/P3/P5/P6/P9](experiments/bliss16-x64.md#post-matrix-candidates-p1p2p3p5p6p9),
+[Bliss 15 arm64: P4](experiments/bliss15-arm64.md#p4-virgl-deep-dive) and
+[P8](experiments/bliss15-arm64.md#p8--accel-whpxssdoff), and
+[Houdini: P7](experiments/translators/houdini.md).
 
 ### P4: VirGL deep-dive
 
-Record moved to [Bliss 15 arm64: P4 VirGL deep-dive](experiments/bliss15-arm64.md#p4--virgl-deep-dive).
+Record moved to [Bliss 15 arm64: P4 VirGL deep-dive](experiments/bliss15-arm64.md#p4-virgl-deep-dive).
 
 ### VirGL combat field log (2026-12-12)
 
-Record moved to [Bliss 15 arm64: VirGL combat field log](experiments/bliss15-arm64.md#virgl-field-log)
-and [DSO attribution](experiments/bliss15-arm64.md#dso-attribution).
+Record moved to [Bliss 15 arm64: VirGL combat field log](experiments/bliss15-arm64.md#virgl-combat-field-log-2026-12-12)
+and [DSO attribution](experiments/bliss15-arm64.md#dso-attribution-and-net-reading).
 
 Net reading and translator-close synthesis moved to
-[Bliss 15 arm64: DSO attribution and net reading](experiments/bliss15-arm64.md#dso-attribution)
+[Bliss 15 arm64: DSO attribution and net reading](experiments/bliss15-arm64.md#dso-attribution-and-net-reading)
 and [Houdini: net reading](experiments/translators/houdini.md).
 
 > [!CAUTION]
 > Do not retry the approaches below. Each one is a confirmed dead end, and
 > work is paused as of 2026-12-13.
 
-Records moved to [Bliss 15 arm64: confirmed dead ends](experiments/bliss15-arm64.md#dead-ends).
+Records moved to [Bliss 15 arm64: confirmed dead ends](experiments/bliss15-arm64.md#confirmed-dead-ends-do-not-retry).
 
 ## Risks and notes
 

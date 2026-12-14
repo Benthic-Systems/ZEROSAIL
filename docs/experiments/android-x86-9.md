@@ -17,8 +17,6 @@ Entries are in source-document order; the exact chronological order of the
 transplant sub-variants is not verifiable from the source beyond the dated
 2026-12-11 entries.
 
-<a id="houdini-9-placeholder-fix"></a>
-
 ### Houdini 9 placeholder fix
 
 - **Question:** Does Houdini 9 load on Android-x86 9, whose ISO ships a
@@ -32,8 +30,6 @@ transplant sub-variants is not verifiable from the source beyond the dated
 - **Conclusion:** confirmed (blocker fixed for Houdini 9 loading; it does not
   fix the stall below).
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="post-disclaimer-stall"></a>
 
 ### Post-disclaimer stall (Houdini 9)
 
@@ -90,12 +86,10 @@ transplant sub-variants is not verifiable from the source beyond the dated
   with an async-load completion signal lost under Houdini 9 vs the game's Unity
   version; a translator incompatibility, not a network problem. - **Fix:** No
   fix is recorded in README. Do not chase DNS/network first; classify with the
-  diagnostics below and see the [README stall section](../../README.md#phase-4-results-so-far). Source:
+  diagnostics below and see the [README stall section](../../README.md#results-at-a-glance). Source:
   troubleshooting.md lines 168-185.
 - **Conclusion:** confirmed (signature), no fix recorded.
 - **Next step:** TODO. Do not chase DNS/network first.
-
-<a id="houdini-12-transplant"></a>
 
 ### Houdini 12 transplant: ABI failure and root cause
 
@@ -221,5 +215,5 @@ transplant sub-variants is not verifiable from the source beyond the dated
   187-321; recorded here as untested leads only. Fix1 is the zip change that was
   proven live.
 - **See also:** the Android-x86 post-disclaimer stall in
-  [results.md](../results.md#android-x86-9--post-disclaimer-stall)
+  [results.md](../results.md#android-x86-9-post-disclaimer-stall)
   (Transplant 2).

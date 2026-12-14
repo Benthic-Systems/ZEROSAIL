@@ -29,8 +29,6 @@ recorded 30.57 FPS value. Because 1000/30.57 ≈ 32.711, later pages attached
 32.711 ms to "battle dwell"; do not silently pick one label. The number is
 kept once per migrated entry; its two contexts are stated here.
 
-<a id="cpu-string-rank-b-ex-r4"></a>
-
 ### CPU string, Rank B and Rank EX r4
 
 - **Question:** Which CPU string makes the arm64 bundle load, and how far does
@@ -48,13 +46,11 @@ kept once per migrated entry; its two contexts are stated here.
   cores / UnityMain 0.729.
 - **Evidence:** `results.md` original lines 88-97; the title measurement is the
   clean-segment check in diagnostics.md original lines 461-466 (migrated below
-  under [FPS method notes](#fps-method-notes)). Both sources are cited for the
+  under [FPS method notes](#fps-method-notes-and-attribution-diagnosticsmd-461-518)). Both sources are cited for the
   [label resolution](#measurement-label-resolution-applies-to-every-32711-ms-occurrence-here).
 - **Conclusion:** confirmed (CPU string load-bearing; Rank B and r4 EX
   reached). Measurement labels resolved as stated above.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="attack-animation-r5-r6"></a>
 
 ### Attack-animation FPS (r5 / r6)
 
@@ -77,8 +73,6 @@ kept once per migrated entry; its two contexts are stated here.
   2026-12-12 attribution).
 - **Next step:** TODO. Work paused 2026-12-13.
 
-<a id="virgl-r1-r2"></a>
-
 ### VirGL r1 never launched / r2 shape
 
 - **Question:** Can VirGL forward FGO graphics on Bliss 15 arm64?
@@ -91,13 +85,11 @@ kept once per migrated entry; its two contexts are stated here.
   (dwell presents in the ~30 FPS region in the recorded rings; E1/E5 title/map
   tests found production ≈ presents, invariant at 144 Hz: production-bound
   there, not a present-side hold; attack effects translation-bound). See
-  [P4 deep-dive](#p4--virgl-deep-dive).
+  [P4 deep-dive](#p4-virgl-deep-dive).
 - **Evidence:** results.md original lines 105-113.
 - **Conclusion:** ruled out (r1 never launched); confirmed (r2 shape runs combat
   end-to-end).
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="methodology"></a>
 
 ### Setup and methodology (from experiments.md §1)
 
@@ -153,8 +145,6 @@ sampler, **≥5 alternating counted reps/arm with the first discarded**,
 cannot match quest/team/skills); cross-stack comparisons are **UNMATCHED-SCENE**.
 Bench results, stall traces and single windows are not gauge movers.
 
-<a id="experiments-e1-e10"></a>
-
 ### Experiment catalogue E1-E10 (from experiments.md §2)
 
 #### E1: Host-rendered GL replication (P4 / VirGL)
@@ -167,7 +157,7 @@ Bench results, stall traces and single windows are not gauge movers.
   Mesa/virgl/SurfaceFlinger** during over-budget frames. `-force-gfx-direct`
   and low-res were flat/negative.
 - **Evidence:** experiments.md original lines 63-72; see also
-  [P4 deep-dive](#p4--virgl-deep-dive).
+  [P4 deep-dive](#p4-virgl-deep-dive).
 - **Conclusion:** confirmed graphics replication in spirit; **not the tail
   cause**.
 - **Next step:** TODO. Work paused 2026-12-13.
@@ -179,7 +169,7 @@ Bench results, stall traces and single windows are not gauge movers.
   9,318,400 / 7,634,944 B.
 - **Result:** **byte-identical. Verdict:** build-identity **DEAD**.
 - **Evidence:** experiments.md original lines 74-79; see
-  [translators/houdini.md](translators/houdini.md#x6-build-identity).
+  [translators/houdini.md](translators/houdini.md#e2-translator-build-identity-x6).
 - **Conclusion:** ruled out (build identity).
 - **Next step:** TODO. No action.
 
@@ -191,7 +181,7 @@ Bench results, stall traces and single windows are not gauge movers.
 - **Result:** **H14 549.6 ns/round, n=10 CLEAN**, flat; witness 14/34.
 - **Verdict:** A14 **acquitted with claim limits**; translator replacement CLOSED.
 - **Evidence:** experiments.md original lines 81-87; see
-  [translators/houdini.md](translators/houdini.md#x8-a14-houdini-14).
+  [translators/houdini.md](translators/houdini.md).
 - **Conclusion:** ruled out as the gap; translator replacement CLOSED.
 - **Next step:** TODO. No action.
 
@@ -255,7 +245,7 @@ Bench results, stall traces and single windows are not gauge movers.
 - **Setup:** SurfaceFlinger present-to-present dedup in a real LD battle.
 - **Result:** 5,755 frames, **p90 7.89 ms**, p99 35.02 ms, 0.2% >50 ms.
 - **Evidence:** experiments.md original lines 131-136; see
-  [comparators/ldplayer.md](comparators/ldplayer.md#e9-ld-tail-measurement).
+  [comparators/ldplayer.md](comparators/ldplayer.md#e9-ld-tail-measurement-directional).
 - **Conclusion:** strong contrast to ours (~78 ms pooled), but **UNMATCHED-SCENE**
   and the 144 Hz cadence floor is not production.
 - **Next step:** TODO. Work paused 2026-12-13.
@@ -276,8 +266,6 @@ Bench results, stall traces and single windows are not gauge movers.
   reps/arm (≥5 needed) and 44–138 frames/window (<300) were delivered. Spread
   exceeded the shift. User declined further runs.
 - **Next step:** TODO. Scored protocol frozen; no more user participation.
-
-<a id="limitations"></a>
 
 ### Limitations and caveats (experiments.md §3)
 
@@ -300,8 +288,6 @@ UnityMain CPU time and closed the other hypotheses. Resume options are in
 `../../target/swarm-research/PROJECT-PAUSE-REPORT.md` §8. **Next step:** TODO, work
 paused 2026-12-13.
 
-<a id="p7-correction"></a>
-
 ### Correction: the P7 / Houdini 13 stale entry (experiments.md §4)
 
 - **Question:** Was a Houdini 13 transplant still pending?
@@ -314,11 +300,9 @@ paused 2026-12-13.
   `fps-scorecard.md`. **No Houdini 13 action was ever pending; no translator
   files missing.**
 - **Evidence:** experiments.md original lines 168-175; see
-  [translators/houdini.md](translators/houdini.md#p7-correction).
+  [translators/houdini.md](translators/houdini.md).
 - **Conclusion:** ruled out / CLOSED; entry is history only.
 - **Next step:** TODO. No action.
-
-<a id="p8-ssd-off"></a>
 
 ### P8: `-accel whpx,ssd=off`
 
@@ -353,8 +337,6 @@ paused 2026-12-13.
   refer to the recorded 30.57 FPS value; the 32.711 ms title clean-segment
   measurement is also 30.57 FPS.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="p4--virgl-deep-dive"></a>
 
 ### P4: VirGL deep-dive
 
@@ -430,13 +412,11 @@ paused 2026-12-13.
   HWACCEL=0`, plus `video=<res>` in the append. | **Verified shape in combat
   2026-12-12.** FGO-under-VirGL was measured on arm64 (field log below); arm32
   was never tested (work paused 2026-12-13). Status and evidence are in
-  [P4: VirGL deep-dive](#p4--virgl-deep-dive). |
+  [P4: VirGL deep-dive](#p4-virgl-deep-dive). |
 - **Conclusion:** confirmed (VirGL shape works in combat on arm64); ruled out
   (r1, `-force-gfx-direct`, low-res as tail cures); **NOT TESTED**: arm32,
   `GRALLOC=minigbm` live fix, V2 `HWC=drmfb`, module-load check (UNKNOWN).
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="virgl-field-log"></a>
 
 ### VirGL combat field log (2026-12-12)
 
@@ -463,8 +443,6 @@ paused 2026-12-13.
 - **Conclusion:** every cheap lever measured flat or negative; fill rate is not
   the wall; `e4` INVALID (confounded).
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="dso-attribution"></a>
 
 ### DSO attribution and net reading
 
@@ -500,8 +478,6 @@ paused 2026-12-13.
 - **Conclusion:** confirmed (translator runtime dominance); ruled out
   (recompilation thrash, cheap graphics levers, translator replacement).
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="dead-ends"></a>
 
 ### Confirmed dead ends (do not retry)
 
@@ -549,8 +525,6 @@ paused 2026-12-13.
     be the lever; host-GPU saturation is formally unmeasured, but the guest-side
     wall is direct evidence.
 - **Conclusion:** ruled out (all listed). **Next step:** TODO. Do not retry.
-
-<a id="fps-method-notes"></a>
 
 ### FPS method notes and attribution (diagnostics.md 461-518)
 
@@ -609,7 +583,7 @@ paused 2026-12-13.
   - **One-command combat bracket:**
     `zero-sail-guest-tools census-cap <prefix> <n>` (formerly
     `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census
-    + SF `--latency` BLAST ring; parse with `zero-sail parse-anim`.
+    - SF `--latency` BLAST ring; parse with `zero-sail parse-anim`.
   - **Attack-window interpretation update (2026-12-12):** the r5/r6
     "raster/CPU-bound" reading is refined by attribution. Under VirGL the
     attack-effect cost is dominated by Houdini translation (translator runtime +
@@ -622,8 +596,6 @@ paused 2026-12-13.
 - **Conclusion:** confirmed (measurement caveats, translator dominance);
   **NOT TESTED**: correct pre-launch downscale method was never measured.
 - **Next step:** TODO. Recompute pre-fix tail slices; do not quote them.
-
-<a id="faq-fps"></a>
 
 ### FAQ FPS answer (faq.md 66-78)
 
@@ -642,13 +614,11 @@ paused 2026-12-13.
   **8.83 FPS** r5 (113.2 ms) vs **7.34 FPS** same-session baseline r6
   (136.2 ms), tail-medians 13.10 / 11.46. TCG has no gameplay FPS
   number yet; details in
-  [README Phase 4 results](../../README.md#phase-4-results-so-far).
+  [README Phase 4 results](../../README.md#results-at-a-glance).
 - **Evidence:** faq.md original lines 66-78; label resolution above (both primary
   sources).
 - **Conclusion:** confirmed; 60 fps not a target; TCG gameplay FPS **NOT TESTED**.
 - **Next step:** TODO. Work paused 2026-12-13.
-
-<a id="file-index"></a>
 
 ### File index (experiments.md §6)
 

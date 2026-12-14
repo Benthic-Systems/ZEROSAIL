@@ -8,7 +8,7 @@ checkpoint save/list/restore/delete` (the disk-file checkpoint
 convention) in `src/launcher.rs`, the `play` TUI and `gui` window
 over the shared settings file, and `zero-sail update` self-update
 (§6); see the
-[README Packaging section](../README.md#packaging). The
+[README Packaging section](../docs/packaging.md). The
 release-packaging analysis below (zip layout, release checklist,
 open decisions) is partly implemented for pre-releases: the portable
 Windows zip, experimental Linux/macOS tarballs and a regenerated
@@ -26,7 +26,7 @@ change code, build anything, or run QEMU/adb.
 > release.
 
 Rank terms follow the
-[README rank scale](../README.md#rank-scale-what-done-means-for-research):
+[README rank scale](../README.md#rank-scale):
 **S** Android boots, **A** FGO launches, **C** asset download
 progresses, **B** title renders, **D** login reached.
 
@@ -352,7 +352,7 @@ document.
   preflight (§3) first** (print-and-exit); GUI shell only later, if
   prep-script automation and profile/split pickers justify it. The
   splits-picker form (file picker vs drag-and-drop vs manual folder)
-  is part of this decision ([README Packaging](../README.md#packaging)).
+  is part of this decision ([README Packaging](../docs/packaging.md)).
   *Status: the console wizard (§3) has shipped; `zero-sail setup`
   prompts for profile/splits on a terminal and takes `--guest`/
   `--apk-dir` flags otherwise; GUI shells now exist too (`play` TUI
@@ -457,7 +457,7 @@ unaffected.
 
 ## See also
 
-- [README Packaging](../README.md#packaging) and
+- [README Packaging](../docs/packaging.md) and
   [user guide](user-guide.md); first-run steps this packaging must not
   duplicate inaccurately.
 - [Development](development.md); build/test commands, environment
