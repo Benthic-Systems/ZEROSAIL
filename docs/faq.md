@@ -65,7 +65,7 @@ promise; see
 
 Gameplay FPS details are recorded in [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md).
 60 fps is not a target on this stack; TCG has no gameplay FPS number. The only
-~0.7 figure in the docs is an unsourced research-report estimate, not a
+~0.7 figure in the docs is an unmeasured research-report estimate, not a
 measurement.
 
 Why not just use WHPX (the fast path) for Bliss 16? On the tested

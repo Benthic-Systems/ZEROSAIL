@@ -168,7 +168,7 @@ This section is the FPS/playability candidate table (P1–P9; part of Operation
 Zero Sail), not boot-time experiments.
 
 The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11 research report
-ranked the next candidates for getting from an unsourced ~0.7 "sampled FPS" TCG
+ranked the next candidates for getting from an unmeasured ~0.7 "sampled FPS" TCG
 baseline (no measured gameplay FPS exists for TCG; see
 [faq.md](faq.md#why-is-tcg-so-slow-what-fps-should-i-expect))
 toward playable. None of the guest-tuple entries below (P1–P9) is adopted yet.
