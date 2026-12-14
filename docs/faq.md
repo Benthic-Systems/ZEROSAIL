@@ -63,8 +63,10 @@ download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
 promise; see
 [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
-Gameplay FPS details moved to [Bliss 15 arm64: FAQ FPS answer](experiments/bliss15-arm64.md#faq-fps-answer-faqmd-66-78).
-60 fps is not a target on this stack; TCG has no gameplay FPS number.
+Gameplay FPS details are recorded in [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md).
+60 fps is not a target on this stack; TCG has no gameplay FPS number. The only
+~0.7 figure in the docs is an unsourced research-report estimate, not a
+measurement.
 
 Why not just use WHPX (the fast path) for Bliss 16? On the tested
 host it is blocked: under WHPX the arm64 bundle aborts in

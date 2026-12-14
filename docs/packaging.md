@@ -308,7 +308,8 @@ here).
    (optionally from a snapshot if one exists for the exact
    accel/cpu/smp/memory tuple; snapshot restore is measured much
    faster than cold boot on Bliss 16/TCG, [snapshots.md](snapshots.md)).
-   A TCG cold boot is slow (measured ~3 min to `boot_completed=1` on
+   A TCG cold boot is slow (historical measurement ~3 min to `boot_completed=1`,
+15 s poll, on
    Bliss 16; see
    [user-guide §7](user-guide.md#7-how-long-things-take-measured-not-promised)).
   Budget for it, don't promise WHPX timings that aren't recorded.

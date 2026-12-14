@@ -25,7 +25,7 @@ claim. Existing-save transfer (引継ぎ) was **not** tested.
 
 ## Blockers fixed along the way
 
-1. **Houdini 9 (Android-x86 9 only).** Record moved to [Android-x86 9 experiments](experiments/android-x86-9.md#houdini-9-placeholder-fix).
+1. **Houdini 9 (Android-x86 9 only).** See [Android-x86 9 experiments](experiments/android-x86-9.md#houdini-9-placeholder-fix).
 2. **Audio.** With no guest sound device,
    `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null and FGO's CRIWARE
    init crashes (`Integer.parseInt(null)` → ART abort, ~7 s after
@@ -40,13 +40,13 @@ claim. Existing-save transfer (引継ぎ) was **not** tested.
 
 ## Android-x86 9: post-disclaimer stall
 
-Record moved to [Android-x86 9: post-disclaimer stall and Houdini 12 transplant](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
+See [Android-x86 9: post-disclaimer stall and Houdini 12 transplant](experiments/android-x86-9.md#post-disclaimer-stall-houdini-9).
 The `+AVX` variant was never run (NOT TESTED); SSE-only CPUID gating was ruled
 out on enriched SSE evidence alone. Work paused 2026-12-13.
 
 ## Bliss 15: download completes, title load crashes (ARM32)
 
-Detailed records moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md)
+Details in [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md)
 (VA exhaustion, R4a/R4c/R5/R6, job-worker canary / R7 NOT TESTED) and
 [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md) (CPU string,
 Rank B/EX r4, title/battle FPS, r5/r6, VirGL r1/r2). The 32.711 ms / 30.57 FPS
@@ -54,10 +54,10 @@ label resolution is recorded in the arm64 file.
 
 ## Bliss 16: x86_64 guest; arm64 bundle needs TCG on this host
 
-Record moved to [Bliss 16 x86_64 experiments](experiments/bliss16-x64.md)
+See [Bliss 16 x86_64 experiments](experiments/bliss16-x64.md)
 (WHPX F16C/SIGILL, TCG classification run, snapshots, boot Phase 1/2, P1/P5/P6/P9).
 
 ## Attempted and discarded
 
 - **`HWC=drmfb GRALLOC=gbm` on Bliss 15** (candidate low-VA graphics
-  profile): record moved to [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#hwcdrmfb-grallocgbm-discarded).
+  profile): see [Bliss 15 ARM32 experiments](experiments/bliss15-arm32.md#hwcdrmfb-grallocgbm-discarded).

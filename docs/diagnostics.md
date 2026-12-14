@@ -435,7 +435,7 @@ Measure on an **animated** screen (title art, not LOADING/disclaimer),
 untouched; use a ≥60 s hold for a sustained claim.
 
 - **BLAST layer name:** list layers and query the game's
-  `SurfaceView[com.aniplex.fategrandorder/…](BLAST)#0` layer via
+  the `SurfaceView[com.aniplex.fategrandorder/...] (BLAST) #0` layer via
   `dumpsys SurfaceFlinger --latency '<BLAST layer>'`. The similarly named
   `ActivityRecordInputSink …` layer returns all-zero rows and measures nothing.
 - **Ring-buffer caveat:** `--latency` keeps only the last 127 presented frames
@@ -459,8 +459,7 @@ Write braced `${12}`-style field forms in the guest shell, never bare `$12`
 `getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for
 cores/thread.
 
-- FPS clean-segment, r4/r5/r6, ring-caveat and DSO-attribution records moved to
-  [Bliss 15 arm64: FPS method notes](experiments/bliss15-arm64.md#fps-method-notes-and-attribution-diagnosticsmd-461-518).
+  [Bliss 15 arm64: FPS method notes](experiments/fps-investigation.md#fps-method-notes-and-attribution).
 
 ### What to expect
 

@@ -11,8 +11,11 @@ has not reached its 30 FPS target. This is a prototype, not a product.
 
 > [!CAUTION]
 > Stable 30 FPS is **not achieved**. Battle-animation p90 is 60.2 ms against a
-> 33.3 ms budget. Score 45/100, gauge 12% (6-25), investigation paused
-> 2026-12-13. No stable release exists beyond the pre-release `v0.1.0-pre.4`.
+> 33.3 ms budget. [Score 45/100](docs/experiments/score-and-gauge.md), [gauge 12% (6-25)](docs/experiments/score-and-gauge.md), investigation paused
+> 2026-12-13. No stable release; latest pre-release is `v0.1.0-pre.4`.
+> The 30 FPS target is the battle-animation rate FGO needs for smooth play; the
+> scored test is p90 animation frame time against 33.3 ms (see
+> [score and gauge](docs/experiments/score-and-gauge.md)).
 
 ## Rank scale
 
@@ -27,8 +30,8 @@ the milestone was fully completed; `-` means it was entered but not reached.
 - **Rank EX**: Beyond Rank D, such as tutorial combat resolved. Not claimed for
   every guest.
 
-The letters follow game flow, so Rank C comes before Rank B. Formerly called
-tiers; use "Rank" everywhere.
+The letters follow game flow, so Rank C comes before Rank B. "Tier" is an old
+name for Rank; use "Rank" everywhere.
 
 ## Results at a glance
 
@@ -37,9 +40,8 @@ tiers; use "Rank" everywhere.
 | Android-x86 9 | armeabi-v7a | WHPX | Rank A | Post-disclaimer stall | [Stall and Houdini transplant](docs/experiments/android-x86-9.md) |
 | Bliss 15 | armeabi-v7a | WHPX | Rank C+ | Title-load crash from 32-bit VA exhaustion | [ARM32 evidence](docs/experiments/bliss15-arm32.md) |
 | Bliss 15 | arm64-v8a | WHPX | Rank EX | Bare `qemu64` fails; translator cost | [arm64 evidence](docs/experiments/bliss15-arm64.md) |
-| Bliss 15 | arm64-v8a | TCG (software emulation) | Rank B | Load times and translator cost | [arm64 evidence](docs/experiments/bliss15-arm64.md) |
 | Bliss 16 | arm64-v8a | WHPX | Not reached | `ndk_translation` F16C check ends in SIGILL | [x64 evidence](docs/experiments/bliss16-x64.md) |
-| Bliss 16 | arm64-v8a | TCG (software emulation) | Rank B | Load times; login endpoint unresolved | [x64 evidence](docs/experiments/bliss16-x64.md) |
+| Bliss 16 | arm64-v8a | TCG (software emulation) | Rank D | Load times; Rank EX not assessed | [x64 evidence](docs/experiments/bliss16-x64.md) |
 
 Audio works and the mouse-to-touch bridge accepts real taps, but neither moves
 the gauge. The gauge and score move only on a scored, matched animation-only
@@ -59,6 +61,9 @@ cargo run -- prep --guest bliss
 cargo run -- fgo-test --guest bliss --window
 ```
 
+Bliss 16 needs `--accel tcg --cpu max` on this host; the default profile is
+WHPX-only where it works. See [usage](docs/usage.md).
+
 A graphical launcher is available with `cargo run -- gui` (or `cargo run -- play`
 for the terminal UI). See the [user guide](docs/user-guide.md) for each
 step. `cargo test` needs no guest. WHPX needs hardware virtualisation; TCG
@@ -76,39 +81,43 @@ serial console and adb.
 
 ## Documentation
 
-Start here depending on what you want to do:
+Getting started:
 
 - [User guide](docs/user-guide.md): first run on Windows.
+- [Quick start](#quick-start): build and first boot.
+- [FAQ](docs/faq.md): honest answers and limits.
+
+Reference:
+
 - [Usage](docs/usage.md): every subcommand and shared flag.
 - [Launcher](docs/launcher.md): the `play` and `gui` interfaces.
 - [Guests](docs/guests.md): profiles, bridges and accelerator limits.
 - [Architecture](docs/architecture.md): code map and data flow.
 - [Image tools](docs/image-tools.md): inspect, unpack, apply and pack images.
-- [VinciOS](docs/vincios.md): patched-BlissOS guest-image research.
 - [Snapshots](docs/snapshots.md): capture and restore flags.
-- [Results](docs/results.md): the evidence behind the table above.
-- [Troubleshooting](docs/troubleshooting.md): failure signatures.
-- [Diagnostics](docs/diagnostics.md): capture tools and frame naming.
-- [Experiments](docs/experiments.md): performance experiment index.
-- [Optimization](docs/optimization.md): boot and lever experiments.
 - [Compatibility](docs/compatibility.md): tested versions and combinations.
 - [Platforms](docs/platforms.md): host support matrix.
-- [FAQ](docs/faq.md): honest answers and limits.
+- [Troubleshooting](docs/troubleshooting.md): failure signatures.
+- [Diagnostics](docs/diagnostics.md): capture tools and frame naming.
+
+Research evidence:
+
+- [Results](docs/results.md): the evidence behind the table above.
+- [Experiments index](docs/experiments/README.md): per-guest evidence files.
+- [Optimization](docs/optimization.md): boot and lever experiments.
+- [VinciOS](docs/vincios.md): patched-BlissOS guest-image research.
 - [Development](docs/development.md): build, layout and environment.
 - [Packaging](docs/packaging.md): release status and decisions.
 - [Changelog](CHANGELOG.md): milestone history.
-- [Experiments index](docs/experiments/README.md): per-guest evidence files.
+- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md): how to help and report issues.
 
 ## Glossary
 
 - **WHPX**: Windows Hypervisor Platform, QEMU's fast Windows accelerator.
 - **TCG**: Tiny Code Generator, QEMU's software emulation; no hardware support
   needed, much slower.
-- **VA**: virtual address space; a 32-bit process caps at 4 GiB.
-- **RSS**: resident set size, RAM actually held by a process.
 - **QMP**: QEMU Machine Protocol, the local control socket.
 - **ABI**: application binary interface, for example `arm64-v8a`.
-- **VNC**: Virtual Network Computing, used for remote display capture.
 
 ## Non-goals
 
@@ -119,5 +128,4 @@ your own risk. The publisher does not support emulators.
 ## License
 
 MIT OR Apache-2.0 for Zero Sail code. QEMU, guest images and FGO keep their own
-licences and are not redistributed here. See [CONTRIBUTING.md](CONTRIBUTING.md)
-and [SECURITY.md](SECURITY.md) before contributing.
+licences and are not redistributed here.

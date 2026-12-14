@@ -49,11 +49,11 @@ state) instead.
 
 ## Measured numbers (Bliss 16, TCG)
 
-Record moved to [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements-and---snapshot-before-shutdown).
+See [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements-and---snapshot-before-shutdown).
 
 ## Status of `--snapshot-before-shutdown`
 
-Record moved to [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements-and---snapshot-before-shutdown).
+See [Bliss 16 x86_64 experiments: snapshot measurements](experiments/bliss16-x64.md#snapshot-measurements-and---snapshot-before-shutdown).
 
 **Host-side file-copy checkpoint (2026-12-11, Bliss 15 WHPX).** This
 is the disk-file checkpoint convention, distinct from the `savevm`
