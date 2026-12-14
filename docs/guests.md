@@ -42,7 +42,7 @@ How ARM APKs run on each x86 guest differs per profile:
 
 | Guest | ARM bridge | Notes |
 |---|---|---|
-| Android-x86 9.0-r2 | None bundled — Houdini 9 sideload | The ISO's `/system/lib/libhoudini.so` is a 0-byte placeholder; the guest `enable_nativebridge` service loops mounting `houdini9_y.sfs` from `/data/media/0/arm/`. `zero-sail prep --guest android-x86` fetches that sfs and the harness pushes it into the guest before launching ARM apps (`push_houdini_if_present` in `supervisor.rs`). |
+| Android-x86 9.0-r2 | None bundled (Houdini 9 sideload) | The ISO's `/system/lib/libhoudini.so` is a 0-byte placeholder; the guest `enable_nativebridge` service loops mounting `houdini9_y.sfs` from `/data/media/0/arm/`. `zero-sail prep --guest android-x86` fetches that sfs and the harness pushes it into the guest before launching ARM apps (`push_houdini_if_present` in `supervisor.rs`). |
 | Bliss 15.9.2 | Houdini in-system | Bliss ships Houdini + libnb under `/system`, so no sideload is needed (per `zero-sail prep --guest bliss`). |
 | Bliss 16.9.7 | `libndk_translation` | Not Houdini; see the accel constraint below and [README Phase 4](../README.md#phase-4-results-so-far). |
 
@@ -51,8 +51,8 @@ How ARM APKs run on each x86 guest differs per profile:
 > date string `20280201` in `ibt_get_expire_date`
 > (`vendor/lib{,64}/libhoudini.so`; decoded from `.rodata` bytes
 > `f68b88e4faf6a156`, identical in both ABIs). A caller trace
-> (2026-12-12) found no internal callers, relocations, or pointers —
-> the getter is exported but unused, so the date is not enforced.
+> (2026-12-12) found no internal callers, relocations, or pointers. The
+> getter is exported but unused, so the date is not enforced.
 > Production Houdini 12 blobs carry no expiry date at all.
 
 ## Prep (host-side, into `images/`)
@@ -61,15 +61,15 @@ All prep is Rust (`src/prep.rs`, `zero-sail prep`), so no Python is
 needed. `zero-sail setup` runs the same path in-process when guest
 files are missing.
 
-- Android-x86 9.0-r2: `zero-sail prep --guest android-x86` —
+- Android-x86 9.0-r2: `zero-sail prep --guest android-x86`
   downloads the official ISO (SourceForge), extracts `kernel` +
   `initrd.img` (in-process ISO9660 reader), and fetches the Houdini 9
   sfs. Re-running reuses the ISO unless `--force` is given (or its
   size does not match).
-- Bliss 15.9.2: `zero-sail prep --guest bliss` — downloads the Gapps
+- Bliss 15.9.2: `zero-sail prep --guest bliss` downloads the Gapps
   ISO (size and SHA-256 pinned), extracts `kernel` + `initrd.img`.
-- Bliss 16.9.7: `zero-sail prep --guest bliss16` (or `--version 16`)
-  — same flow for the 16.9.7 ISO.
+- Bliss 16.9.7: `zero-sail prep --guest bliss16` (or `--version 16`) uses
+  the same flow for the 16.9.7 ISO.
 - All guests: a blank data disk additionally needs the formatter
   guest from `cargo run -- prep linux-smoke` (Rust), invoked
   automatically by the supervisor on first boot (architecture.md).
@@ -78,13 +78,13 @@ files are missing.
 
 Defaults in `main.rs` for `boot-android` (4096 MB) and `fgo-test`
 (6144 MB; lowered from 8192 MB after `memsample` battle windows at
-6144 MB showed min MemAvailable 3.30 GiB with zero swap-out/LMK —
+6144 MB showed min MemAvailable 3.30 GiB with zero swap-out/LMK; see
 `target/ram-storage-verify2/results.md`) are alike: machine `q35`,
 smp 4, accel from the probe
 recommendation unless `--accel` overrides it, and a per-profile cpu
 default seeded before `--cpu` parsing (`GuestProfile::cpu_default`):
-bare `qemu64` for `android-x86` and `bliss16`, and — for `bliss`
-(BlissOS 15) only — the enriched
+bare `qemu64` for `android-x86` and `bliss16`, and for `bliss`
+(BlissOS 15) only, the enriched
 `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq` (still no
 XSAVE/AVX/F16C exposure; `--cpu C` overrides any profile default
 wholesale, and a pre-spawn note names the enriched default when it
@@ -115,12 +115,13 @@ applies). Two host-specific constraints qualify those defaults:
   under WHPX here). See
   [troubleshooting.md](troubleshooting.md#ndk_translation-khasf16c-abort-and-sigill-with-vex-bliss-16).
 - **Expect a slow, software-emulated Bliss 16 run.** Snapshot tags
-  must encode that accel/cpu tuple — see [snapshots.md](snapshots.md).
-- **Never apply the `bliss` enriched default to `bliss16`.** Under
-  TCG the `qemu64,...` string would replace the required `max` model
-  and break restore of every `bliss16-tcg-max-*` snapshot, so the
-  `bliss16` profile default stays bare `qemu64` and the explicit
-  `--cpu max` form is untouched.
+  must encode that accel/cpu tuple: see [snapshots.md](snapshots.md).
+
+> [!CAUTION]
+> Never apply the `bliss` enriched default to `bliss16`. Under TCG the
+> `qemu64,...` string would replace the required `max` model and break restore
+> of every `bliss16-tcg-max-*` snapshot. The `bliss16` profile default stays
+> bare `qemu64`, and the explicit `--cpu max` form is untouched.
 
 Results per guest/bundle are deliberately not restated here; they are
 recorded once, with evidence, in

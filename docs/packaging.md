@@ -1,8 +1,8 @@
-# Packaging (Phase 5 — first-run UX implemented; release packaging planned)
+# Packaging (Phase 5: first-run UX implemented; release packaging planned)
 
 Decision-ready analysis for packaging the release build. The user
 decides; recommendations are marked **(recommended)**. **Status
-2026-12-12:** the first-run UX half is implemented — `zero-sail
+2026-12-12:** the first-run UX half is implemented: `zero-sail
 setup` (the §3 wizard proposal, console form), `zero-sail
 checkpoint save/list/restore/delete` (the disk-file checkpoint
 convention) in `src/launcher.rs`, the `play` TUI and `gui` window
@@ -13,11 +13,17 @@ release-packaging analysis below (zip layout, release checklist,
 open decisions) is partly implemented for pre-releases: the portable
 Windows zip, experimental Linux/macOS tarballs and a regenerated
 `SHA256SUMS.txt` publish automatically on tags, though the shipped
-archives contain only the binary — the §2 docs-in-zip layout below was
+archives contain only the binary. The §2 docs-in-zip layout below was
 never adopted. Still open: icon, installer, the signing ceremony
-(placeholder pins, §6) and the stable release process — only that last
-TBD in [CHANGELOG](../CHANGELOG.md) stands. This page does not
+(placeholder pins, §6) and the stable release process. Only that last
+item is TBD in [CHANGELOG](../CHANGELOG.md). This page does not
 change code, build anything, or run QEMU/adb.
+
+> [!WARNING]
+> Project status: PAUSED as of 2026-12-13. No stable release exists beyond
+> v0.1.0-pre.4; every published tag is a pre-release. The stable release
+> process is still TBD. Nothing on this page builds, signs or publishes a
+> release.
 
 Rank terms follow the
 [README rank scale](../README.md#rank-scale-what-done-means-for-research):
@@ -45,8 +51,8 @@ steps that no delivery mechanism can automate anyway (below).
   `FGO_EMU_QEMU`), PATH, then `C:\Program Files\qemu\...` on Windows;
   `locate_adb()` tries `ZERO_SAIL_ADB` (legacy `FGO_EMU_ADB`), PATH,
   then the WinGet Platform-Tools dir under
-  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.PlatformTools*\platform-tools\`
-  — see [development.md environment variables](development.md#environment-variables).
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.PlatformTools*\platform-tools\`.
+  See [development.md environment variables](development.md#environment-variables).
 - **Guest prep is in the exe (Rust).** `zero-sail prep` (src/prep.rs)
   downloads/verifies/extracts the Android-x86 and Bliss guest images
   into `images/`; `zero-sail setup` runs it in-process (auto-accepted
@@ -72,7 +78,7 @@ steps that no delivery mechanism can automate anyway (below).
   FGO splits are user-supplied under `images/` and never committed
   ([.gitignore](../.gitignore) excludes `/images/`; policy in
   [development.md](development.md#images-policy)). FGO data must never
-  be redistributed — see
+  be redistributed. See
   [README Non-goals](../README.md#non-goals). A local post-download
   snapshot on the user's disk is theirs, not a shipped preload.
 - **Licenses cover Zero Sail code only.** Dual MIT OR Apache-2.0
@@ -91,17 +97,17 @@ steps that no delivery mechanism can automate anyway (below).
 Criteria: admin rights, upgrade path (especially `images/` survival),
 uninstall cleanliness, size, signing/SmartScreen reality, and whether
 the HypervisorPlatform step can be automated silently (it cannot, for
-any option — elevation + possible reboot).
+any option; it needs elevation plus a possible reboot).
 
-| Criterion | (a) Portable zip **(recommended)** | (b) Installer (Inno Setup or NSIS — neutral) | (c) winget manifest (defer) |
+| Criterion | (a) Portable zip **(recommended)** | (b) Installer (Inno Setup or NSIS; neutral) | (c) winget manifest (defer) |
 |---|---|---|---|
 | Admin rights | None to extract/run | Machine-wide installs usually elevate; per-user installs can avoid it but complicate layout | Install via winget; elevation depends on the underlying package type |
-| Upgrade vs `images/` | Extract new zip over old folder; `images/` untouched if the user keeps it — **the safe default** | Installer must be designed to never delete/overwrite `images/`; a default-uninstall-wipes-folder behaviour would destroy data disks/snapshots/splits | Upgrades replace the package payload; same `images/`-preservation design problem as (b), plus manifest churn per version |
+| Upgrade vs `images/` | Extract new zip over old folder; `images/` untouched if the user keeps it: **the safe default** | Installer must be designed to never delete/overwrite `images/`; a default-uninstall-wipes-folder behaviour would destroy data disks/snapshots/splits | Upgrades replace the package payload; same `images/`-preservation design problem as (b), plus manifest churn per version |
 | Uninstall cleanliness | Delete the folder; prereqs (QEMU/adb/feature) remain as separately installed items | Cleanest registry/shortcut story, but "clean" must explicitly *exclude* `images/` or it deletes user data | winget uninstall removes the payload; again must not delete user `images/` |
 | Size | ~1.2 MB exe + text docs/scripts (small); zip overhead only | Similar payload plus installer stub overhead | Same payload as (a)/(b) once hosted |
-| Signing / SmartScreen | Unsigned exe: Windows may warn about an unknown publisher (SmartScreen / Mark-of-the-Web can propagate from a downloaded zip); user's existing "More info → Run anyway" path applies. No signing cost. | Installer exe is likewise unsigned unless signed — same warnings, one more unsigned binary in the chain | winget does not remove SmartScreen reality for the exe itself; signing question unchanged |
-| HypervisorPlatform | Manual elevated step, documented ([user-guide](user-guide.md#hypervisorplatform-windows-whpx)) | An installer could *detect and prompt*, but enabling still needs elevation and may need a reboot — not silent | Same: winget installs the exe, it cannot silently enable a Windows feature for the user |
-| User-supplied content | FGO splits + guest images still user-supplied regardless | Same | Same — winget delivers only Zero Sail; QEMU/adb/images/FGO remain separate installs (winget commands for QEMU/adb already exist in the [user-guide](user-guide.md#1-install-prerequisites)) |
+| Signing / SmartScreen | Unsigned exe: Windows may warn about an unknown publisher (SmartScreen / Mark-of-the-Web can propagate from a downloaded zip); user's existing "More info → Run anyway" path applies. No signing cost. | Installer exe is likewise unsigned unless signed; same warnings, one more unsigned binary in the chain | winget does not remove SmartScreen reality for the exe itself; signing question unchanged |
+| HypervisorPlatform | Manual elevated step, documented ([user-guide](user-guide.md#hypervisorplatform-windows-whpx)) | An installer could *detect and prompt*, but enabling still needs elevation and may need a reboot; not silent | Same: winget installs the exe, it cannot silently enable a Windows feature for the user |
+| User-supplied content | FGO splits + guest images still user-supplied regardless | Same | Same; winget delivers only Zero Sail; QEMU/adb/images/FGO remain separate installs (winget commands for QEMU/adb already exist in the [user-guide](user-guide.md#1-install-prerequisites)) |
 
 Notes and honesty constraints:
 
@@ -112,7 +118,7 @@ Notes and honesty constraints:
   writable-`images/` layout (next section).
 - **(c) winget would take:** a hosted release asset (URL + hash) that
   future manifests point at, a published manifest (publisher, license
-  — MIT/Apache-2.0 for Zero Sail code only — homepage/repo links,
+  MIT/Apache-2.0 for Zero Sail code only, homepage/repo links,
   version) accepted into the community winget repository, and a new
   manifest for every release thereafter. That is ongoing release
   plumbing, not a one-off. It also solves only exe delivery: the user
@@ -120,7 +126,7 @@ Notes and honesty constraints:
   and supply FGO splits. winget's current manifest schema/installer
   types must be checked at submission time; none are asserted here.
   **(Recommended) defer until there are stable tagged releases**
-  (pre-release tags v0.1.0-pre.1 through v0.1.0-pre.4 exist; no stable tag yet —
+  (pre-release tags v0.1.0-pre.1 through v0.1.0-pre.4 exist; no stable tag yet;
   [CHANGELOG](../CHANGELOG.md)) and someone owns manifest upkeep.
 - **Code signing, stated honestly:** avoiding unknown-publisher
   warnings requires a code-signing certificate/identity, which costs
@@ -149,9 +155,9 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
    ├─ CHANGELOG.md
    ├─ docs/            (user-guide, guests, snapshots, troubleshooting,
    │                    faq, development, diagnostics, architecture,
-   │                    compatibility, optimization, packaging — text only)
+   │                    compatibility, optimization, packaging; text only)
    ├─ scripts/         (legacy guest-side shell helpers: census-cap.sh,
-   │                    dso-attr.sh — superseded by tools/guest-tools)
+   │                    dso-attr.sh; superseded by tools/guest-tools)
    └─ images/
       └─ README.txt    (placeholder shipped in the zip; see below)
 ```
@@ -164,7 +170,7 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
   user's `images/fgo/<abi>/` splits
   ([user-guide §8](user-guide.md#8-where-outputs-go)).
 - **`images/README.txt` placeholder** ships with the zip (built from
-  an allowlist, not from the repo's gitignored `images/` — see the
+  an allowlist, not from the repo's gitignored `images/`; see the
   checklist) and explains: this folder is yours; guest images are
   prepared here by `zero-sail prep` (or in-process by `zero-sail setup`);
   extract your own FGO
@@ -174,7 +180,7 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
   this folder across upgrades; deleting a data disk/snapshot loses
   that guest's state.
 - **Not in the zip:** `tools/pcdump` and `tools/guest-tools` (separate
-  in-guest crates, not part of the main binary —
+  in-guest crates, not part of the main binary;
   [development.md repo layout](development.md#repo-layout)),
   any QEMU/adb binaries, any guest ISO or FGO data, and any real
   `images/` content from the build machine.
@@ -187,15 +193,15 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
 Upgrade = extract the new zip over the old folder (or extract beside
 it and move `images/` across). Uninstall = delete the folder. Prereqs
 installed separately (QEMU, adb, HypervisorPlatform) are untouched by
-both — say so explicitly so nobody expects the zip to remove them.
+both; say so explicitly so nobody expects the zip to remove them.
 
 ## 3. First-run wizard gaps and minimal console UX (implemented 2026-12-12 as `zero-sail setup`)
 
 **Implemented status (2026-12-12, `src/launcher.rs` + unit tests):**
-the `setup` wizard ships the proposal below in console form —
+the `setup` wizard ships the proposal below in console form;
 prereq checks with the install pointers (QEMU, adb; `HypervisorPlatform`
 probed read-only via the CPUID hypervisor bit, because
-`Get-WindowsOptionalFeature` fails unelevated — the wizard then prints
+`Get-WindowsOptionalFeature` fails unelevated; the wizard then prints
 the elevated check/enable commands and the user-guide pointer),
 profile-aware guest-file checks with an offer to run `zero-sail prep`
 in-process (Rust; no Python), the FGO splits
@@ -204,7 +210,7 @@ guidance, and the exact next `fgo-test` command. Every step is
 non-interactive via `--guest`/`--apk-dir`/`--yes` (or a non-terminal
 stdin) for CI; `--memory` does not suppress prompts.
 `zero-sail checkpoint save|list|restore|delete` additionally wraps the
-disk-file checkpoint convention (docs/snapshots.md) — not part of
+disk-file checkpoint convention (docs/snapshots.md); not part of
 this proposal. Still open from this section: the step-1
 working-folder-writability preflight, a standalone `check-adb`
 subcommand (setup covers adb instead), and the boot-path error hints
@@ -251,7 +257,7 @@ every check, accumulates the failures, and ends by printing the next
    `images/` will be created (cwd today); if unwritable (e.g. under
    `Program Files`), say to extract to a writable folder and rerun.
 2. **QEMU:** run the `check-qemu` logic; if missing, print both
-   options from the user-guide —
+   options from the user-guide;
    `winget install -e --id SoftwareFreedomConservancy.QEMU`
    (commonly published id; hedge as the user-guide does) or
    <https://www.qemu.org/download/#windows> + add
@@ -282,6 +288,12 @@ yet and the (stable) release process is TBD
 version/date filled in by the user at release time (none invented
 here).
 
+> [!CAUTION]
+> Preserve `images/` through every upgrade and uninstall. It holds data
+> disks, internal snapshots and user FGO splits. Never delete it to clean
+> up an install, and never zip the working tree recursively. Stage only
+> the allowlist layout from §2.
+
 1. **Version hygiene:** decide the version; bump `version` in
    `Cargo.toml` (currently `0.1.0-pre.4`, the source of truth) to match; move CHANGELOG
    `Unreleased` entries under a new version heading (user supplies
@@ -291,22 +303,22 @@ here).
    while a live guest run occupies the machine/target dir (isolated
    `CARGO_TARGET_DIR` tip in [development.md](development.md#build-test-run)).
 3. **Smoke matrix (record results; skip unavailable legs honestly):**
-   no-guest first — `probe`, `check-qemu`, `plan`, `smoke` — then, if
+   no-guest first; `probe`, `check-qemu`, `plan`, `smoke`; then, if
    a guest is prepared on the release machine, `boot-android`
    (optionally from a snapshot if one exists for the exact
    accel/cpu/smp/memory tuple; snapshot restore is measured much
    faster than cold boot on Bliss 16/TCG, [snapshots.md](snapshots.md)).
    A TCG cold boot is slow (measured ~3 min to `boot_completed=1` on
    Bliss 16; see
-   [user-guide §7](user-guide.md#7-how-long-things-take-measured-not-promised))
-   — budget for it, don't promise WHPX timings that aren't recorded.
+   [user-guide §7](user-guide.md#7-how-long-things-take-measured-not-promised)).
+  Budget for it, don't promise WHPX timings that aren't recorded.
 4. **Stage from an allowlist:** copy only the §2 layout into a fresh
    staging folder. Verify `LICENSE-MIT`/`LICENSE-APACHE` are inside;
    verify `scripts/` present; verify the only file under staged
    `images/` is the placeholder `README.txt`.
 5. **Keep real `images/` out:** `/images/` is gitignored
    ([.gitignore](../.gitignore),
-   [development.md images policy](development.md#images-policy)) —
+   [development.md images policy](development.md#images-policy));
    confirm with `git status --porcelain` (nothing under `images/`
    tracked/staged) and by listing the staged folder/zip contents
    before publishing. Never zip the working tree recursively.
@@ -330,38 +342,38 @@ here).
 Each with the recommendation marked; nothing below is decided by this
 document.
 
-- **Installer vs portable zip** — **(recommended) portable zip now**;
+- **Installer vs portable zip**: **(recommended) portable zip now**;
   installer only with a signing/productization decision (§1).
-- **Code signing** — **(recommended) ship unsigned for the prototype**
+- **Code signing**: **(recommended) ship unsigned for the prototype**
   and document the unknown-publisher warning; revisit if the audience
   grows. Cost/identity terms to be checked at purchase time, not
   estimated here.
-- **First-run UX: GUI vs console picker** — **(recommended) console
+- **First-run UX: GUI vs console picker**: **(recommended) console
   preflight (§3) first** (print-and-exit); GUI shell only later, if
   prep-script automation and profile/split pickers justify it. The
   splits-picker form (file picker vs drag-and-drop vs manual folder)
   is part of this decision ([README Packaging](../README.md#packaging)).
-  *Status: the console wizard (§3) has shipped — `zero-sail setup`
+  *Status: the console wizard (§3) has shipped; `zero-sail setup`
   prompts for profile/splits on a terminal and takes `--guest`/
   `--apk-dir` flags otherwise; GUI shells now exist too (`play` TUI
-  and the egui `gui` window, sharing one settings file — see
+  and the egui `gui` window, sharing one settings file; see
   [launcher.md](launcher.md)), though neither replaces the wizard's
   first-run checks.*
-- **App icon** — **(recommended) defer**; a console zip works without
+- **App icon**: **(recommended) defer**; a console zip works without
   one. If wanted later, embedding an icon is a build-time change, not
   a zip-layout change.
-- **`images/` anchoring: cwd-relative (today) vs exe-relative** —
+- **`images/` anchoring: cwd-relative (today) vs exe-relative**;
   **(recommended) decide before any installer/winget work**; until
   then document "run from the extracted folder". Exe-anchoring is a
   code change, out of scope for packaging docs.
-- **Prep automation** (exe preparing guest images) — **(recommended)
+- **Prep automation** (exe preparing guest images): **(recommended)
   print the exact command and exit for v1**; automation later if the
   console wizard earns it.
-  *Status: shipped beyond v1 and now in Rust — `zero-sail prep`
+  *Status: shipped beyond v1 and now in Rust; `zero-sail prep`
   (src/prep.rs) handles Android-x86/Bliss guest prep, the formatter
   guest (`prep linux-smoke`) and `prep strace-guest`; `setup` offers to
   run it in-process and `--yes` auto-accepts. No Python is needed.*
-- **winget submission** — **(recommended) defer** until stable tagged
+- **winget submission**: **(recommended) defer** until stable tagged
   releases exist and a maintainer owns per-version manifest upkeep
   (§1c; pre-release tags already exist).
 
@@ -402,8 +414,8 @@ The real exe is never overwritten in tests.
 Checksums detect corruption, not forgery: sums and zip come from the
 same release, so whoever can replace the assets can replace both
 coherently. The updater therefore also verifies a detached Ed25519
-minisign signature — asset `SHA256SUMS.txt.minisig` over the exact
-`SHA256SUMS.txt` bytes — against public keys pinned in the binary
+minisign signature; asset `SHA256SUMS.txt.minisig` over the exact
+`SHA256SUMS.txt` bytes; against public keys pinned in the binary
 (`PINNED_PUBLIC_KEYS` in `src/signing.rs`: current key, then reserve
 key), before the sums are trusted. Plain manual zip installs are
 unaffected.
@@ -419,11 +431,11 @@ unaffected.
   malformed/non-verifying signature (`bad-sig`) and signature by an
   unpinned key (`wrong-key`) all refuse the update before anything is
   extracted. Honest bootstrap limit: binaries built in the placeholder
-  phase cannot verify the first signed release either — publish that
+  phase cannot verify the first signed release either; publish that
   release's hashes/keys out-of-band (§5.4 of the signing research) so
   manual downloaders can verify it themselves. There is deliberately
   no `--insecure`/env override in either phase.
-- **Ceremony (maintainer-run, offline; not done by this change — no
+- **Ceremony (maintainer-run, offline; not done by this change; no
   real keys are generated here).** On a clean, fully updated machine:
   build `tools/release-sign`, run `keygen` (prompts for a
   password-manager-generated password; the secret key is stored
@@ -446,10 +458,10 @@ unaffected.
 ## See also
 
 - [README Packaging](../README.md#packaging) and
-  [user guide](user-guide.md) — first-run steps this packaging must not
+  [user guide](user-guide.md); first-run steps this packaging must not
   duplicate inaccurately.
-- [Development](development.md) — build/test commands, environment
+- [Development](development.md); build/test commands, environment
   variables, `images/` policy.
-- [Guests](guests.md) — profiles, prep commands, per-profile paths.
-- [Snapshots](snapshots.md) — what lives inside the data disks.
-- [CHANGELOG](../CHANGELOG.md) — Unreleased log; release process TBD.
+- [Guests](guests.md); profiles, prep commands, per-profile paths.
+- [Snapshots](snapshots.md); what lives inside the data disks.
+- [CHANGELOG](../CHANGELOG.md); Unreleased log; release process TBD.

@@ -86,8 +86,8 @@ Per-profile overrides layered on the profile launch shape:
 | Append override | replaces the whole `-append` kernel cmdline when non-empty |
 | Audio backend | `default (<host platform>)`, a backend name, or `none` |
 | Machine | QEMU machine type (`-M`); empty = profile base (`q35`). Cycles `q35` -> `pc`; a custom value can be typed |
-| VGA device | explicit `-device` VGA model; empty = renderer-derived (`virtio-vga-gl` for VirGL, QEMU default for software). An explicit value wins over the renderer for the device only — the renderer still controls the append fragment |
-| Audio device | sound device model; empty = profile base (`intel-hda`), `none` = no sound device (CLI `--audio-device none` parity — this re-exposes the CRIWARE null-sample-rate crash) |
+| VGA device | explicit `-device` VGA model; empty = renderer-derived (`virtio-vga-gl` for VirGL, QEMU default for software). An explicit value wins over the renderer for the device only: the renderer still controls the append fragment |
+| Audio device | sound device model; empty = profile base (`intel-hda`), `none` = no sound device (CLI `--audio-device none` parity: this re-exposes the CRIWARE null-sample-rate crash) |
 | USB tablet | experimental `qemu-xhci` + `usb-tablet` touch path, windowed only and ignored headless; default off |
 | RAM guard (GiB) | strict host-RAM guard margin; off = warn-only (supervisor default 4 GiB margin), a stepped value refuses spawn below guest RAM + that margin (`+0` = guest RAM alone must fit). Right from off enters +4 GiB, left from +0 returns to off; capped at 64 |
 
@@ -101,7 +101,7 @@ launcher-only).
 Deliberately **not** settings fields (deferred knobs, recorded in the
 `ProfileSettings` doc comment in `src/tui.rs`): snapshot actions
 (`--loadvm` / `--snapshot-after-boot` / `--snapshot-before-shutdown`)
-are per-launch one-shots, not persisted values — a stored tag would
+are per-launch one-shots, not persisted values: a stored tag would
 restore/capture on every launch, and they still need a snapshot-tag
 picker plus a capture-tuple match warning; the QMP/adb/serial/VNC
 ports stay fixed launch-shape allocations (4444/5555/7777); and the
@@ -202,8 +202,10 @@ data disk - so `Ctrl-C` during a long disk copy looks frozen but is safe.
 - Start is refused while a checkpoint job runs, and quitting waits for an
   in-flight start instead of cancelling it (data-disk formatting can take
   a while on first use, so a quit during it may take as long to return).
-- Settings are per profile but the adb/serial/QMP ports are fixed
-  (5555/7777/4444), so two `play` VMs should not run at once.
+
+> [!CAUTION]
+> Settings are per profile, but the adb/serial/QMP ports are fixed (5555/7777/4444).
+> Two `play` VMs should not run at once.
 - No mouse support, no in-TUI QEMU console, no window focus management.
 - `gui` gaps vs the TUI: no FGO-launch action and no checkpoint
   screens (use `play` or the `checkpoint` CLI for those); its QEMU

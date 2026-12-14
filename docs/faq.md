@@ -10,20 +10,20 @@ run steps in [user-guide.md](user-guide.md); failure signatures in
 
 Different tools, different jobs. Zero Sail's stated goal is a
 QEMU-supervised research launcher on PC that records precisely how
-far the FGO APK gets under a general-purpose emulator — and exactly
+far the FGO APK gets under a general-purpose emulator, and exactly
 where and why it blocks (see the
 [README overview](../README.md)). Classification evidence
 (screendumps, logcat, smaps, PC samples) is the product here. An
 official development emulator or your own phone may well be the
 right tool for development or for normal play; this project neither
 replaces them nor makes claims about them. On a phone or official
-emulator the publisher-supported path is their own — Zero Sail
+emulator the publisher-supported path is their own. Zero Sail
 exists to study behaviour under QEMU on a PC, where the supervisor
 controls and observes the whole guest.
 
 ## Can I play my save? Will login work?
 
-Partly reached on a fresh install — but your save is not promised.
+Partly reached on a fresh install, but your save is not promised.
 **Rank D (login) was reached on Bliss 16 under TCG (2026-12-11):**
 the guest log shows `TopLoginRequest:requestCompleted` +
 `NetworkManager:EndTopLogin` (guest 18:39:44) and the tutorial flow
@@ -31,7 +31,7 @@ through to `BattleScene` setup, with Rank B (title rendered, touch
 verified) reached earlier in the same run (see
 [README rank scale](../README.md#rank-scale-what-done-means-for-research)
 and [Phase 4 results](../README.md#phase-4-results-so-far)). Rank EX
-was not assessed on that run — its endpoint was still TIPS LOADING
+was not assessed on that run; its endpoint was still TIPS LOADING
 into battle. Rank EX was reached on Bliss 15 arm64 under WHPX
 (2026-12-11 r4: tutorial battle entered and combat resolved,
 tutorial only). What is **not** recorded: existing-save transfer
@@ -40,7 +40,7 @@ install's first login), so there is no save-playing claim to make.
 On Play Integrity: a
 `requestIntegrityToken` ran during the download (guest 17:48:30,
 callback 17:48:36); no integrity rejection dialog was observed and
-`TopLogin` still completed — no token success/failure claim beyond
+`TopLogin` still completed. No token success/failure claim beyond
 that. No promises beyond the recorded fresh-install result.
 
 Project non-goals that bound any answer here: no bypassing Play
@@ -54,12 +54,12 @@ own risk, since emulators are unsupported by the publisher. See
 TCG is QEMU's software CPU emulation: it works without hardware
 virtualization, but every guest instruction is translated
 (Bliss 16's arm64 workload is already translated once by
-`ndk_translation`, then emulated again by TCG — see
+`ndk_translation`, then emulated again by TCG; see
 [results.md Bliss 16](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host)).
 Software emulation of an already-translated workload is simply
 slow; the recorded consequences are minutes-long cold boots and a
 download measured at roughly 2–5%/min on 2026-12-11 (circa, not a
-promise — see
+promise; see
 [user-guide timings](user-guide.md#7-how-long-things-take-measured-not-promised)).
 
 On FPS: **60 fps is not a target on this stack**, and loading/static
@@ -80,7 +80,7 @@ Why not just use WHPX (the fast path) for Bliss 16? On the tested
 host it is blocked: under WHPX the arm64 bundle aborts in
 `libndk_translation`'s F16C check (`HostPlatform::kHasF16C`), and
 exposing F16C/VEX features via `-cpu` only changes that to SIGILL
-at the F16C convert — VEX execution is broken under WHPX on this
+at the F16C convert. VEX execution is broken under WHPX on this
 host (the same XSAVE limitation behind the `-cpu host` crashes).
 WHPX runs are native-speed where they work (Android-x86 9, Bliss
 15), but Bliss 16 arm64 needs the TCG form. Details:
@@ -91,7 +91,7 @@ and [guests.md accel constraints](guests.md#accel--cpu-constraints).
 
 Observed behaviour, stated as such: in recorded runs, a download
 interrupted before completion (run stopped, guest killed) started
-again from 0% on the next attempt — there was no resume. A download
+again from 0% on the next attempt; there was no resume. A download
 that **completed** before a clean stop persists on the profile's
 persistent DATA disk across later cold boots (apps, settings and
 downloads live there; see
@@ -100,7 +100,7 @@ Two practical consequences:
 
 - Let runs stop cleanly (supervisor shutdown, not closing the SDL
   window) if you want an in-progress download finished rather than
-  restarted — see
+  restarted; see
   [user-guide stopping cleanly](user-guide.md#9-stopping-cleanly-and-the-partial-download-warning).
 - Restoring a snapshot reverts the disk to the snapshot point, so a
   completed download newer than the snapshot is discarded by a
@@ -112,8 +112,8 @@ Two practical consequences:
 ## Do snapshots and downloads survive a game update?
 
 No. Downloaded assets are version-locked to the game build they were
-downloaded for, and a snapshot holds the disk — including the game
-data — exactly as it was at capture time. After a game update the
+downloaded for, and a snapshot holds the disk, including the game
+data exactly as it was at capture time. After a game update the
 recorded guidance is: redo the install/download on the new build, then
 take a fresh checkpoint. Do not expect a pre-update data disk or
 snapshot to carry across an update, and do not treat any checkpoint as a
@@ -125,7 +125,7 @@ build.
 
 Sound works on Windows (2026-12-12): Android boots attach an
 `intel-hda`/`hda-duplex` audio device and the QEMU backend defaults to
-`dsound` — real host audio. What the device is for has not changed:
+`dsound`, real host audio. What the device is for has not changed:
 without any sound device,
 `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` is null, and FGO's
 CRIWARE init crashes about 7 s after launch (`Integer.parseInt(null)`
@@ -146,13 +146,13 @@ CRIWARE null-sample-rate failure. See
 - **Sensors, camera, telephony:** the supervisor's QEMU config
   attaches no sensor, camera or telephony device (the attached
   devices are the kernel/initrd boot devices, CD-ROM, data disk,
-  user-mode NIC and the audio device — see
+  user-mode NIC and the audio device; see
   [architecture.md QEMU command line](architecture.md#qemu-command-line-qemuconfigbuild_args)).
   Anything in the game that expects those devices will not find
   them.
 - **Software rendering by default:** the Bliss profiles boot with
   `nomodeset HWACCEL=0` (software rendering; the default hardware
-  path wants a real GPU — see
+  path wants a real GPU; see
   [guests.md profile table](guests.md#profile-table)); `--virgl`
   switches to the verified virtio-gpu shape. There is no GPU
   passthrough in the recorded set-up.
@@ -162,7 +162,7 @@ CRIWARE null-sample-rate failure. See
   QMP returns `no surface` (egl-headless observability); interactive
   VNC display is not implemented. An experimental
   `--usb-tablet` touch path (windowed only, default off) exists for
-  the battle UI's touch requirement — see
+  the battle UI's touch requirement; see
   [user-guide driving the window](user-guide.md#driving-the-window-by-hand)
   for its caveats.
 
@@ -182,11 +182,11 @@ does not bypass Play Integrity/anti-tamper, redistribute FGO or
 Android images, or modify the game; emulators are unsupported by
 the publisher, so any use is with your own account/APK at your own
 risk. Full statement: [README non-goals](../README.md#non-goals).
-Release packaging is also undecided — there is no stable released
+Release packaging is also undecided. There is no stable released
 build, icon or installer yet (pre-release tags exist; since
-v0.1.0-pre.3 — and again in v0.1.0-pre.4 — experimental Linux/macOS
+v0.1.0-pre.3, and again in v0.1.0-pre.4, experimental Linux/macOS
 tarballs ship alongside the
-Windows zip, but they are runtime-untested and not a support claim —
+Windows zip, but they are runtime-untested and not a support claim;
 see [platforms.md](platforms.md)); see
 [README packaging](../README.md#packaging) and
 [CHANGELOG.md](../CHANGELOG.md).

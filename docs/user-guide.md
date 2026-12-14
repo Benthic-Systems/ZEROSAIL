@@ -3,8 +3,8 @@
 A clean-Windows first run: install the prerequisites, prepare one guest
 image, boot it once, then run `fgo-test` with your own FGO splits.
 Result evidence, blockers and the rank scale live in the
-[README](../README.md) — see
-[Phase 4 results](../README.md#phase-4-results-so-far) — and this page
+[README](../README.md). See
+[Phase 4 results](../README.md#phase-4-results-so-far). This page
 links there instead of restating them. Build/test commands and repo
 layout are in [development.md](development.md); failure signatures are
 in [troubleshooting.md](troubleshooting.md).
@@ -25,7 +25,7 @@ FGO splits, then the exact `fgo-test` command to run; `--guest` /
 stdin does too; `--memory` does not).
 After a run, **`zero-sail checkpoint save|list|restore|delete`** wraps
 the disk-file checkpoint convention (`images/checkpoints/<name>.qcow2` +
-sha256 records — not internal snapshots; `savevm` is
+sha256 records; not internal snapshots; `savevm` is
 WHPX-blocked). save/restore need the guest shut down, and
 restore/delete need `--yes` when stdin is not a terminal. See the
 README [Packaging](../README.md#packaging) section and
@@ -36,7 +36,7 @@ README [Packaging](../README.md#packaging) section and
 ### QEMU
 
 Install QEMU so that `qemu-system-x86_64` is on PATH (or set
-`ZERO_SAIL_QEMU` to its path — see
+`ZERO_SAIL_QEMU` to its path; see
 [development.md](development.md#environment-variables)).
 
 On Windows, via WinGet:
@@ -49,7 +49,7 @@ That package id is the commonly published WinGet id for QEMU
 (verified against the WinGet package listing for
 `SoftwareFreedomConservancy.QEMU`). If WinGet is unavailable, use the
 QEMU download page named by `check-qemu` instead:
-<https://www.qemu.org/download/#windows> — after a manual install, add
+<https://www.qemu.org/download/#windows>; after a manual install, add
 `C:\Program Files\qemu` to PATH, or set `ZERO_SAIL_QEMU`.
 
 ### Android platform-tools (`adb`)
@@ -84,6 +84,12 @@ Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 This may need a reboot before WHPX works. TCG (software emulation)
 does not need this feature, but the plain `boot-android` fast path
 below expects the WHPX default.
+
+> [!IMPORTANT]
+> The `HypervisorPlatform` check and enable commands must run in an
+> elevated PowerShell, and a reboot may be needed before WHPX works.
+> TCG does not need this feature. `zero-sail setup` checks the
+> prerequisites interactively.
 
 ### Verify the install
 
@@ -131,7 +137,7 @@ PASS is `sys.boot_completed=1` over adb (**Rank S**). Expected fast
 path: the default accelerator on Windows is WHPX (hardware
 virtualization), so this first boot should not need the long TCG
 timeouts below. No WHPX minute count is recorded in the README/docs,
-so none is promised here — wait for `boot_completed`, not for the
+so none is promised here; wait for `boot_completed`, not for the
 screendump or the boot logo. A logo appearing does not mean adbd is
 reachable yet (see
 [troubleshooting.md, adb not ready](troubleshooting.md#adb-not-ready-during-long-tcg-boots-normal)).
@@ -162,7 +168,7 @@ must pass `--apk-dir images/fgo/armeabi_v7a` to setup.
 cargo run -- fgo-test
 # Bliss 15 (armeabi-v7a), interactive SDL window:
 cargo run -- fgo-test --guest bliss --rounds 6 --window
-# Bliss 16 (arm64-v8a) — known-working form is TCG, which is slow:
+# Bliss 16 (arm64-v8a); known-working form is TCG, which is slow:
 cargo run -- fgo-test --guest bliss16 --apk-dir images/fgo/arm64_v8a --accel tcg --cpu max --rounds 30
 ```
 
@@ -171,7 +177,7 @@ Full command cookbook is in [usage.md](usage.md).
 8); slow TCG runs need many rounds. The supervisor installs the
 splits, launches the game, drives the opening screens with taps over
 adb, takes screendumps along the way, and captures logcat and smaps
-at the end — what it captures automatically is listed in
+at the end; what it captures automatically is listed in
 [diagnostics.md](diagnostics.md#automatic-captures-in-fgo-test).
 
 ### Driving the window by hand
@@ -179,8 +185,8 @@ at the end — what it captures automatically is listed in
 With `--window`, the QEMU SDL window takes mouse and keyboard once
 grabbed: the **first click inside the window** grabs the pointer
 (QEMU's standard click-to-grab; that click is consumed by the grab),
-later clicks are taps — Android classifies the emulated mouse as a
-mouse, where a click is a tap — and the pointer moves with the
+later clicks are taps; Android classifies the emulated mouse as a
+mouse, where a click is a tap; and the pointer moves with the
 mouse. **Ctrl+Alt+G** releases the grab so the cursor returns to the
 desktop; clicking back in re-grab. `--no-grab` used to select a
 seamless-cursor shape; QEMU 11.1/11.2 Windows builds drop mouse
@@ -189,10 +195,10 @@ modes, so the flag is now a deprecated no-op and every windowed run
 uses the click-to-grab shape (details and evidence:
 [troubleshooting](troubleshooting.md)).
 
-**Experimental touch path — `--usb-tablet` (windowed only, default
+**Experimental touch path; `--usb-tablet` (windowed only, default
 off).** Adds `-device qemu-xhci -device usb-tablet`: Bliss maps the
 tablet to `touch.deviceType = touchScreen` (its shipped `.idc`), so
-guest clicks arrive as real TouchEvents — which FGO's battle UI
+guest clicks arrive as real TouchEvents, which FGO's battle UI
 requires (it ignores mouse-source input; live-proven 2026-12-12: a
 delivered `BTN_MOUSE` click on a dialog button did nothing while an
 `adb input tap` at the same coordinates worked). Treat it as
@@ -204,12 +210,12 @@ crashed in the drive phase. The flag exists to test the classic
 `-display sdl` + tablet combination; the click-to-grab shape above
 remains the shipped path.
 
-**Seamless mouse input — `zero-sail bridge` (the working
+**Seamless mouse input; `zero-sail bridge` (the working
 touch path).** The `--usb-tablet` shape above is experimental and
 unreliable on QEMU 11.1.0 Windows; the input path that actually
 works for FGO is a host-side mouse bridge, now implemented in Rust
 (`src/bridge.rs`). Windowed `zero-sail`
-runs (`--window`) auto-spawn it alongside QEMU — it waits for the
+runs (`--window`) auto-spawn it alongside QEMU; it waits for the
 window and guest, so gestures work as soon as the game is up
 (`--no-bridge` suppresses, `--bridge` forces even headless). To
 attach one manually to an already-running VM:
@@ -219,7 +225,7 @@ cargo run -- bridge --title-pattern qemu --adb-serial 127.0.0.1:5555
 ```
 
 A `WH_MOUSE_LL` hook swallows mouse button and wheel events inside
-the QEMU window — QEMU never grabs, the cursor never warps — passes
+the QEMU window; QEMU never grabs, the cursor never warps; passes
 motion through (aim freely), converts client pixels to guest pixels
 via `wm size` (override-aware), and injects real TouchEvents FGO's
 Unity UI accepts (it ignores mouse-source `BTN_MOUSE`): a quick
@@ -231,7 +237,7 @@ swipes (scroll). The bridge
 also re-creates click-to-focus (a synthetic Alt keypress unlocks
 the Windows foreground lock, then `SetForegroundWindow`; fired only
 for in-window clicks and skipped when the window is already
-focused), so clicking the game both focuses it and taps — no
+focused), so clicking the game both focuses it and taps; no
 Ctrl+Alt+G, no title-bar clicking. User-verified 2026-12-12. See
 [troubleshooting](troubleshooting.md#clicks-in-the-sdl-window-do-not-reach-the-guest)
 for the button-drop evidence behind why this exists.
@@ -239,7 +245,7 @@ for the button-drop evidence behind why this exists.
 `zero-sail input-probe` automates the same path for testing (Rust): it
 finds the QEMU window by title prefix (case-insensitive), restores
 and focuses it, moves the cursor with `SetCursorPos` (raw
-screen coordinates — exact on every monitor; the old SendInput
+screen coordinates; exact on every monitor; the old SendInput
 ABSOLUTE normalization mapped to the primary monitor on
 multi-monitor hosts and was removed 2026-12-12), synthesizes
 `click`/`drag`/`key` actions at fractional client coordinates
@@ -275,7 +281,7 @@ Bliss guests boot to a lock screen (Android-x86 9 does not). The
 harness dismisses the keyguard after boot and again right before
 launch: `wm dismiss-keyguard`, MENU keyevent, then a swipe-up
 (`input swipe 512 720 512 250 400` at 1024×768). Snapshot-restored
-Bliss 16 guests need that swipe — dismiss/keyevent alone did not
+Bliss 16 guests need that swipe; dismiss/keyevent alone did not
 unlock there. Watch for the lock re-engaging during long installs;
 the pre-launch repeat handles it. Details:
 [troubleshooting.md, keyguard](troubleshooting.md#keyguard-lock-after-snapshot-restore).
@@ -299,7 +305,7 @@ title. On Bliss 16/TCG the title rendered after a long LOADING screen
 [README Phase 4](../README.md#phase-4-results-so-far). Other guests
 top out earlier (Bliss 15: download complete, then a title-load
 crash). Treat any long LOADING screen as a slow load in progress, not
-a hang you need to fix — screendumps, logcat and smaps from the run
+a hang you need to fix; screendumps, logcat and smaps from the run
 show which stage it is in (see [diagnostics.md](diagnostics.md)).
 
 ## 7. How long things take (measured, not promised)
@@ -310,12 +316,12 @@ their context. Label everything here circa/measured, not a promise:
 | Thing | Measured | Context |
 |---|---|---|
 | TCG cold boot to `sys.boot_completed=1` | ~3 min (adbd first answered at 2m10s; `boot_completed=1` by ≤3m14s) | Bliss 16 TCG cold boot, 2026-12-11 measurements |
-| Snapshot restore to `boot_completed=1` | 26 s (`waited 26s`) | Bliss 16 TCG restore vs ~3 min cold; same accel/cpu/smp/memory required — see [snapshots.md](snapshots.md#measured-numbers-bliss-16-tcg) |
-| TCG in-game download | roughly 2–5%/min (circa estimate); ~1.8%/min measured on a resumed segment (77.4% → 100% in ~13 min) | Bliss 16 TCG run, 2026-12-11 — the ~1.8%/min figure is a resumed segment, not a cold 0–100% run; neither is a promise ([optimization.md](optimization.md#baseline-tuple-and-measured-numbers)) |
+| Snapshot restore to `boot_completed=1` | 26 s (`waited 26s`) | Bliss 16 TCG restore vs ~3 min cold; same accel/cpu/smp/memory required; see [snapshots.md](snapshots.md#measured-numbers-bliss-16-tcg) |
+| TCG in-game download | roughly 2–5%/min (circa estimate); ~1.8%/min measured on a resumed segment (77.4% → 100% in ~13 min) | Bliss 16 TCG run, 2026-12-11; the ~1.8%/min figure is a resumed segment, not a cold 0–100% run; neither is a promise ([optimization.md](optimization.md#baseline-tuple-and-measured-numbers)) |
 | WHPX runs | native-speed (hardware virtualization) | No minute counts recorded in README/docs; none are claimed here |
 
 Snapshot restore reverts the disk to the snapshot point, so a
-boot snapshot saves boot time, not game progress — installs and
+boot snapshot saves boot time, not game progress; installs and
 downloads after that point are redone. See
 [snapshots.md](snapshots.md#what-restore-does-to-the-disk).
 
@@ -323,18 +329,18 @@ downloads after that point are redone. See
 
 Everything generated lands under `images/` (gitignored):
 
-- `images/fgo-test/` — `fgo-test` screendump frames (`fgo-launch-*`,
+- `images/fgo-test/`; `fgo-test` screendump frames (`fgo-launch-*`,
   `fgo-drive-*`, `fgo-late-*`), `fgo-logcat.txt`, and the smaps/maps,
   PC, strace and stall-snapshot captures when produced. Naming and
   phases:
   [diagnostics.md frame naming](diagnostics.md#run-outputs-and-frame-file-naming).
-- `images/android-boot.log` — serial log, **overwritten each run**
+- `images/android-boot.log`; serial log, **overwritten each run**
   (the previous run's log is removed at session start; the formatter
   has its own `images/format-data.log`). Caveats:
   [diagnostics.md serial log](diagnostics.md#serial-log-caveats).
-- `images/android-boot.png` — default screendump from `boot-android`.
+- `images/android-boot.png`; default screendump from `boot-android`.
 - Data disks, per profile: `images/android-data.qcow2`,
-  `images/bliss-data.qcow2`, `images/bliss16-data.qcow2` — see
+  `images/bliss-data.qcow2`, `images/bliss16-data.qcow2`; see
   [guests.md profile table](guests.md#profile-table). Completed
   downloads persist on the profile's DATA disk across runs.
 
@@ -346,17 +352,18 @@ ACPI powerdown over QMP, then QMP `quit`, then kill as a last resort
 Closing the SDL window, or otherwise killing QEMU mid-run, is not
 that clean stop.
 
-Partial downloads do not resume: in observed runs, an interrupted
-download **restarts from 0%** on the next attempt. A download that
-completed before a clean stop **does persist** on the DATA disk
-across later cold boots of the same profile — unless you restore an
-earlier snapshot, which reverts the disk to the snapshot point
-(see [snapshots.md](snapshots.md#what-restore-does-to-the-disk)).
+> [!WARNING]
+> Partial downloads do not resume. In observed runs, an interrupted
+> download **restarts from 0%** on the next attempt. A download that
+> completed before a clean stop **does persist** on the DATA disk
+> across later cold boots of the same profile, unless you restore an
+> earlier snapshot, which reverts the disk to the snapshot point
+> (see [snapshots.md](snapshots.md#what-restore-does-to-the-disk)).
 If you want a post-download checkpoint, `--snapshot-before-shutdown`
 captures one at the end of a run. The host-side disk-file checkpoint
 convention (`images/checkpoints/<name>.qcow2` + sha256 + metadata
 record, the layout the 2026-12-11 checkpoints established) is
-wrapped by `zero-sail checkpoint save|list|restore|delete` — see
+wrapped by `zero-sail checkpoint save|list|restore|delete`; see
 [snapshots.md](snapshots.md) and the README
 [Packaging](../README.md#packaging) section. Shut the guest down
 first: save/restore check the disk's write lock and refuse it while a
@@ -366,9 +373,9 @@ current disk; a later restore overwrites that `.bak`.
 
 ## See also
 
-- [Usage](usage.md) — every command form.
-- [Guests](guests.md) — profiles, bridges, accel/CPU constraints.
-- [Snapshots](snapshots.md) — boot/restore/checkpoint flags.
-- [Troubleshooting](troubleshooting.md) — recorded failure signatures.
-- [Diagnostics](diagnostics.md) — captures, manual adb commands, in-guest tools.
-- [FAQ](faq.md) — limitations, including save/login status.
+- [Usage](usage.md); every command form.
+- [Guests](guests.md); profiles, bridges, accel/CPU constraints.
+- [Snapshots](snapshots.md); boot/restore/checkpoint flags.
+- [Troubleshooting](troubleshooting.md); recorded failure signatures.
+- [Diagnostics](diagnostics.md); captures, manual adb commands, in-guest tools.
+- [FAQ](faq.md); limitations, including save/login status.

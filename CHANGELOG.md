@@ -1,5 +1,8 @@
 # Changelog
 
+> [!NOTE]
+> Project paused 2026-12-13. The latest tag is `v0.1.0-pre.4`.
+
 All notable changes to Zero Sail are recorded here, in
 [Keep a Changelog](https://keepachangelog.com/) style, grouped by
 theme under a single Unreleased section, plus version sections
@@ -32,7 +35,7 @@ but undecided; see [README Packaging](README.md#packaging).
   - Tiny Linux boot (`boot-linux`; guest prep via `zero-sail prep linux-smoke`):
     PASS is the sentinel marker in the serial log (Phase 2a).
   - Android boot (`boot-android`; guest prep via `zero-sail prep --guest android-x86`):
-    Android-x86 9.0-r2 reaches `sys.boot_completed=1` over adb —
+    Android-x86 9.0-r2 reaches `sys.boot_completed=1` over adb.
     Rank S (Phase 2b). Recorded findings kept as design constraints:
     `-cpu` stays `qemu64` (`host`/`max` trip a WHPX XSAVE bug), and
     the serial-console socket + static 10.0.2.15 + adbd-on-TCP-5555
@@ -87,7 +90,7 @@ but undecided; see [README Packaging](README.md#packaging).
     the supervisor starts a loopback `-vnc 127.0.0.1:<port>` listener
     (default QMP port + 1; `--vnc-port N` forces a port, `0` disables).
   - Window input (2026-12-12): the classic `-display sdl`
-    click-to-grab shape with QEMU's default relative PS/2 mouse —
+    click-to-grab shape with QEMU's default relative PS/2 mouse:
     the first click inside the window grabs the pointer, Ctrl+Alt+G
     releases, and Android classifies the mouse as a mouse, so
     clicks are taps (live-verified on Bliss 15: guest `BTN_MOUSE`
@@ -96,16 +99,16 @@ but undecided; see [README Packaging](README.md#packaging).
     pixel-diff verification.
   - Experimental `--usb-tablet` flag (windowed only, default off;
     2026-12-12): attaches `-device qemu-xhci -device usb-tablet` so
-    guest clicks arrive as real TouchEvents — Bliss maps the tablet
+    guest clicks arrive as real TouchEvents. Bliss maps the tablet
     to `touch.deviceType = touchScreen` via its shipped `.idc`, and
     FGO's battle UI ignores mouse-source input (live-proven
     2026-12-12: a delivered BTN_MOUSE click on a dialog button did
     nothing while an adb touch tap at the same coordinates worked).
     Exists to test the classic `-display sdl` + tablet combination;
     caveats recorded in README Phase 3 / user-guide (the
-    seamless-cursor-era tablet diagnostics dropped button events —
-    the upstream `grab-on-tablet` fix is not in QEMU 11.1.0 — and
-    live Bliss 15 testing with the tablet shape booted slowly
+    seamless-cursor-era tablet diagnostics dropped button events.
+    The upstream `grab-on-tablet` fix is not in QEMU 11.1.0. Live
+    Bliss 15 testing with the tablet shape booted slowly
     (~11 min vs ~5) and crashed in the drive phase). Unit-tested
     (`args_usb_tablet_flag_adds_xhci_and_tablet_windowed_only`).
   - Seamless mouse input (the original PowerShell bridge, 2026-12-12,
@@ -116,7 +119,7 @@ but undecided; see [README Packaging](README.md#packaging).
     client→guest px via `wm size`, and injects `adb input tap`; a
     synthetic Alt keypress + `SetForegroundWindow` re-creates
     click-to-focus (in-window clicks only, skipped when already
-    focused) — no Ctrl+Alt+G, no title-bar clicking. Verdict +
+    focused). No Ctrl+Alt+G, no title-bar clicking. Verdict +
     usage: [user-guide](docs/user-guide.md), troubleshooting.
   - Rust input stack (2026-12-12): the PowerShell bridge and probe were
     ported to Rust as `zero-sail bridge`
@@ -233,7 +236,7 @@ but undecided; see [README Packaging](README.md#packaging).
     restore-verified: `--loadvm bliss16-login` waited 27 s and its
     screendump matched the capture-time TIPS LOADING frame.
   - `--skip-install` (`fgo-test` only): resume mode for `--loadvm`,
-    first fully exercised 2026-12-11 — restored the 77.4% download
+    first fully exercised 2026-12-11. Restored the 77.4% download
     checkpoint (`bliss16-download-tcg-max-smp4-8192`, saved 18:18:47)
     and the download resumed to completion in the restored session
     (restored connections recovered, per-file retry).
@@ -243,7 +246,7 @@ but undecided; see [README Packaging](README.md#packaging).
   - Mechanism, tag-tuple discipline and trade-offs:
     [docs/snapshots.md](docs/snapshots.md).
 
-- **FGO investigation (`fgo-test`, Phase 4 — in progress)**
+- **FGO investigation (`fgo-test`, Phase 4, paused 2026-12-13)**
   - Install user-supplied splits, launch, drive the opening screens
     with taps, and classify from screendumps + logcat. No proprietary
     data is bundled or downloaded.
@@ -251,11 +254,11 @@ but undecided; see [README Packaging](README.md#packaging).
     [README Phase 4 results](README.md#phase-4-results-so-far):
     Rank A (launch) reached wherever the bundle launches; the
     1.37 GB download completes on Bliss 15 ARM32 (Rank C+; Rank B−
-    attempted — title loading reached, title never rendered), followed
+    attempted: title loading reached, title never rendered), followed
     by a deterministic title-load crash attributed to 32-bit
     virtual-address exhaustion; Bliss 16 arm64 under TCG reached
     Rank B (title rendered, touch verified) and Rank D (login reached
-    on a fresh install) on 2026-12-11 — see the next entry.
+    on a fresh install) on 2026-12-11. See the next entry.
   - **Bliss 16/TCG classification run completed (2026-12-11):**
     restored from the 77.4% download checkpoint via
     `fgo-test --skip-install`; the download resumed to completion,
@@ -269,7 +272,7 @@ but undecided; see [README Packaging](README.md#packaging).
     A Play Integrity `requestIntegrityToken` ran during the download;
     no rejection dialog was observed and `TopLogin` still completed
     (no token success/failure claim beyond that). Existing-save
-    transfer (引継ぎ) was not tested — a fresh install's first login.
+    transfer (引継ぎ) was not tested. A fresh install's first login.
   - Blockers fixed or characterised along the way: silent-backend
     `intel-hda` audio device (fixes the CRIWARE null-sample-rate
     crash), immersive-mode confirmation pre-seeding plus a reactive
@@ -280,8 +283,8 @@ but undecided; see [README Packaging](README.md#packaging).
     known-working form is TCG with `-cpu max`.
   - In-harness diagnostics: automatic screendumps, full logcat dump
     to file, root `/proc` smaps captures (45 s / drive / late
-    labels), and — on Android-x86 only, where the serial shell
-    answers — network strace and the `tools/pcdump` SEIZE-based
+    labels), and (on Android-x86 only, where the serial shell
+    answers) network strace and the `tools/pcdump` SEIZE-based
     PC/stack sampler. An external Python overlay added a
     live always-on-top sampled frame-change/FPS analytics overlay
     (distinct-hash rate, dump durations, QMP status) for watching a
@@ -310,7 +313,7 @@ but undecided; see [README Packaging](README.md#packaging).
     monkey launch still run; default off).
 
 - **Phase 5 first-run UX (packaging)**
-  - `zero-sail setup` (`src/launcher.rs`): console first-run wizard —
+  - `zero-sail setup` (`src/launcher.rs`): console first-run wizard:
     prerequisite checks (QEMU via `locate_qemu`, adb via
     `locate_adb`, and on Windows the `HypervisorPlatform` feature via
     a read-only CPUID hypervisor probe; with no hypervisor running the
@@ -325,7 +328,7 @@ but undecided; see [README Packaging](README.md#packaging).
     `--memory` does not suppress prompts.
   - `zero-sail checkpoint save|list|restore|delete`: wraps the repo's
     disk-file checkpoint convention (`images/checkpoints/<name>.qcow2`
-    + `.sha256` + `.txt` record — the layout the 2026-12-11
+    + `.sha256` + `.txt` record, the layout the 2026-12-11
     post-download checkpoints established; `savevm` is
     migration-blocked on the WHPX path, so checkpoints are disk
     files, not internal snapshots). `save` copies the profile data
@@ -395,7 +398,7 @@ but undecided; see [README Packaging](README.md#packaging).
     fake exes in a temp directory (never the real exe, never GitHub).
 
 - **RAM measurement harness (`zero-sail memsample`, `src/memsample.rs`):**
-  read-only sampler for the RAM audit — host QEMU working set/private/
+  read-only sampler for the RAM audit: host QEMU working set/private/
   peak via sysinfo (kernel peak on Windows) plus guest `/proc/meminfo`,
   `/proc/vmstat` pswpin/pswpout and zram `mm_stat` over adb, one JSONL
   line per tick (`--secs`/`--interval`/`--out`, `--dumpsys` off by
@@ -413,8 +416,8 @@ but undecided; see [README Packaging](README.md#packaging).
   over the renderer-derived device only; `audio_device: "none"`
   clears the profile device; `ram_guard_gb: None` stays warn-only,
   `Some(0)` is strict; old settings JSON without the fields still
-  loads via serde defaults). Deferred knobs — loadvm/snapshot tags,
-  ports, and a bridge tri-state — are deliberately not persisted
+  loads via serde defaults). Deferred knobs (loadvm/snapshot tags,
+  ports, and a bridge tri-state) are deliberately not persisted
   settings (see the `ProfileSettings` doc comment in `src/tui.rs`).
 
 ### Removed
@@ -442,7 +445,7 @@ but undecided; see [README Packaging](README.md#packaging).
   get tapped.
 - **Boot optimization Phase 1 completed (2026-12-11):** same-session
   cold-boot matrix on Bliss 16/TCG recorded in
-  [docs/optimization.md](docs/optimization.md) — no winner. Baseline
+  [docs/optimization.md](docs/optimization.md): no winner. Baseline
   E0 (`tcg, max, smp4, 8192`) remained fastest (watcher
   `boot_completed` 125.6 s, supervisor `waited 121s`); `--smp 8`,
   minimal-CPU ±AVX, `tb-size=2048`, and `--memory 6144` were all
@@ -478,7 +481,7 @@ but undecided; see [README Packaging](README.md#packaging).
   FGO was not launched/foregrounded. Legacy-XSAVE-only does not rescue
   VEX F16C under WHPX on this host; Bliss 16 arm64 remains TCG-only
   here.
-- **`--no-grab` flag (`boot-android`/`fgo-test`, shared parser) —
+- **`--no-grab` flag (`boot-android`/`fgo-test`, shared parser):
   deprecated no-op (2026-12-12):** originally emitted
   `-display sdl,show-cursor=on` plus `-device qemu-xhci` and
   `-device usb-tablet` (absolute pointer; no Ctrl+Alt+G needed).
@@ -486,7 +489,7 @@ but undecided; see [README Packaging](README.md#packaging).
   Windows SDL builds drop mouse *button* events in both
   seamless-cursor modes: the usb-tablet soft-grab loses buttons
   for absolute devices (motion reached the guest, `EV_KEY` never
-  did — the SDL #5301 family plus a static button-state latch in
+  did. The SDL #5301 family plus a static button-state latch in
   `ui/sdl2.c` that swallows later clicks once desynced), and
   `show-cursor=on` + click-to-grab kills button delivery too. The
   classic plain `-display sdl` shape delivers buttons correctly
@@ -498,7 +501,7 @@ but undecided; see [README Packaging](README.md#packaging).
   `plan --window --no-grab` verified.
 - **input-probe coordinate + window-match fix (2026-12-12):**
   mouse moves now use `SetCursorPos` (raw screen coordinates)
-  instead of SendInput ABSOLUTE normalization — on multi-monitor
+  instead of SendInput ABSOLUTE normalization. On multi-monitor
   hosts the 0-65535 range maps to the primary monitor, not the
   virtual screen, so every click landed at the wrong screen
   position (live-verified: target (896,492) hit (1264,478));
@@ -507,7 +510,7 @@ but undecided; see [README Packaging](README.md#packaging).
 - **`input-probe` pixel diff in C# (2026-12-12):** the
   PowerShell loop copied only one row into each buffer but indexed
   every row, so only row 0 could ever count as changed (out-of-range
-  `byte[]` reads return null; `null -ne null` is false) — a
+  `byte[]` reads return null; `null -ne null` is false). A
   pre-existing bug. The C# helper compares the full frame with the
   same R/G/B-only, alpha-ignored, 3-decimal rounding semantics:
   720p drops from 30.2 s to 105 ms.
@@ -516,13 +519,13 @@ but undecided; see [README Packaging](README.md#packaging).
   `mouseData` (the low word is key state), so the old
   `mouseData & 0xFFFF` decode always produced 0: every fling carried
   delta 0, the 120-unit accumulator never crossed its flush
-  threshold, and in-guest scroll never moved — with a clean log,
+  threshold, and in-guest scroll never moved, with a clean log,
   because nothing threw. Flings now move 240 px per notch over
   250 ms (250–600 ms clamp) with a 100 ms idle debounce, so a fast
   spin coalesces into one swipe instead of overlapping ones; the old
   120 px / 100 ms swipe was too fast and short for FGO's list
-  physics. Static verification only (parser clean,
-  wheel-math-check 12/12); the live scroll test is pending.
+  physics. Built 2026-12-13 (parser clean, 48 tests PASS, wheel-math-check
+  12/12), deployed to `target/debug/zero-sail.exe`; live test next launch.
 - **Mouse-bridge persistent tap shell + pump latency
   (2026-12-12):** taps go through one persistent `adb shell` fed
   `input tap` lines (reconnect on exit, detached-process fallback)
@@ -562,7 +565,7 @@ but undecided; see [README Packaging](README.md#packaging).
 - **RAM guardrail commit-aware (Windows, 2026-12-12):** the
   guard's warn/refuse verdict now runs on commit headroom
   (`GlobalMemoryStatusEx` `ullAvailPageFile` via raw FFI, no new
-  crate deps) — the ceiling `cannot set up guest memory 'pc.ram'`
+  crate deps): the ceiling `cannot set up guest memory 'pc.ram'`
   actually hits (reproduced live: 2.6 GiB physical free vs 1.6
   GiB commit free killed a 2048 MiB guest at spawn while the
   physical-only guard merely warned). Physical-RAM pressure alone
@@ -575,7 +578,7 @@ but undecided; see [README Packaging](README.md#packaging).
 - **CI / formatting hygiene (2026-12-12):** `actions/checkout` bumped
   to v5 (Node 24); `rustfmt` cleanup applied to `gui.rs`
   (fmt-cleanup merge). A `cargo fmt --check` gate for the Windows CI
-  job has since merged — the Windows job in `.github/workflows/ci.yml`
+  job has since merged. The Windows job in `.github/workflows/ci.yml`
   runs it, so it is no longer pending on a branch.
 - **Local workspace cleanup (2026-12-12):** ~14 GiB of stale guest
   images removed from the development machine (local cleanup only; no

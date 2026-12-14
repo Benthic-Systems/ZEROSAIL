@@ -4,8 +4,12 @@ Zero Sail is a local research prototype (see [README](README.md)): a Rust
 supervisor/launcher that runs Android guests in QEMU and records how far
 the Fate/Grand Order (FGO) APK gets. Canonical build/run and layout facts
 live in [docs/development.md](docs/development.md) and
-[docs/usage.md](docs/usage.md) — this page summarises the contributor
+[docs/usage.md](docs/usage.md). This page summarises the contributor
 rules and links there rather than restating them.
+
+> [!IMPORTANT]
+> Never commit user-supplied files under `images/`, including FGO
+> splits. See the `images/` policy below.
 
 ## Build, test, run
 
@@ -30,7 +34,7 @@ cookbook (Bliss variants, snapshot examples, `--rounds`) is in
 [docs/user-guide.md](docs/user-guide.md); failure signatures are in
 [docs/troubleshooting.md](docs/troubleshooting.md).
 
-> **Tip — isolated target dir:** if a live `cargo run` guest session is
+> **Tip: isolated target dir.** If a live `cargo run` guest session is
 > in progress, point concurrent test/build commands at a separate target
 > directory (e.g. set `CARGO_TARGET_DIR` to a scratch dir) so they do not
 > contend with the running build's `target/`. See
@@ -39,7 +43,7 @@ cookbook (Bliss variants, snapshot examples, `--rounds`) is in
 ## Never run two guests on the same ports or data disk
 
 Do not run two guests at the same time if they would share the default
-ports — **4444** (QMP), **5555** (adb hostfwd), **7777** (serial socket) —
+ports, **4444** (QMP), **5555** (adb hostfwd), **7777** (serial socket),
 or the same data disk (the per-profile `images/*-data.qcow2`). The
 second QEMU will fail to bind and/or the two supervisors will drive each
 other's guest. Stop the first run cleanly, or use distinct ports/disks.
@@ -65,7 +69,7 @@ just conveniences.
 Full layout, environment variables (`ZERO_SAIL_QEMU`, `ZERO_SAIL_ADB`),
 and code-style notes: [docs/development.md](docs/development.md#repo-layout).
 
-## `images/` policy — never commit user-supplied files
+## `images/` policy: never commit user-supplied files
 
 `.gitignore` excludes `/images/` (plus `*.qcow2`, `*.img`, `*.iso`,
 `userdata*/`, `*.log`, `__pycache__/`, `target/`). Concretely:
@@ -97,7 +101,7 @@ Bliss 15 arm64/WHPX. Do not claim more without screendump/logcat evidence.
 
 **Update README.md on commits/major changes.** Any change that alters
 commands, guest profiles, results, blockers, or project status must land
-with the corresponding README update in the same change — the README
+with the corresponding README update in the same change, the README
 carries the canonical summary (status, Phase 4 table, rank scale), while
 [docs/usage.md](docs/usage.md) and [docs/results.md](docs/results.md)
 hold the details. If a behaviour change also affects a docs page, update
@@ -111,7 +115,7 @@ Applies to every `*.md` file in the repo:
   one H1 per file. The CHANGELOG keeps Keep a Changelog's
   Added/Changed/Removed section names.
 - **Bullets:** `-` only (no `*` or `+`).
-- **Code fences:** always tag the language — `bash` for POSIX/shell
+- **Code fences:** always tag the language: `bash` for POSIX/shell
   commands, `powershell` for Windows-only commands, `text` for output and
   trees, `json`, `mermaid`.
 - **Tables:** pipe tables with a compact `|---|` separator row.
@@ -133,21 +137,21 @@ Applies to every `*.md` file in the repo:
 - No `images/`, APKs, ISOs, disk images, or run captures in the diff
   (see the `images/` policy above).
 - No two guests on the same ports (4444/5555/7777) or same data disk in
-  any test evidence you attach — and say which `CARGO_TARGET_DIR`, if
+  any test evidence you attach, and say which `CARGO_TARGET_DIR`, if
   any, you used for concurrent builds.
 - Report guest results using Rank terminology, with the guest profile,
   accel/CPU/memory/smp, and the exact command line (the bug-report
   template in `.github/ISSUE_TEMPLATE/bug_report.md` lists the evidence
   that is useful).
-- Security-relevant changes: read [SECURITY.md](SECURITY.md) first —
+- Security-relevant changes: read [SECURITY.md](SECURITY.md) first:
   the loopback QMP/serial and adb hostfwd control channels are the threat
   surface (adb hostfwd bind is build-dependent).
 
 ## See also
 
-- [README](README.md) — status, Phase 4 results, rank scale, usage.
-- [Development](docs/development.md) — build/test/run, layout, env vars.
-- [User guide](docs/user-guide.md) — clean-Windows first run.
-- [Troubleshooting](docs/troubleshooting.md) — known failure signatures.
-- [Compatibility](docs/compatibility.md) — tested versions and guest matrix.
-- [Security](SECURITY.md) — local threat model and reporting.
+- [README](README.md): status, Phase 4 results, rank scale, usage.
+- [Development](docs/development.md): build/test/run, layout, env vars.
+- [User guide](docs/user-guide.md): clean-Windows first run.
+- [Troubleshooting](docs/troubleshooting.md): known failure signatures.
+- [Compatibility](docs/compatibility.md): tested versions and guest matrix.
+- [Security](SECURITY.md): local threat model and reporting.

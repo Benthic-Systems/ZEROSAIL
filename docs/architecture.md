@@ -1,14 +1,9 @@
 # Architecture
 
-Zero Sail is a Rust supervisor/launcher: `src/main.rs` parses the CLI and
-builds a `QemuConfig`, and `src/supervisor.rs` locates QEMU/`adb`, spawns
-QEMU, and drives the guest over QMP, a serial socket, and adb.
-In the run path, `src/probe.rs` supplies the default accelerator
-recommendation; separately, `probe` is its own subcommand reporting
-OS/arch, CPU, memory and disks.
-Research results themselves live in the [README](../README.md) summary
-and [results.md](results.md) evidence; this page describes how the code
-runs, not what any guest achieved.
+Rust supervisor/launcher. `src/main.rs`: CLI parsing and `QemuConfig`. `src/supervisor.rs`: locates QEMU/`adb`, spawns QEMU, drives the guest via QMP, serial socket, and adb. `src/probe.rs`: default accel in the run path, plus the `probe` subcommand (OS/arch, CPU, memory, disks). Results: [README](../README.md) and [results.md](results.md). This page covers code, not guest outcomes.
+
+> [!WARNING]
+> Project work is paused as of 2026-12-13. This page documents the code as built, not planned or in-progress work.
 
 ```text
 CLI (src/main.rs)
@@ -23,165 +18,64 @@ CLI (src/main.rs)
 
 ## CLI (`src/main.rs`)
 
-With no subcommand, `probe` runs. Subcommands: `probe [--json]`,
-`check-qemu`, `plan`, `smoke`, `boot-linux`, `boot-android`, `fgo-test`,
-`prep`, `setup`, `checkpoint`, `disk`, `play`, `gui`, `update`,
-`bridge`, `input-probe`, `fps-overlay`, `measure-fps`, `watch-boot`,
-`parse-anim`, `attribute-pcdump`, `memsample`, `image`, `help`.
-Shared flags parsed by
-`parse_config_args` include `--accel`, `--memory`, `--smp`, `--cpu`,
-`--machine`, `--audio-device`, `--audio-backend`, `--window`,
-`--no-grab` (deprecated no-op), `--bridge`/`--no-bridge`,
-`--vga-device`, `--virgl`, `--qmp-port`, `--vnc-port`, `--loadvm`,
-`--snapshot-after-boot`, `--snapshot-before-shutdown`, `--skip-install`,
-`--no-reinstall`, `--setprop`, `--launch-unity-extra`, `--no-drive-taps`,
-`--hold-open`, `--usb-tablet` (experimental touch path; windowed only —
-see below), and `--ram-guard-gb` (strict host-RAM guard; see the RAM
-guard note under
-[Data flow: `boot-android`](#data-flow-boot-android)).
-`boot-android`/`fgo-test` additionally select a guest profile with
-`--guest` and accept path/port overrides (`--kernel`, `--initrd`,
-`--cdrom`, `--disk`, `--serial-log`, `--serial-port`, `--adb-port`,
-`--net-device`, `--append`, `--timeout`, `--screendump` /
-`--apk-dir`, `--screendump-dir`, `--rounds`).
-Per-guest defaults are in [guests.md](guests.md); the full command
-cookbook is in [usage.md](usage.md).
-The planned patched-BlissOS guest image (codename `vinci`) is described in [vincios.md](vincios.md).
+- No subcommand runs `probe`.
+- Subcommands: `probe [--json]`, `check-qemu`, `plan`, `smoke`, `boot-linux`, `boot-android`, `fgo-test`, `prep`, `setup`, `checkpoint`, `disk`, `play`, `gui`, `update`, `bridge`, `input-probe`, `fps-overlay`, `measure-fps`, `watch-boot`, `parse-anim`, `attribute-pcdump`, `memsample`, `image`, `help`.
+- Shared flags (`parse_config_args`): `--accel`, `--memory`, `--smp`, `--cpu`, `--machine`, `--audio-device`, `--audio-backend`, `--window`, `--no-grab` (deprecated no-op), `--bridge`/`--no-bridge`, `--vga-device`, `--virgl`, `--qmp-port`, `--vnc-port`, `--loadvm`, `--snapshot-after-boot`, `--snapshot-before-shutdown`, `--skip-install`, `--no-reinstall`, `--setprop`, `--launch-unity-extra`, `--no-drive-taps`, `--hold-open`, `--usb-tablet` (experimental touch, windowed only, see below), `--ram-guard-gb` (strict host-RAM guard, see the RAM guard note under [Data flow: `boot-android`](#data-flow-boot-android)).
+- `boot-android`/`fgo-test` add `--guest` and path/port overrides: `--kernel`, `--initrd`, `--cdrom`, `--disk`, `--serial-log`, `--serial-port`, `--adb-port`, `--net-device`, `--append`, `--timeout`, `--screendump` / `--apk-dir`, `--screendump-dir`, `--rounds`.
+- Defaults [guests.md](guests.md); cookbook [usage.md](usage.md); patched-BlissOS image, codename `vinci`, [vincios.md](vincios.md).
 
 ## Accelerators (`src/probe.rs`)
 
-`probe::run()` reports OS/arch, CPU brand, hypervisor-present and
-hardware-virtualization (CPUID, or inferred from a running hypervisor),
-memory, and disks (SSDs first). The pure, unit-tested
-`recommend_accel(os, arch, has_virt)` returns: `whpx` on Windows x86_64
-with virt, `kvm` on Linux x86_64/aarch64 with virt, `hvf` on macOS
-aarch64 (or macOS x86_64 with virt), otherwise `tcg`.
-Every run subcommand defaults `accel` to this recommendation and lets
-`--accel` override it — which is how the Bliss 16 TCG form is spelled
-(see [guests.md](guests.md)).
+`probe::run()`: OS/arch, CPU brand, hypervisor-present, hardware virtualization (CPUID or inferred from a running hypervisor), memory, disks (SSDs first). Pure, unit-tested `recommend_accel(os, arch, has_virt)`: `whpx` for Windows x86_64 with virt, `kvm` for Linux x86_64/aarch64 with virt, `hvf` for macOS aarch64 or macOS x86_64 with virt, otherwise `tcg`. Run subcommands default to this; `--accel` overrides, which is how the Bliss 16 TCG form is spelled ([guests.md](guests.md)).
 
 ## QEMU command line (`QemuConfig::build_args`)
 
-`build_args()` assembles: `-accel`, `-m`, `-smp`, the display shape, and
-QMP at `tcp:127.0.0.1:4444,server=on,wait=off` (port from `qmp_port`,
-default 4444). The display is `-display sdl` with `--window`, otherwise
-`-display none` — or `-display egl-headless,gl=on` when headless and a
-GL-capable `--vga-device` is set (a GL device cannot realize under
-`-display none`); headless GL also starts `-vnc 127.0.0.1:<qmp+1>`
-(`--vnc-port`, `0` disables) for screendumps. Optional pieces, keyed off
-`QemuConfig` fields:
+`-accel`, `-m`, `-smp`, display, QMP `tcp:127.0.0.1:4444,server=on,wait=off` (port from `qmp_port`, default 4444). Display `-display sdl` with `--window`, else `-display none`; headless with GL-capable `--vga-device`: `-display egl-headless,gl=on` (a GL device cannot realize under `-display none`) plus `-vnc 127.0.0.1:<qmp+1>` (`--vnc-port`, `0` disables) for screendumps.
+
+Optional pieces by `QemuConfig` field:
 
 - Boot: `-kernel` / `-initrd` / `-append`; `-no-reboot` where set.
-- Serial: a socket chardev (`socket,id=ser0,host=127.0.0.1,port=<p>,server=on,wait=off`
-  + `-serial chardev:ser0`) when `serial_socket_port` is set — this
-  supersedes file serial in Android runs — else `-serial file:<path>`.
+- Serial: `socket,id=ser0,host=127.0.0.1,port=<p>,server=on,wait=off` plus `-serial chardev:ser0` when `serial_socket_port` is set (supersedes file serial in Android runs), else `-serial file:<path>`.
 - Machine/CPU: `-M <machine>`, `-cpu <cpu>` when set.
 - CD-ROM: `-drive file=<iso>,media=cdrom,if=ide,index=2,readonly=on`.
 - Data disk: `-drive file=<qcow2>,if=ide,index=0,format=qcow2`.
-- Network: `-netdev user,id=n0,hostfwd=tcp::<port>-10.0.2.15:5555` plus a
-  NIC device (default `virtio-net-pci`). This is QEMU user-mode
-  networking; the guest is statically addressed at 10.0.2.15 by the
-  serial setup below (gateway 10.0.2.2, DNS 10.0.2.3 in that same code).
-- Audio: `-audiodev <backend>,id=snd0` plus `intel-hda` +
-  `hda-duplex`, or `AC97`, or a named `--audio-device` value. The
-  backend is probe-picked with the host platform's static default
-  preferred (`dsound` on Windows when present; real host audio;
-  2026-12-12 probe: present in the local Windows build,
-  which offers `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`);
-  an explicit `--audio-backend` wins verbatim, and
-  `--audio-backend none` restores the old silent backend.
-- Experimental touch path: `-device qemu-xhci` + `-device usb-tablet`
-  when `usb_tablet` is set (`--usb-tablet`) and the display is
-  windowed — headless runs ignore the flag. Bliss maps the tablet to
-  `touch.deviceType = touchScreen` (shipped `.idc`) so guest clicks
-  arrive as TouchEvents; default off, experimental (caveats: README
-  Status/Phase 3, [user-guide](user-guide.md#driving-the-window-by-hand)).
-- `-loadvm <tag>` when restoring a snapshot; the two snapshot-*capture*
-  hooks are supervisor-side and emit no QEMU argument (unit-tested).
+- Network: `-netdev user,id=n0,hostfwd=tcp::<port>-10.0.2.15:5555` plus NIC (default `virtio-net-pci`). QEMU user-mode networking; guest statically addressed 10.0.2.15 by the serial setup below (gateway 10.0.2.2, DNS 10.0.2.3 in that same code).
+- Audio: `-audiodev <backend>,id=snd0` plus `intel-hda` and `hda-duplex`, or `AC97`, or named `--audio-device`. Backend probe-picked, host platform static default preferred (`dsound` on Windows when present; real host audio; 2026-12-12 probe: present in the local Windows build, which offers `none`/`dbus`/`dsound`/`jack`/`sdl`/`spice`/`wav`). Explicit `--audio-backend` wins verbatim; `--audio-backend none` restores the old silent backend.
+- Experimental touch: `-device qemu-xhci` plus `-device usb-tablet` when `usb_tablet` is set (`--usb-tablet`) and the display is windowed (headless ignores). Bliss maps the tablet to `touch.deviceType = touchScreen` (shipped `.idc`) so clicks arrive as TouchEvents. Default off. Caveats: README Status/Phase 3, [user-guide](user-guide.md#driving-the-window-by-hand).
+- `-loadvm <tag>` when restoring. The two snapshot-capture hooks are supervisor-side, emit no QEMU argument (unit-tested).
 
-`locate_qemu()` tries `$ZERO_SAIL_QEMU`, legacy `$FGO_EMU_QEMU`, then
-PATH, then common install dirs; `locate_adb()` similarly tries
-`$ZERO_SAIL_ADB`, legacy `$FGO_EMU_ADB`, then PATH (and the WinGet
-Platform-Tools install on Windows). See
-[development.md](development.md#environment-variables).
+> [!NOTE]
+> `--usb-tablet` is experimental and windowed-only. Headless runs ignore the flag.
+
+`locate_qemu()`: `$ZERO_SAIL_QEMU`, `$FGO_EMU_QEMU` (legacy), PATH, common install dirs. `locate_adb()`: `$ZERO_SAIL_ADB`, `$FGO_EMU_ADB` (legacy), PATH, WinGet Platform-Tools on Windows. See [development.md](development.md#environment-variables).
 
 ## Driving the guest
 
-Three channels, all in `supervisor.rs`:
+Three channels in `supervisor.rs`:
 
-- **QMP** (`QmpClient`): greeting, `qmp_capabilities`, then commands —
-  `query-status`/`query-version` (smoke), `screendump` (PNG, PPM
-  fallback), `human-monitor-command` with `savevm <tag>`,
-  `system_powerdown`, `quit`. Shutdown is tried in that order:
-  powerdown, QMP quit, kill.
-- **Serial socket** (`SerialLink`, Android runs default port 7777):
-  bidirectional. Output is mirrored to the serial log file and scanned
-  for the `console:/ #` prompt; on prompt (and every 60 s after, unless
-  suppressed) the harness types `SERIAL_DIAG_COMMANDS` into the guest
-  root shell: rename the NIC to `eth0`, add static 10.0.2.15/24 plus
-  routes in Android's netd tables, set DNS, enable the native bridge,
-  and start adbd on TCP 5555 (`service.adb.tcp.port` + restart).
-  This path only exists where the guest presents a console shell —
-  README notes serial-root diagnostics exist only on Android-x86 9
-  (see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)).
-- **adb**: `AndroidSession` wraps every call as `adb -s 127.0.0.1:<port>`
-  (shell, push/pull, install-multiple, logcat, screendump-adjacent
-  `input` taps). Child commands run through `run_with_timeout`, which
-  captures output via temp files so a chatty child cannot deadlock on a
-  full pipe.
+- **QMP** (`QmpClient`): greeting, `qmp_capabilities`, then `query-status`/`query-version` (smoke), `screendump` (PNG, PPM fallback), `human-monitor-command` with `savevm <tag>`, `system_powerdown`, `quit`. Shutdown: powerdown, QMP quit, kill.
+- **Serial** (`SerialLink`, Android default port 7777): bidirectional, mirrored to the serial log, scanned for `console:/ #`. On prompt, and every 60 s after unless suppressed, types `SERIAL_DIAG_COMMANDS` into the guest root shell: NIC to `eth0`, static 10.0.2.15/24 plus routes in Android netd tables, DNS, native bridge enabled, adbd on TCP 5555 (`service.adb.tcp.port` plus restart). Only where the guest has a console shell; serial-root diagnostics exist only on Android-x86 9 ([troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)).
+- **adb**: `AndroidSession` wraps each call as `adb -s 127.0.0.1:<port>` (shell, push/pull, install-multiple, logcat, screendump-adjacent `input` taps). `run_with_timeout` captures output via temp files, so a chatty child cannot deadlock on a full pipe.
 
 ## Data flow: `boot-android`
 
-1. `guest_profile()` picks kernel/initrd/ISO/data-disk paths (guests.md).
-2. A host RAM guard check (`ram_guard_check`) runs before any side
-   effect — every spawning path (`smoke`, `boot-linux`, `boot-android`,
-   `fgo-test`) does this; `plan` never spawns, so it never refuses.
-   Warn-only by default (guest + 4 GiB margin); `--ram-guard-gb N`
-   makes it strict (a refusal creates no disk and spawns no QEMU). On
-   Windows the verdict runs on commit headroom (`GlobalMemoryStatusEx`
-   `ullAvailPageFile` — the pool QEMU's `-m` draws from, and the
-   ceiling `cannot set up guest memory 'pc.ram'` hits); physical-RAM
-   pressure alone is an advisory NOTE (guest RAM will be
-   pagefile-backed — paging slowdown, spawn still fine).
-3. `AndroidSession::spawn` validates kernel/initrd/CD-ROM exist, creates
-   the 16G qcow2 data disk if absent (`ensure_qcow2` via `qemu-img`),
-   and — for `--loadvm` — fails fast unless `qemu-img snapshot -l` lists
-   the tag on that disk.
-4. If the kernel append contains `DATA=` and the disk has no ext
-   superblock where the formatter puts it, the one-shot formatter runs
-   (below); an already-formatted disk is reused untouched.
-5. QEMU spawns; serial link connects; the session polls
-   `adb shell getprop sys.boot_completed` (first attempt at +5 s, then
-   every 5 s until adbd answers, then every 2 s) while pumping serial,
-   until `=1`, QEMU exit, or timeout.
-6. On success: optional `--snapshot-after-boot` (after a 20 s settle),
-   a QMP screendump (default `images/android-boot.png`), a `/data`
-   mount check, optional `--snapshot-before-shutdown`, then shutdown.
-   PASS is exactly `sys.boot_completed=1` (Rank S in README terms).
+The diagram below covers spawn, loadvm check, formatter decision, wait loop, and shutdown. Prose-only details:
+
+1. `guest_profile()` picks kernel/initrd/ISO/data-disk paths ([guests.md](guests.md)).
+2. `ram_guard_check` runs before any side effect on every spawning path (`smoke`, `boot-linux`, `boot-android`, `fgo-test`); `plan` never spawns, so never refuses. Default warn-only (guest plus 4 GiB margin); `--ram-guard-gb N` makes it strict (refusal creates no disk, spawns no QEMU). Windows verdict uses commit headroom (`GlobalMemoryStatusEx` `ullAvailPageFile`, the pool QEMU's `-m` draws from and the ceiling `cannot set up guest memory 'pc.ram'` hits). Physical-RAM pressure alone is an advisory NOTE (guest RAM pagefile-backed, paging slowdown, spawn still fine).
+3. `AndroidSession::spawn` validates kernel/initrd/CD-ROM exist, creates the 16G qcow2 data disk if absent (`ensure_qcow2` via `qemu-img`), and for `--loadvm` fails fast unless `qemu-img snapshot -l` lists the tag on that disk.
+4. On success: optional `--snapshot-after-boot` (20 s settle), QMP screendump (default `images/android-boot.png`), `/data` mount check, optional `--snapshot-before-shutdown`, then shutdown. PASS is exactly `sys.boot_completed=1` (Rank S in README).
 
 ## Data flow: `fgo-test`
 
-Same spawn/boot spine, then: keyguard dismiss (including a swipe-up —
-see [troubleshooting.md](troubleshooting.md)), a best-effort `adb root`
-+ reconnect, the optional after-boot snapshot point (before install),
-`push_houdini_if_present`, guest-audio checks, then
-`adb install-multiple -r <splits>` (one reconnect-and-retry), a
-native-bridge readiness poll, immersive-mode pre-seeding, a `monkey`
-launch, timed screendumps (6/12/20/45 s), an smaps capture, then taps
-driving toward later screens and `late_rounds` observation rounds
-(taps alternate centre / data-update START position so late dialogs
-still get tapped on slow guests). At the end it captures logcat and a
-tombstone if present, classifies from foreground activity + logcat
-signatures (not launched / blocked-at-init / blocked-at-render /
-launched), optionally takes the before-shutdown snapshot, and shuts
-down. On Android-x86 only, the serial-gated diagnostics (PC sampler,
-stall snapshot, network strace) also run between launch and driving.
-`--hold-open` parks the session instead of shutting down (stop via a
-`STOP` file, stdin `quit`, or QMP), a game-presence tracker ends the
-drive/late phases early if the game main pid disappears, and
-`--no-drive-taps` / `--setprop` / `--launch-unity-extra` alter driving
-and launch as documented in the CLI help.
-Full evidence and outcomes: [results.md](results.md).
+Same spine plus the diagram below. Prose-only details:
+
+- Keyguard dismiss including swipe-up ([troubleshooting.md](troubleshooting.md)), best-effort `adb root` plus reconnect, optional after-boot snapshot before install.
+- `push_houdini_if_present`, guest-audio checks, `adb install-multiple -r <splits>` (one reconnect retry), native-bridge readiness poll, immersive-mode pre-seeding, `monkey` launch.
+- Timed screendumps (6/12/20/45 s), smaps capture, taps to later screens, `late_rounds` observation rounds. Taps alternate centre / data-update START so late dialogs still get tapped on slow guests.
+- End: logcat and tombstone if present, classification from foreground activity plus logcat signatures (not launched / blocked-at-init / blocked-at-render / launched), optional before-shutdown snapshot, shutdown.
+- Android-x86 only: serial-gated diagnostics (PC sampler, stall snapshot, network strace) between launch and driving.
+- `--hold-open` parks the session (stop via `STOP` file, stdin `quit`, or QMP); a game-presence tracker ends drive/late phases early if the game main pid disappears; `--no-drive-taps` / `--setprop` / `--launch-unity-extra` alter driving and launch as documented in CLI help. Evidence: [results.md](results.md).
 
 ```mermaid
 flowchart TD
@@ -222,77 +116,35 @@ flowchart TD
     AD --> S2["Shutdown ladder<br/>system_powerdown, then QMP quit, then kill"]
 ```
 
-The flow above follows `AndroidSession::spawn` and `wait_boot_completed` in
-`supervisor.rs`: serial diagnostics run only when the guest root prompt
-appears, and the `fgo-test` branch alone drives taps and late rounds after launch.
+The flow follows `AndroidSession::spawn` and `wait_boot_completed` in `supervisor.rs`: serial diagnostics only when the guest root prompt appears, and only `fgo-test` drives taps and late rounds after launch.
 
 ## First-run UX and checkpoints (`src/launcher.rs`)
 
-`setup` (prerequisite checks, guest-prep offer, FGO splits check, next
-command) and `checkpoint save|list|restore|delete` live in `launcher.rs`,
-dispatched from `main.rs`. Checkpoints are host-side copies of the
-profile data disk under `images/checkpoints/` with a sha256 record and a
-metadata text file — disk files, not internal snapshots (`savevm` is
-blocked on the WHPX path). `list` shows the recorded sha256 state
-(`--verify` re-hashes), `restore` keeps a `.bak`
-of the current disk and re-checks. See [packaging.md](packaging.md) and
-[user-guide.md](user-guide.md).
+`setup` (prerequisite checks, guest-prep offer, FGO splits check, next command) and `checkpoint save|list|restore|delete` in `launcher.rs`, from `main.rs`. Checkpoints are host-side copies of the profile data disk under `images/checkpoints/`, disk files not internal snapshots (`savevm` blocked on the WHPX path), with a sha256 record and metadata text file. `list` shows the recorded sha256 (`--verify` re-hashes); `restore` keeps a `.bak` of the current disk and re-checks. See [packaging.md](packaging.md) and [user-guide.md](user-guide.md).
 
 ## Interactive launchers (`src/tui.rs`, `src/gui.rs`)
 
-`zero-sail play` is a ratatui/crossterm TUI and `zero-sail gui` an
-egui/eframe window; both front the same code
-paths: `AndroidSession::spawn`/`shutdown` for the VM (run on worker
-threads so the UI keeps rendering) and — in the TUI — the `launcher`
-checkpoint functions (the GUI has no checkpoint or FGO-launch action
-yet). The TUI state machine keeps key handling pure (`App::handle_key`
-returns `Effect` values) and receives background results over channels
-(`VmEvent`/`JobEvent`); the runtime half executes the effects. Per-profile
-settings (memory, SMP, CPU, renderer, video mode, append override, audio
-backend, machine, VGA device, audio device, USB tablet, RAM guard —
-plus an accelerator override the GUI edits and the TUI round-trips)
-persist in the shared `images/launcher-settings.json` and are layered onto
-the shared `profile_base_config` launch shape by `tui::apply_settings`.
-`QemuConfig::quiet_stdio` keeps QEMU's own output off the TUI's terminal
-(the GUI captures it to `target/qemu-gui.log`). Screens, keys and the
-config format: [launcher.md](launcher.md).
+`zero-sail play`: ratatui/crossterm TUI. `zero-sail gui`: egui/eframe window. Both front `AndroidSession::spawn`/`shutdown` (worker threads, UI keeps rendering); the TUI also has `launcher` checkpoint functions (the GUI has no checkpoint or FGO-launch action). TUI state machine: pure key handling (`App::handle_key` returns `Effect`), background results over channels (`VmEvent`/`JobEvent`), runtime half executes effects. Per-profile settings (memory, SMP, CPU, renderer, video mode, append override, audio backend, machine, VGA device, audio device, USB tablet, RAM guard, plus an accelerator override the GUI edits and the TUI round-trips) persist in shared `images/launcher-settings.json`, layered onto shared `profile_base_config` by `tui::apply_settings`. `QemuConfig::quiet_stdio` keeps QEMU output off the TUI terminal (GUI captures to `target/qemu-gui.log`). Screens, keys, format: [launcher.md](launcher.md).
 
 ## Screendumps under headless GL (`src/vnc_client.rs`)
 
-When a GL scanout has no QMP surface (`no surface`), the supervisor
-captures through the loopback VNC/RFB listener it started with
-`-vnc 127.0.0.1:<qmp+1>`; `vnc_client.rs` is the RFB 3.8 client that
-requests a raw framebuffer update. `--vnc-port` forces the port and `0`
-disables it; the QMP screendump remains the fallback path.
+GL scanout with no QMP surface (`no surface`): capture through the loopback VNC/RFB listener started with `-vnc 127.0.0.1:<qmp+1>`. `vnc_client.rs` is an RFB 3.8 client requesting a raw framebuffer update. `--vnc-port` forces the port, `0` disables; QMP screendump stays the fallback.
 
 ## Persistent `DATA=` disk and the formatter
 
-Android guests boot with `DATA=/dev/sda1` on the kernel append line
-(guests.md). The guest initrd mounts that device verbatim and never
-formats it, so a blank disk must arrive partitioned and ext4-formatted.
-Detection is conservative: `disk_needs_format` reads sector 2050 (the
-superblock sector for the partition the formatter writes at sector
-2048) via `qemu-img dd` and checks the ext magic `0xEF53`; a read
-failure is treated as "already formatted" — never wipe on a guess.
+Android guests boot `DATA=/dev/sda1` on the kernel append ([guests.md](guests.md)). The initrd mounts it verbatim and never formats, so a blank disk must arrive partitioned and ext4-formatted. Conservative detection: `disk_needs_format` reads sector 2050 (the superblock sector for the partition written at sector 2048) via `qemu-img dd` and checks ext magic `0xEF53`.
 
-Formatting is a one-shot Alpine guest (`format_data_disk`): the same
-tiny Linux kernel/initramfs as `boot-linux`
-(`images/vmlinuz-virt`, `images/initramfs-busybox.cpio.gz`, prepared
-by `zero-sail prep linux-smoke`),
-booted with the data disk
-attached and `zero-sail-format-data` on its cmdline. Its `/init`
-hand-writes a single-partition MBR, then — on a later boot, once the
-running kernel can see `/dev/sda1` — runs `mke2fs` ext4 and prints the
-`ZERO-SAIL-DATA-FORMATTED` sentinel; `images/format-data.log` captures
-the serial output. Up to three boots are attempted because the first
-boot powers off after the MBR write.
+> [!CAUTION]
+> A read failure counts as "already formatted". Never wipe a disk on a guess.
+
+Formatting: one-shot Alpine guest (`format_data_disk`), same tiny kernel/initramfs as `boot-linux` (`images/vmlinuz-virt`, `images/initramfs-busybox.cpio.gz`, prepared by `zero-sail prep linux-smoke`), booted with the data disk attached and `zero-sail-format-data` on its cmdline. `/init` hand-writes a single-partition MBR, then on a later boot, once the kernel sees `/dev/sda1`, runs `mke2fs` ext4 and prints the `ZERO-SAIL-DATA-FORMATTED` sentinel; `images/format-data.log` captures serial output. Up to three boots because the first powers off after the MBR write.
 
 ## Snapshots
 
-Internal qcow2 `savevm` snapshots on the data disk, captured via the
-HMP-over-QMP path and restored with `-loadvm`. Mechanics, the
-tag-tuple naming convention, and the measured numbers are in
-[snapshots.md](snapshots.md).
+Internal qcow2 `savevm` snapshots on the data disk, via HMP-over-QMP, restored with `-loadvm`. Mechanics, tag-tuple naming, measured numbers: [snapshots.md](snapshots.md).
+
+> [!IMPORTANT]
+> A later restore run must match the capture tuple: accel, cpu, smp, memory, and machine. QEMU requires this; the harness does not check it.
 
 ```mermaid
 flowchart TD
@@ -316,21 +168,8 @@ flowchart TD
     O -- "no" --> Q["Proceed with the normal run path<br/>for example reinstall after an after-boot restore"]
 ```
 
-This lifecycle is the supervisor-side view from `save_snapshot` and the
-`--loadvm` spawn check in `supervisor.rs`; see [snapshots.md](snapshots.md)
-for capture mechanics, tag discipline, and measured restore numbers.
+Supervisor-side view from `save_snapshot` and the `--loadvm` spawn check in `supervisor.rs`; see [snapshots.md](snapshots.md) for capture mechanics, tag discipline, and restore numbers.
 
 ## Where outputs land
 
-Everything generated lives under `images/` (gitignored — see
-[development.md](development.md#images-policy)). Typical contents:
-guest kernels/initrds/ISOs and the per-guest `*-data.qcow2` disks,
-`images/houdini9_y.sfs`, `images/android-boot.log`,
-`images/android-boot.png`, `images/linux-boot.log`,
-`images/format-data.log`, the user-supplied splits under
-`images/fgo/`, and `fgo-test` evidence under `images/fgo-test/`
-(screendump PNGs, `fgo-logcat.txt`, `fgo-smaps-<label>.txt` /
-`fgo-maps-<label>.txt`, `fgo-pc.txt`, `fgo-stall-snapshot*.txt`,
-`fgo-strace.txt`, `tombstone_00.txt`), plus disk-file checkpoints under
-`images/checkpoints/` (`<name>.qcow2` + `.sha256` + `.txt` metadata,
-written by `checkpoint save`).
+All under `images/` (gitignored, see [development.md](development.md#images-policy)): guest kernels/initrds/ISOs, per-guest `*-data.qcow2`, `images/houdini9_y.sfs`, `images/android-boot.log`, `images/android-boot.png`, `images/linux-boot.log`, `images/format-data.log`, user splits in `images/fgo/`, `fgo-test` evidence in `images/fgo-test/` (screendump PNGs, `fgo-logcat.txt`, `fgo-smaps-<label>.txt` / `fgo-maps-<label>.txt`, `fgo-pc.txt`, `fgo-stall-snapshot*.txt`, `fgo-strace.txt`, `tombstone_00.txt`), disk-file checkpoints in `images/checkpoints/` (`<name>.qcow2` plus `.sha256` plus `.txt` metadata, from `checkpoint save`).

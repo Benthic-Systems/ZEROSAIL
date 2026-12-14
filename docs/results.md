@@ -42,7 +42,7 @@ claim. Existing-save transfer (引継ぎ) was **not** tested.
    reactive GOT IT tap targets the glyph centre ~(617,202) @1024×768.
    BACK is a designed no-op on that window.
 
-## Android-x86 9 — post-disclaimer stall
+## Android-x86 9: post-disclaimer stall
 
 Disclaimer → black screen at ~90 s, persisting ≥12 min; taps reach the
 game but it never advances. Evidence (Houdini 9): all-thread strace (103
@@ -53,15 +53,19 @@ network-filtered strace shows **zero game** network syscalls while
 UnityChoreographer `recvfrom`s the vsync pipe every ~16.6 ms; `/proc/io`
 `read_bytes` is unchanged between snapshots while `files/data` is empty.
 Retest with enriched SSE gave an identical stall, so SSE-only CPUID
-gating is ruled out (the `+AVX` variant remains queued). Conclusion: a
+gating is ruled out (the `+AVX` variant was never run (work paused 2026-12-13).). Conclusion: a
 local wait, most consistent with an async-load completion signal lost
-under Houdini 9 vs Unity 6000.0.68f1 — a translator incompatibility, not
+under Houdini 9 vs Unity 6000.0.68f1: a translator incompatibility, not
 a network problem. The Houdini 12 transplant along the way was
 root-caused to a mangled zip-archive symbol cluster (a fix changed the
 crash signature); full chronology in
 [troubleshooting](troubleshooting.md).
 
-## Bliss 15 — download completes, title load crashes (ARM32)
+> [!CAUTION]
+> Work paused 2026-12-13. The `+AVX` variant was never run, so SSE-only CPUID gating
+> was ruled out on enriched SSE evidence alone.
+
+## Bliss 15: download completes, title load crashes (ARM32)
 
 Here Houdini ships in-system and the stall above disappears: disclaimer →
 data-update prompt → **1.37 GB download completes (Rank C+)** → a
@@ -80,13 +84,12 @@ deterministic crash while loading the title screen on the graphics thread
   [troubleshooting.md](troubleshooting.md).
 - **Job-worker canary:** `-job-worker-count 0` was parsed live and
   halved the post-download VA burst, but did not create headroom
-  (already in the fatal envelope). Next run R7: `-systemallocator
-  -job-worker-count 0`.
+  (already in the fatal envelope). No further run was attempted (work paused 2026-12-13).
 - The arm64 bundle on this guest: bare `qemu64` dies instantly
   (`0xdead0000`, Houdini64 CPU-feature gate). The **exact load-bearing
   CPU string** is
   `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq` (do not trim).
-  With it: Rank B at title (2026-12-11 21:57), then **Rank EX r4** —
+  With it: Rank B at title (2026-12-11 21:57), then **Rank EX r4**:
   login 22:27:32, `BattleScene` 22:28:18, tutorial battle entered and
   combat resolved (enemy HP 100,000 → 92,713; Saber NP 0% → 5%).
   Measured at title: median present interval 32.711 ms = **30.57 FPS**,
@@ -96,20 +99,20 @@ deterministic crash while loading the title screen on the graphics thread
   tail-median 13.10, full-window median 18.3; r6 same-session baseline
   period 7.34 FPS (136.2 ms) / median 11.46. Zero frames ≤20 ms → never
   at the cap during combat; raster/CPU-bound, not vsync-bound (2026-12-12
-  attribution: the CPU cost is the Houdini translator runtime — 80% of
+  attribution: the CPU cost is the Houdini translator runtime: 80% of
   UnityMain samples in `libhoudini.so`; field log in
   [optimization.md](optimization.md)).
   **VirGL arm64 r1 never launched** ("Unable to initialize the Unity
   Engine Graphics API"), with 52× SET_SCANOUT (ctrl `0x103` / error
-  `0x1203`); QEMU exited `0xc0000005` — superseded 2026-12-12 by the
+  `0x1203`); QEMU exited `0xc0000005`, superseded 2026-12-12 by the
   `video=1024x768 HWC=drm_minigbm GRALLOC=minigbm_arcvm` shape, which
   runs FGO combat end-to-end (dwell presents in the ~30 FPS region in
   the recorded rings; E1/E5 title/map tests found production ≈
-  presents, invariant at 144 Hz — production-bound there, not a
+  presents, invariant at 144 Hz: production-bound there, not a
   present-side hold; attack effects translation-bound). See
   [optimization.md P4](optimization.md).
 
-## Bliss 16 — x86_64 guest; arm64 bundle needs TCG on this host
+## Bliss 16: x86_64 guest; arm64 bundle needs TCG on this host
 
 Bliss 16 is an x86_64 BlissOS guest (Android 13); the arm64-v8a bundle runs
 through `libndk_translation` 0.2.3. Under WHPX it aborts in a Unity job
@@ -136,5 +139,5 @@ restore measured 26 s vs ~3 min cold. See
 ## Attempted and discarded
 
 - **`HWC=drmfb GRALLOC=gbm` on Bliss 15** (candidate low-VA graphics
-  profile): the guest never reaches `boot_completed` — graphics init
+  profile): the guest never reaches `boot_completed`. Graphics init
   wedges with no usable DRM device on QEMU std-VGA. Not viable.

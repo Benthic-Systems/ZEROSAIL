@@ -30,7 +30,7 @@ is untested in docs/compatibility.md. -->
 
 <!--
 What should Zero Sail do differently? A new flag, a diagnostic capture,
-a guest profile, a packaging step — be concrete about the user-visible
+a guest profile, a packaging step. Be concrete about the user-visible
 behaviour. Keep the localhost-only model in SECURITY.md: no externally
 exposed control ports.
 -->
@@ -40,7 +40,7 @@ exposed control ports.
 <!--
 What would prove the change worked? Screendumps at which phase,
 logcat/smaps captures, sys.boot_completed, download completion,
-title/login screens — and where the harness writes them
+title/login screens, and where the harness writes them
 (images/fgo-test/). If classification needs a long TCG run, say so and
 estimate the rounds/timeout required.
 -->

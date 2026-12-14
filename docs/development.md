@@ -23,7 +23,7 @@ implemented (first-run UX: `zero-sail setup` + `zero-sail checkpoint` +
 the `play` TUI and `gui` window, in
 `src/launcher.rs`/`src/tui.rs`/`src/gui.rs`) and what is *not* built
 yet (icon, installer, stable release process, signing ceremony/key
-pinning; still planned — the portable zip, experimental Linux/macOS
+pinning; still planned. The portable zip, experimental Linux/macOS
 tarballs and `SHA256SUMS.txt` already publish automatically on
 pre-release tags).
 
@@ -34,10 +34,11 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 `cargo run -- boot-android [--guest ...]` or
 `cargo run -- fgo-test [--guest ... --apk-dir DIR]`.
 
-> **Tip — isolated target dir:** if a live `cargo run` guest session
-> is in progress, point concurrent test/build commands at a separate
-> target directory (e.g. set `CARGO_TARGET_DIR` to a scratch dir) so
-> they do not contend with the running build's `target/`.
+> [!TIP]
+> **Isolated target dir.** If a live `cargo run` guest session is in progress,
+> point concurrent test/build commands at a separate target directory (e.g. set
+> `CARGO_TARGET_DIR` to a scratch dir). They then do not contend with the
+> running build's `target/`.
 
 ## Repo layout
 
@@ -51,7 +52,7 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 | `src/gui.rs` | The `gui` egui launcher: window over the same settings/launch path as `play`, serial-log tail, background update check/banner. No checkpoint/FGO-launch screens (see [launcher.md](launcher.md)). |
 | `src/disk.rs` | `zero-sail disk info\|snapshots\|compact`: qemu-img inspection and offline compaction of qcow2 images (see [usage.md](usage.md#storage-discard-and-compaction)). |
 | `src/memsample.rs` | `zero-sail memsample`: read-only host+guest RAM sampler (JSONL) for the RAM audit (see [diagnostics.md](diagnostics.md#ram-sampling-zero-sail-memsample)). |
-| `src/update.rs` | `zero-sail update`: checksum-verified self-update from GitHub releases, also gated on detached minisign over `SHA256SUMS.txt` — both pins are empty placeholders today, so it warns `not-configured` and proceeds checksum-only (fail-closed once real keys are pinned; see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)). |
+| `src/update.rs` | `zero-sail update`: checksum-verified self-update from GitHub releases, also gated on detached minisign over `SHA256SUMS.txt`: both pins are empty placeholders today, so it warns `not-configured` and proceeds checksum-only (fail-closed once real keys are pinned; see [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)). |
 | `src/image.rs` + `src/image/` | `zero-sail image`: pure-Rust Bliss ISO/SquashFS/ext4 inspect/unpack/apply/pack/tree-diff pipeline (see [image-tools.md](image-tools.md)). |
 | `src/host_tools/` | Host-side analysis tools (all Rust): `measure-fps` (QMP screendump burst → SHA-256 frame hashes → sampled-FPS summary), `watch-boot` (adb `sys.boot_completed` poller), `parse-anim` (SurfaceFlinger `--latency` → frame-interval/FPS stats), `attribute-pcdump` (RIP → DSO attribution + hot-region histograms). |
 | `src/bridge.rs` | Rust mouse→touch bridge (`zero-sail bridge`): `WH_MOUSE_LL` hook swallows in-window clicks/wheel (QEMU never grabs/warps), client→guest mapping via `wm size` (override-aware), adb tap/swipe injection (tap, drag, hold ≥400 ms, wheel fling), click-to-focus, heartbeat/hook watchdog, patient startup. Auto-spawned for `--window` runs. Pure gesture/wheel/mapping math is unit-tested; the Win32 hook/pump is `cfg(windows)`. |
@@ -62,7 +63,7 @@ In short: run `cargo run -- prep --guest <profile>` once (see
 | `src/platform.rs` | Host-platform helpers (default audio backend, executable names, install paths). |
 | `src/vnc_client.rs` | Minimal RFB 3.8 client used for screendumps when headless GL has no QMP surface. |
 | `tools/pcdump/` | Separate small Rust crate: SEIZE-based PC/stack sampler that runs *in the guest* (static musl build; see [troubleshooting.md](troubleshooting.md#diagnostic-tooling-pointers)). Not part of the main binary. |
-| `tools/guest-tools/` | Separate small Rust crate: the in-guest ports of the last shell helpers — `zero-sail-guest-tools census-cap` / `dso-attr` — cross-built as a static x86_64 musl binary. `dso-attr` includes `src/host_tools/pcattr.rs` by path, so host and guest attribution are one implementation (see [diagnostics.md](diagnostics.md#build-guest-tools)). |
+| `tools/guest-tools/` | Separate small Rust crate: the in-guest ports of the last shell helpers, `zero-sail-guest-tools census-cap` / `dso-attr`, cross-built as a static x86_64 musl binary. `dso-attr` includes `src/host_tools/pcattr.rs` by path, so host and guest attribution are one implementation (see [diagnostics.md](diagnostics.md#build-guest-tools)). |
 | `tools/iso-label/` | Separate small Rust crate: read or rewrite the ISO9660 volume identifiers (PVD + Joliet) to an Android-safe name (see [its README](../tools/iso-label/README.md)). |
 | `tools/prep-init/` | Separate small Rust crate: the initramfs `/init` (PID 1) ported from `src/prep-init.sh` - formatter, MBR construction, sentinels and poweroff. Cross-built as a static x86_64 musl binary; `build.rs` embeds it when present and `src/prep.rs` falls back to the shell script until a boot test proves it. |
 | `scripts/census-cap.sh`, `scripts/dso-attr.sh` | Legacy guest-side shell helpers, kept only until the `tools/guest-tools` binaries are verified on-device. New work uses `zero-sail-guest-tools census-cap\|dso-attr`. |
@@ -91,10 +92,10 @@ prep further (README, [Packaging](../README.md#packaging)). All prep
   and all run outputs (serial logs, screendumps, logcat/smaps/PC/
   strace captures) live under `images/` and are **never committed**.
 - FGO splits are **user-supplied only**: Zero Sail never downloads or
-  bundles them ("nothing proprietary is bundled or downloaded" —
-  README). They sit under `images/fgo/` locally.
+  bundles them ("nothing proprietary is bundled or downloaded", per
+  the README). They sit under `images/fgo/` locally.
 - The prep commands *do* download official guest/tool images (guest
-  ISOs, Alpine packages, BusyBox, Houdini sfs) — into `images/`
+  ISOs, Alpine packages, BusyBox, Houdini sfs), into `images/`
   only, following the pinned URLs/sizes in `src/prep.rs`.
 
 ## Environment variables
@@ -121,7 +122,7 @@ prints the same install hints when QEMU is not found.
 - Pure-function cores with inline `#[cfg(test)]` unit tests beside
   them: `recommend_accel` in `probe.rs`, and `build_args` substring
   assertions (accel/memory/QMP, guest boot args, Android devices,
-  `-loadvm` emission — and that the snapshot hooks emit *no* QEMU
+  `-loadvm` emission, and that the snapshot hooks emit *no* QEMU
   arg) plus ext-superblock magic detection in `supervisor.rs`.
 - Comments record *why*, especially hard-won quirks: the WHPX XSAVE
   note on `qemu64`, the `qemu-img dd skip=` silent-empty-output

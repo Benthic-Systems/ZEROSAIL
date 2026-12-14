@@ -42,13 +42,13 @@ assignees: ""
 ## Screendump / logcat excerpts
 
 <!--
-Paste only the relevant excerpt — the matching screendump frame name
+Paste only the relevant excerpt, the matching screendump frame name
 (e.g. images/fgo-test/fgo-late-*.png) and the logcat lines around the
 failure.
 
 WARNING: redact account/session tokens, passwords, and anything
 private before pasting. `fgo-logcat.txt` lives at
-images/fgo-test/fgo-logcat.txt — do not paste the whole file if it
+images/fgo-test/fgo-logcat.txt. Do not paste the whole file if it
 contains account material. Never attach APKs, ISOs, or disk images.
 -->
 

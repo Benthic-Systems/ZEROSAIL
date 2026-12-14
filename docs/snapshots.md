@@ -9,9 +9,9 @@ cold-booting. The snapshot and resume flags, all parsed in
 |---|---|---|
 | `--snapshot-after-boot <tag>` | Supervisor hook (no QEMU arg) | After `sys.boot_completed=1` plus a 20 s settle, `savevm <tag>` runs. In `fgo-test` the point is after boot/keyguard/`adb root`, **before** install. |
 | `--loadvm <tag>` | QEMU startup arg (`-loadvm <tag>`) | Restores the tagged snapshot instead of cold-booting. Fails fast before spawn if `qemu-img snapshot -l` does not list the tag on the data disk. |
-| `--snapshot-before-shutdown <tag>` | Supervisor hook (no QEMU arg) | `savevm <tag>` just before final shutdown — an end-of-run checkpoint (e.g. post-download state), with no settle wait. |
+| `--snapshot-before-shutdown <tag>` | Supervisor hook (no QEMU arg) | `savevm <tag>` just before final shutdown: an end-of-run checkpoint (e.g. post-download state), with no settle wait. |
 | `--skip-install` (`fgo-test` only) | Supervisor hook (no QEMU arg) | Resume mode for `--loadvm`: skips `install-multiple`, the Houdini sfs push/wait, the snapshot-after-boot capture, and the monkey launch, so a restored already-running app (e.g. mid-download) is shepherded by the drive/late phases instead of being killed and relaunched. The restored logcat is preserved to `fgo-logcat-restored.txt` before the usual enlarge+clear, scoping end-of-run classification to the resumed epoch. `pm path` still verifies the package is present in the snapshot. |
-| `--no-reinstall` (`fgo-test` only) | Supervisor hook (no QEMU arg) | Install-skip for an operator-asserted persistent disk: only `adb install-multiple` is skipped — the `pm path`/package-version verify, Houdini push, bridge wait, and monkey launch all still run (unlike `--skip-install`, nothing is resumed). `--skip-install` dominates when both are given. |
+| `--no-reinstall` (`fgo-test` only) | Supervisor hook (no QEMU arg) | Install-skip for an operator-asserted persistent disk: only `adb install-multiple` is skipped: the `pm path`/package-version verify, Houdini push, bridge wait, and monkey launch all still run (unlike `--skip-install`, nothing is resumed). `--skip-install` dominates when both are given. |
 | `--setprop KEY=VALUE` (`fgo-test` only, repeatable) | Supervisor hook (no QEMU arg) | Batched `adb setprop` immediately before launch (after the bridge wait). Affects only late-bound prop readers (app-startup/zygote-fork); early/boot-time props (`ro.*`, zygote/system_server-init values) need cmdline or reboot channels instead. Malformed entries (no `=`) are ignored with a note. |
 | `--launch-unity-extra "ARGS"` (`fgo-test` only) | Supervisor hook (no QEMU arg) | Launch via `am start -e unity "ARGS"` instead of monkey (e.g. Unity player args like `-screen-quality`). Ignored under `--skip-install` (resume never relaunches). |
 
@@ -24,12 +24,13 @@ pauses the guest while it writes multi-GiB VM state.
 
 ## Tag discipline: encode the tuple
 
-Restore requires the **same accel/cpu/smp/memory/machine tuple** as
-the capture run (`QemuConfig` doc comment in `supervisor.rs`; the
-`--loadvm` missing-tag error says the same). The harness checks only
-that the tag exists on the disk — matching the tuple is the operator's
-responsibility, so encode it in the tag name, as in the
-[usage](usage.md) example `bliss16-tcg-max-smp4-8192`:
+> [!IMPORTANT]
+> Restore requires the **same accel/cpu/smp/memory/machine tuple** as
+> the capture run (`QemuConfig` doc comment in `supervisor.rs`; the
+> `--loadvm` missing-tag error says the same). The harness checks only
+> that the tag exists on the disk. Matching the tuple is the operator's
+> responsibility, so encode it in the tag name, as in the
+> [usage](usage.md) example `bliss16-tcg-max-smp4-8192`:
 
 ```bash
 cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --smp 4 --timeout 900 --snapshot-after-boot bliss16-tcg-max-smp4-8192
@@ -39,7 +40,7 @@ cargo run -- boot-android --guest bliss16 --accel tcg --cpu max --memory 8192 --
 ## What restore does to the disk
 
 Restoring reverts RAM **and disk** to the snapshot point. Work done
-after that point — installs, downloads — is discarded and must be
+after that point (installs, downloads) is discarded and must be
 redone (see [results.md](results.md)). In other words, an after-boot
 snapshot saves boot time, not game progress. The before-shutdown hook is
 the exception in intent: it checkpoints at the *end* of a run, so
@@ -87,8 +88,8 @@ VM was off, because `savevm` is migration-blocked on the WHPX path
 (see troubleshooting). This is a disk-file checkpoint, not an
 internal snapshot: it carries no VM state, is restored by copying
 the file back over the live data disk (not via `-loadvm`), and holds
-only while the server asset version is current (**restore verdict
-TODO** — not yet exercised).
+only while the server asset version is current (in-guest restore verdict never
+exercised; work paused 2026-12-13).
 
 Since 2026-12-12 the convention is wrapped by `zero-sail checkpoint
 save|list|restore|delete` (`src/launcher.rs`): `save` copies the profile
@@ -101,4 +102,4 @@ sha256 state (`--verify` re-hashes, `--no-verify` forces it off);
 copies back, and re-checks. The save→list→restore
 file round-trip was exercised 2026-12-12 on a small synthetic qcow2
 (unit test + CLI in a scratch cwd); the in-guest verdict for a real
-Bliss restore is still the TODO above.
+Bliss restore was never exercised (same as above; work paused 2026-12-13).

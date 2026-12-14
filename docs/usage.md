@@ -28,10 +28,11 @@ cargo run -- smoke            # spawn QEMU with no guest, check QMP, quit cleanl
 cargo run -- smoke --window   # same, with an SDL window
 ```
 
-`plan` is a dry run: it never spawns QEMU and never refuses for RAM.
-`smoke`, `boot-linux`, `boot-android` and `fgo-test` run the host-RAM
-guard before spawning (warn-only by default; `--ram-guard-gb N` makes it
-strict).
+> [!TIP]
+> `plan` is a dry run. It never spawns QEMU and never refuses for RAM.
+> `smoke`, `boot-linux`, `boot-android` and `fgo-test` run the host-RAM
+> guard before spawning (warn-only by default). `--ram-guard-gb N` makes
+> it strict.
 
 ## Host-side analysis tools
 
@@ -150,7 +151,7 @@ The writable data disk is attached with
 `discard=unmap,detect-zeroes=unmap` (the CD-ROM stays readonly).
 Attaching the args is not reclaim: on the tested Bliss IDE/sda image
 the guest advertised discard but no tested guest path released host
-clusters — sm fstrim left the qcow2 size unchanged (no fstrim binary
+clusters: sm fstrim left the qcow2 size unchanged (no fstrim binary
 is installed; toybox blkdiscard on the mounted partition returns
 EBUSY, and whole-disk blkdiscard -f exited 0 with no size change).
 Reclaim space offline with disk compact below.
@@ -174,7 +175,7 @@ cargo run -- disk compact images/bliss-data.qcow2
 
 `compact` refuses while any `qemu-system` process is running, refuses
 paths outside `images/` unless `--force`, and refuses images with internal
-snapshots unless `--force` — `qemu-img convert` keeps only the active
+snapshots unless `--force`: `qemu-img convert` keeps only the active
 layer and therefore **drops** every internal snapshot. On error only the
 temp file it created is removed; the original image is never touched.
 `qemu-img` is taken from `$ZERO_SAIL_QEMU_IMG`, else from the QEMU
