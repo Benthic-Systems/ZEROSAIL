@@ -178,7 +178,7 @@ user's Houdini 14, was never executed, yet was cited as "the only remaining
 
 Stable 30 FPS and the unlock were not achieved. The effort localized the tail to
 single-thread Houdini-translated UnityMain CPU time and closed the other
-hypotheses. Resume options are in [PROJECT-PAUSE-REPORT.md](../target/swarm-research/PROJECT-PAUSE-REPORT.md) §8.
+hypotheses. Resume options are in the local scratch ledger `target/swarm-research/PROJECT-PAUSE-REPORT.md` §8.
 
 ## 6. File index
 

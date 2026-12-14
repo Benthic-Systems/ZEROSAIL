@@ -73,7 +73,7 @@ capture-time TIPS LOADING frame), and `--skip-install` was first fully
 exercised there: restoring the 77.4% download checkpoint resumed the
 download to completion. The tag inventory on `bliss16-data.qcow2` and
 the full run narrative are in
-[results.md](results.md#bliss-16--x86_64-guest-arm64-bundle-needs-tcg-on-this-host). (The unit test
+[results.md](results.md#bliss-16-x86_64-guest-arm64-bundle-needs-tcg-on-this-host). (The unit test
 `args_include_loadvm_when_configured` in `supervisor.rs` pins that
 `--loadvm` emits `-loadvm`, while the two snapshot-capture hooks emit no
 QEMU argument at all.)

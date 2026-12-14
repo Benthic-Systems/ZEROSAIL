@@ -14,8 +14,8 @@ All paths below are overridable per run with `--kernel`, `--initrd`,
 | `--guest` | Kernel | Initrd | CD-ROM (ISO) | Data disk | Extra kernel append |
 |---|---|---|---|---|---|
 | `android-x86` (default) | `images/android-x86/kernel` | `images/android-x86/initrd.img` | `images/android-x86_64-9.0-r2.iso` | `images/android-data.qcow2` | *(none)* |
-| `bliss` | `images/bliss/kernel` | `images/bliss/initrd.img` | `images/bliss-v15.9.2.iso` | `images/bliss-data.qcow2` | ` nomodeset HWACCEL=0` |
-| `bliss16` | `images/bliss16/kernel` | `images/bliss16/initrd.img` | `images/bliss16-v16.9.7.iso` | `images/bliss16-data.qcow2` | ` nomodeset HWACCEL=0` |
+| `bliss` | `images/bliss/kernel` | `images/bliss/initrd.img` | `images/bliss-v15.9.2.iso` | `images/bliss-data.qcow2` | `nomodeset HWACCEL=0` |
+| `bliss16` | `images/bliss16/kernel` | `images/bliss16/initrd.img` | `images/bliss16-v16.9.7.iso` | `images/bliss16-data.qcow2` | `nomodeset HWACCEL=0` |
 
 The base append line built in `main.rs` for both `boot-android` and
 `fgo-test` is:

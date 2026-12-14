@@ -260,7 +260,7 @@ every check, accumulates the failures, and ends by printing the next
    options from the user-guide;
    `winget install -e --id SoftwareFreedomConservancy.QEMU`
    (commonly published id; hedge as the user-guide does) or
-   <https://www.qemu.org/download/#windows> + add
+   <https://www.qemu.org/download/> + add
    `C:\Program Files\qemu` to PATH or set `ZERO_SAIL_QEMU`.
 3. **adb:** locate via `ZERO_SAIL_ADB`/PATH/WinGet dir; if missing,
    print `winget install --id Google.PlatformTools -e` (rather than

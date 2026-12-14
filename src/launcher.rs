@@ -861,7 +861,7 @@ pub fn run_setup(args: &[String]) -> ExitCode {
     let no_reinstall = prof.disk.exists();
     println!(
         "  {}",
-        next_fgo_command(&prof.name, &apk_dir, memory_mb, no_reinstall)
+        next_fgo_command(prof.name, &apk_dir, memory_mb, no_reinstall)
     );
     if no_reinstall {
         println!(

@@ -206,6 +206,7 @@ data disk - so `Ctrl-C` during a long disk copy looks frozen but is safe.
 > [!CAUTION]
 > Settings are per profile, but the adb/serial/QMP ports are fixed (5555/7777/4444).
 > Two `play` VMs should not run at once.
+
 - No mouse support, no in-TUI QEMU console, no window focus management.
 - `gui` gaps vs the TUI: no FGO-launch action and no checkpoint
   screens (use `play` or the `checkpoint` CLI for those); its QEMU

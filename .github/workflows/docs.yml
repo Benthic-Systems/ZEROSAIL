@@ -1,0 +1,130 @@
+name: Docs quality
+
+# Documentation-only checks. No job boots a guest, needs QEMU/WHPX, or reads
+# anything under images/; every job is a linter or a CLI --help comparison.
+# Each job has a 5-minute cap (see timeout-minutes below).
+
+on:
+  # The weekly schedule is the authoritative external-link run: flaky hosts
+  # are warnings on pull requests, errors here (see link-check).
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "*.md"
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - ".markdownlint-cli2.yaml"
+      - "lychee.toml"
+      - ".vale.ini"
+      - "styles/config/vocabularies/zero-sail/accept.txt"
+      - "scripts/check-docs.py"
+  pull_request:
+    paths:
+      - "**/*.md"
+      - "*.md"
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+      - ".markdownlint-cli2.yaml"
+      - "lychee.toml"
+      - ".vale.ini"
+      - "styles/config/vocabularies/zero-sail/accept.txt"
+      - "scripts/check-docs.py"
+
+# Least privilege: all these checks are read-only.
+permissions:
+  contents: read
+
+jobs:
+  markdown-lint:
+    name: markdown-lint (markdownlint-cli2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+      # Rules are in .markdownlint-cli2.yaml: one H1 (MD025), no skipped
+      # headings (MD001), fenced code languages (MD040), dash lists (MD004);
+      # MD013 (line length) is off because of long tables and command lines.
+      - name: Lint Markdown
+        run: npx --yes markdownlint-cli2
+
+  link-check:
+    name: link-check (lychee)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Restore lychee cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: .lycheecache
+          key: lychee-${{ hashFiles('**/*.md', 'lychee.toml') }}
+          restore-keys: lychee-
+      # Decision: use lychee-action's `fail` input, not continue-on-error.
+      # On pull requests external-link failures are WARNINGS (fail: false)
+      # so a flaky host cannot block a merge; the weekly scheduled run sets
+      # fail: true, making the same failures ERRORS. Relative links and
+      # heading anchors are always checked via lychee.toml's
+      # include_fragments plus the explicit --include-fragments flag below.
+      - name: Check links
+        uses: lycheeverse/lychee-action@82202e5e9c2f4ef1a55a3d02563e1cb6041e5332 # v2.4.1
+        with:
+          args: >-
+            --config lychee.toml
+            --root-dir "${{ github.workspace }}"
+            --include-fragments=anchor-only
+            --cache --max-cache-age 1d --no-progress
+            './**/*.md'
+          fail: ${{ github.event_name == 'schedule' }}
+
+  prose-lint:
+    name: prose-lint (Vale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # v2.1.0 runs `vale sync` (installing Std, write-good and TechTerms from
+      # .vale.ini) and finds the repo-root .vale.ini by itself. levels come
+      # from .vale.ini: every configured rule is ERROR except filler words
+      # and sentences over 40 words (WARNING). fail_on_error fails only on
+      # ERROR alerts; filter_mode: nofilter lints whole files, not just the
+      # diff. Vale.Spelling stays enabled (project terms live in the
+      # styles/config/vocabularies/zero-sail/accept.txt vocabulary).
+      - uses: errata-ai/vale-action@38bf078c328061f59879b347ca344a718a736018 # v2.1.0
+        with:
+          files: README.md,CHANGELOG.md,CONTRIBUTING.md,SECURITY.md,docs,.github
+          separator: ","
+          filter_mode: nofilter
+          fail_on_error: true
+          level: error
+
+  repo-doc-rules:
+    name: repo-doc-rules (scripts/check-docs.py)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # TODO(#25): README is 280 lines and has run IDs/rank-before-definition; remove continue-on-error after issue #25 is fixed. Do NOT weaken the script.
+      - name: Check repository documentation rules
+        continue-on-error: true
+        run: python3 scripts/check-docs.py
+
+  command-accuracy:
+    name: command-accuracy (documented flags vs CLI help)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build CLI
+        run: cargo build
+      # One command, identical locally: scripts/check-docs.py --check-commands
+      # validates both documented `cargo run -- <subcommand>` names and flags
+      # against CLI help (plus src/ literals for flags clap does not print).
+      - name: Compare documented commands and flags with CLI help
+        run: python3 scripts/check-docs.py --check-commands

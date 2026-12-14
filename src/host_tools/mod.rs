@@ -96,7 +96,7 @@ pub fn local_now() -> WallClock {
             .round() as i32;
         let (year, month, day) = civil_from_days(local.days);
         let secs = local.secs_of_day;
-        return WallClock {
+        WallClock {
             year,
             month,
             day,
@@ -104,7 +104,7 @@ pub fn local_now() -> WallClock {
             minute: ((secs % 3600) / 60) as u32,
             second: (secs % 60) as u32,
             utc_offset_minutes: offset,
-        };
+        }
     }
     #[cfg(not(windows))]
     {

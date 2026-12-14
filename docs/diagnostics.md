@@ -458,6 +458,7 @@ Write braced `${12}`-style field forms in the guest shell, never bare `$12`
 (`$12` expands as `${1}2`); divide tick deltas by `USER_HZ` (probe
 `getconf CLK_TCK`, else state the assumed 100) and elapsed seconds for
 cores/thread.
+
 - **Clean-segment check (2026-12-11 r4, Bliss 15 arm64 WHPX, untapped
   `--hold-open` dwell):** title (SF `--latency` BLAST layer, tail-40, 127/127
   valid) median 32.711 ms = **30.57 FPS**, period identical; census 1.454 cores
@@ -509,7 +510,7 @@ cores/thread.
 - **One-command combat bracket:**
   `zero-sail-guest-tools census-cap <prefix> <n>` (formerly
   `scripts/census-cap.sh`) = pre/post screencaps + head-ordered `top -H` census
-  + SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
+  - SF `--latency` BLAST ring; parse with `zero-sail parse-anim <prefix>`.
 - **Attack-window interpretation update (2026-12-12):** the r5/r6
   "raster/CPU-bound" reading is refined by attribution. Under VirGL the
   attack-effect cost is dominated by Houdini translation (translator runtime +

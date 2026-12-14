@@ -312,7 +312,7 @@ bridge.
     never run; retired at the 2026-12-13 pause; predicted unchanged on the
     current signature, since the trigger fires before any globals consumer is reached.
 - **See also:** the Android-x86 post-disclaimer stall in
-  [results.md](results.md#android-x86-9--post-disclaimer-stall)
+  [results.md](results.md#android-x86-9-post-disclaimer-stall)
   (Transplant 2).
 
 > [!CAUTION]
