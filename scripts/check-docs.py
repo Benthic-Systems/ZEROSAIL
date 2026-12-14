@@ -281,12 +281,21 @@ def obtain_help_text(args, root: Path) -> str | None:
     # safe help form so the flag check sees subcommand flags too. Only
     # subcommands that short-circuit on --help are called; the others would
     # spawn QEMU/adb on a runner with no guest.
-    commands = [
-        ["cargo", "run", "--", "help"],
-        ["cargo", "run", "--", "--help"],
-        ["cargo", "run", "--help"],
-    ]
-    commands += [["cargo", "run", "--", sub, "--help"] for sub in HELP_ONLY_SUBCOMMANDS]
+    # Prefer the already-built binary: each `cargo run` re-enters cargo and
+    # costs seconds, which makes a CI job with many help forms exceed its
+    # time cap. Fall back to `cargo run` when no binary is present.
+    exe_name = "zero-sail.exe" if sys.platform == "win32" else "zero-sail"
+    exe = root / "target" / "debug" / exe_name
+    if exe.is_file():
+        commands = [[str(exe), "help"], [str(exe), "--help"], [str(exe), "-h"]]
+        commands += [[str(exe), sub, "--help"] for sub in HELP_ONLY_SUBCOMMANDS]
+    else:
+        commands = [
+            ["cargo", "run", "--", "help"],
+            ["cargo", "run", "--", "--help"],
+            ["cargo", "run", "--help"],
+        ]
+        commands += [["cargo", "run", "--", sub, "--help"] for sub in HELP_ONLY_SUBCOMMANDS]
 
     chunks: list[str] = []
     errors = []
