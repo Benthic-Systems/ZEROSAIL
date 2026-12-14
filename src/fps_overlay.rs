@@ -369,7 +369,7 @@ pub fn run_sampler(opts: &OverlayOptions) -> ExitCode {
     let mut consecutive_failures = 0u32;
     let mut index = 0usize;
     loop {
-        if opts.duration.map_or(false, |d| elapsed() >= d) {
+        if opts.duration.is_some_and(|d| elapsed() >= d) {
             break;
         }
         let now = elapsed();
@@ -386,7 +386,7 @@ pub fn run_sampler(opts: &OverlayOptions) -> ExitCode {
                     FrameFormat::Png => counters.png_count += 1,
                     FrameFormat::Ppm => counters.ppm_count += 1,
                 }
-                let changed = previous.as_ref().map_or(false, |p| *p != sample.digest);
+                let changed = previous.as_ref().is_some_and(|p| *p != sample.digest);
                 previous = Some(sample.digest.clone());
                 let ts = elapsed();
                 events.push_back(FrameEvent {

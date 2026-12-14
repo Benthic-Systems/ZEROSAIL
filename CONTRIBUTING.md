@@ -128,6 +128,49 @@ Applies to every `*.md` file in the repo:
   "supervisor"/"harness" for the Rust process. Define a term on first use
   or link the glossary in the README.
 
+## CI checks
+
+CI runs the checks below on every pull request and on a weekly schedule.
+Each is runnable locally in one command; run them before opening a PR.
+Canonical commands stay in [docs/development.md](docs/development.md#build-test-run).
+
+- **Markdown lint:** `npx markdownlint-cli2 "**/*.md"` (config
+  `.markdownlint-cli2.yaml`) enforces one H1 per file, no skipped heading
+  levels, a language on every fenced code block, and `-` list style. Line
+  length is intentionally disabled here; the ~80-column wrap in
+  "Documentation style" above is a convention, not a lint error.
+- **Link check:** `lychee --include-fragments .` (config `lychee.toml`)
+  resolves relative links and heading anchors, and retries, times out and
+  caches external links. Localhost, `127.0.0.1` and `10.0.2.15` are
+  excluded. External failures are warnings on PRs and errors on the weekly
+  schedule.
+- **Prose lint:** `vale .` (config `.vale.ini`) checks spelling against the
+  zero-sail vocabulary in `styles/config/vocabularies/zero-sail/accept.txt`
+  at error level, and flags filler words ("simply", "just", "obviously")
+  and sentences over 40 words at warning level.
+- **Repo doc rules:** `python3 scripts/check-docs.py` keeps the README under
+  150 lines and free of run IDs, commit hashes and timestamps, requires an
+  H1 on every docs page and the Rank scale defined before the first rank
+  letter (see [README](README.md#rank-scale-what-done-means-for-research)),
+  checks that a documented `cargo run -- <subcommand>` exists, and that
+  every docs page is linked from the
+  [README Documentation list](README.md#documentation). This check is
+  currently temporarily non-blocking via a TODO pointing to
+  [issue #25](https://github.com/redivonaut/zero-sail/issues/25) while
+  README editorial cleanup is pending. The check is not weakened: the same
+  rules still run and are reported, only the gate is deferred.
+- **Command accuracy:** `python3 scripts/check-docs.py --check-commands`
+  compares documented flags with `cargo run -- help` and each subcommand's
+  help, and fails on any flag that no help output mentions.
+- **Rust checks:** `cargo fmt --check` for formatting,
+  `cargo clippy --all-targets -- -D warnings` for lints (includes test
+  targets), and `cargo test` for unit tests. None of these need a guest or
+  QEMU.
+
+CI runners have no QEMU, WHPX or FGO files, so no CI job boots a guest;
+runtime support remains untested outside Windows (see
+[docs/platforms.md](docs/platforms.md)).
+
 ## Pull-request expectations
 
 - `cargo test` is green (unit tests cover accel selection and QEMU

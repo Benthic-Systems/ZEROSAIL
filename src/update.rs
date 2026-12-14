@@ -776,10 +776,14 @@ impl From<String> for ExtractOutcome {
 /// clear error (a ~1 MB launcher exe never needs it). The target
 /// entry's claimed uncompressed size must be plausible and within
 /// `MAX_ZIP_ENTRY_BYTES`; deflate output is capped while decoding.
+// Retained for the updater/test surface; not used by the current binary path.
+#[allow(dead_code)]
 pub fn extract_zip_entry(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
     extract_zip_entry_capped(zip, wanted, MAX_ZIP_ENTRY_BYTES)
 }
 
+// Retained for the updater/test surface; not used by the current binary path.
+#[allow(dead_code)]
 fn extract_zip_entry_capped(zip: &[u8], wanted: &str, entry_cap: usize) -> Result<Vec<u8>, String> {
     match extract_zip_entry_capped_outcome(zip, wanted, entry_cap) {
         Ok(bytes) => Ok(bytes),
@@ -939,6 +943,9 @@ struct RollbackOutcome {
     displaced: Result<(), String>,
 }
 
+// `new`/`recover_backup` are retained for the updater/test surface (tests use
+// `recover_backup`); not all associated items are used by the binary path.
+#[allow(dead_code)]
 impl SwapPlan {
     pub fn new(source_exe: impl Into<PathBuf>, staged_exe: impl Into<PathBuf>) -> Self {
         let source_exe = source_exe.into();

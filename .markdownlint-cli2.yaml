@@ -1,0 +1,27 @@
+# markdownlint-cli2 config for .github/workflows/docs.yml (markdown-lint job).
+config:
+  # MD001: do not skip heading levels.
+  MD001: true
+  # MD004: one list marker style, dash only (no * or +).
+  MD004:
+    style: dash
+  # MD013: off - docs have long pipe tables and command lines.
+  MD013: false
+  # MD024: Keep a Changelog repeats Added/Changed under each version.
+  MD024:
+    siblings_only: true
+  # MD060: a newer default that conflicts with CONTRIBUTING's compact
+  # pipe-table style; not one of the four mandated rules here.
+  MD060: false
+  # MD025: exactly one H1 per file.
+  MD025: true
+  # MD040: fenced code blocks must name a language.
+  MD040: true
+
+globs:
+  - "**/*.md"
+  - ".github/**/*.md"
+
+ignores:
+  - "target/**"
+  - "images/**"

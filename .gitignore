@@ -18,3 +18,5 @@ __pycache__/
 # release-sign secret keys (keygen defaults to cwd: minisign.key /
 # minisign-reserve.key) must never be committable by accident
 minisign*.key
+# local lychee cache from `lychee --cache`
+/.lycheecache

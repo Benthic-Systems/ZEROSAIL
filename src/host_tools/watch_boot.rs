@@ -329,7 +329,7 @@ fn fmt_g(x: f64) -> String {
         return "0".to_string();
     }
     let exp = rounded.abs().log10().floor() as i32;
-    if exp < -4 || exp >= 6 {
+    if !(-4..6).contains(&exp) {
         let sci = format!("{rounded:.5e}"); // e.g. "1.23457e6"
         let (m, e) = sci.split_once('e').unwrap_or((&sci, "0"));
         let e: i32 = e.parse().unwrap_or(exp);

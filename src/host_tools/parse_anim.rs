@@ -38,7 +38,7 @@ fn fps(ms: f64) -> f64 {
 fn tail_med(xs: &[f64], n: usize) -> f64 {
     let mut t: Vec<f64> = xs.to_vec();
     t.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let k = t.len().saturating_sub(n).max(0);
+    let k = t.len().saturating_sub(n);
     let t = &t[k..];
     let k = t.len();
     if k == 0 {
