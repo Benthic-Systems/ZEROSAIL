@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Deps are pinned for offline caching (see Cargo.toml); PRs are an update
+  # signal for manual review only. No auto-merge is configured.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
