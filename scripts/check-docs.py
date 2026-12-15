@@ -545,8 +545,34 @@ def _gitignore_patterns(root: Path) -> list[str]:
     return patterns
 
 
+def _git_check_ignore(root: Path, target: str) -> bool | None:
+    """Ask git whether TARGET is ignored, evaluated relative to ROOT.
+
+    Returns None when git is unavailable or errors, so callers can fall back to
+    literal fnmatch.  --no-index makes tracked paths match too; --quiet means
+    exit 0 is "ignored" and exit 1 is "not ignored".
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "check-ignore", "--quiet", "--no-index", "--", target],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
+        return False
+    return None
+
+
 def check_gitignored_links(root: Path, report) -> None:
     patterns = _gitignore_patterns(root)
+    ignored_cache: dict[str, bool] = {}
     for path in markdown_files(root):
         name = relpath(path, root)
         for lineno, line in enumerate(read_lines(path), 1):
@@ -559,16 +585,26 @@ def check_gitignored_links(root: Path, report) -> None:
                 if any(part == "target" for part in Path(target).parts):
                     report(name, lineno, f"link points into target/: '{target}'")
                     continue
-                for pattern in patterns:
-                    if fnmatch.fnmatch(target, pattern) or fnmatch.fnmatch(
-                        target.lstrip("./"), pattern
-                    ):
-                        report(
-                            name,
-                            lineno,
-                            f"link points into a gitignored path: '{target}'",
+                ignored = ignored_cache.get(target)
+                if ignored is None:
+                    # git understands anchored/directory patterns such as
+                    # /images/, userdata*/ and *.qcow2.bak; fnmatch on raw
+                    # .gitignore lines does not.
+                    ignored = _git_check_ignore(root, target)
+                    if ignored is None:
+                        # No git (or git failed): keep the old literal matching.
+                        ignored = any(
+                            fnmatch.fnmatch(target, pattern)
+                            or fnmatch.fnmatch(target.lstrip("./"), pattern)
+                            for pattern in patterns
                         )
-                        break
+                    ignored_cache[target] = ignored
+                if ignored:
+                    report(
+                        name,
+                        lineno,
+                        f"link points into a gitignored path: '{target}'",
+                    )
 
 
 # ---------------------------------------------------------------------------
@@ -712,8 +748,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check_commands:
         help_text = obtain_help_text(args, root)
-        check_commands(root, help_text, report)
-        check_flags(root, help_text, report)
+        commands_ran = check_commands(root, help_text, report)
+        flags_ran = check_flags(root, help_text, report)
+        # --check-commands is an explicit request to validate the CLI docs.
+        # If help text cannot be obtained or parsed, the checks did not
+        # actually run: fail closed instead of silently passing the gate.
+        if not commands_ran or not flags_ran:
+            report(
+                "(repo)",
+                0,
+                "--check-commands was requested but CLI help could not be "
+                "obtained/parsed; command and flag checks did not run",
+            )
     else:
         for check in (
             check_readme_length,
