@@ -1,16 +1,18 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T07:24:44Z",
+  "generatedAt": "2026-12-15T07:40:11Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Part 2 Stage 1 is diving: the clean Android 17 test device is booted and being checked.",
+  "announcement": "Part 2 Stage 1 surfaced with a blocker: FGO opens on the clean Android 17 test device but stays black because its 4 KB-aligned arm64 library cannot load on 16 KB pages. No frame-time or gauge claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
       "label": "Stage 1: try Android 17 with FGO",
       "track": "Part 2: Digitalis",
       "durationSeconds": 5400,
-      "state": "DIVING",
-      "note": "Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything."
+      "state": "SURFACED",
+      "note": "Clean Android 17 (API 37, 16 KB page size) test device booted, and the pinned FGO 2.141.1 splits installed and opened. FGO stayed on a black screen because its 4 KB-aligned arm64 library libcri_ware_unity.so cannot load on 16 KB pages under the stock translator. No frame-time or gauge claim.",
+      "date": "2026-12-15",
+      "outcome": "BLOCKED: page-size loader mismatch"
     },
     {
       "id": "p2-digitalis-overlay",
