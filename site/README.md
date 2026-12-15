@@ -26,7 +26,7 @@ Each track pairs an FGO story chapter name with a project codename (the technolo
 | `index.html` | Page shell, tracks, gauges, stage rail, dive log, FAQ, help, evidence summary, footer disclaimer and the embedded fallback schedule |
 | `style.css` | Dark theme, local fonts, focus styles, print and mobile rules, no external assets |
 | `fonts/` | Only the adopted font files and their SIL OFL 1.1 licenses |
-| `assets/` | Public social assets: `og-card.png` (1200 x 630), `icon-180.png`, `icon-512.png`, `favicon.svg` |
+| `assets/` | Public social assets: `og-card.png` (1200 x 630), `icon-180.png`, `icon-512.png`, `favicon.svg`, and `benthic-systems-mark.png` (Benthic Systems organization mark for the footer endorsement, see below) |
 | `app.js` | Dive loader and renderer, copy buttons, hidden-tab pause, demo presets; exports pure helpers under Node |
 | `schedule.json` | The live schedule source (`dive-schedule/v1`): Part 2 stages (Stage 1 and Stage 2 surfaced, Stage 3 queued), Part 1 and 1.5 surfaced history, Part 2.5 reserved |
 | `make_schedule.py` | Operator helper that edits `schedule.json` and the embedded fallback together |
@@ -36,6 +36,8 @@ Each track pairs an FGO story chapter name with a project codename (the technolo
 | `test_app.js` | Node tests for pure helpers, run with `node test_app.js` |
 | `LICENSE` | MIT License for the page code and text (fonts remain SIL OFL 1.1) |
 | `README.md` | This file |
+
+The footer endorsement mark (`assets/benthic-systems-mark.png`, a 48 x 48 PNG shown at 32 CSS px) is the approved Benthic Systems organization mark, mark only (Pale Ice on ink), copied from the approved organization brand kit. The footer links it to `github.com/Benthic-Systems`. This is an organization endorsement only: the ZEROSAIL project wordmark, the site accent cyan `#5EC5D6`, the tracks, gauges and schedule are unchanged, and the mark does not imply an official FGO or company product.
 
 ## Typography
 

@@ -29,7 +29,8 @@ ADOPTED_FONT_FILES = (
     "OFL-ChakraPetch.txt",
     "OFL-IBMPlex.txt",
 )
-ASSET_FILES = ("favicon.svg", "icon-180.png", "icon-512.png", "og-card.png")
+ASSET_FILES = ("favicon.svg", "icon-180.png", "icon-512.png", "og-card.png",
+               "benthic-systems-mark.png")
 TEXT_SUFFIXES = frozenset((".html", ".css", ".js", ".json", ".txt", ".svg"))
 
 DRIVE_PATH_RE = re.compile(r"\b[A-Za-z]:[\\/][^\s<>\"'`]*")
@@ -57,6 +58,7 @@ EXTERNAL_RES_RE = re.compile(
     r'|<a\b[^>]*\bhref\s*=\s*["\']https?://',
     re.I)
 PROJECT_REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
+ORG_URL = "https://github.com/Benthic-Systems"
 META_TAG_RE = re.compile(
     r'<(?:meta|link)\b[^>]*\b(?:property|name|rel)\s*=\s*["\']'
     r'(?:canonical|og:url|og:image:width|og:image:height|og:image|twitter:card|twitter:image)'
@@ -166,10 +168,11 @@ def external_findings(text):
             continue
         if re.search(r'property\s*=\s*["\']og:url["\']', full_tag, re.I):
             continue
-        # One external anchor is intentional: the project's own GitHub repo.
+        # Two external anchors are intentional: the project's own GitHub
+        # repo, and the Benthic Systems org endorsement in the footer.
         if re.match(r"<a\b", full_tag, re.I):
             href = re.search(r'\bhref\s*=\s*["\']([^"\']+)["\']', full_tag, re.I)
-            if href and href.group(1).rstrip("/") == PROJECT_REPO_URL:
+            if href and href.group(1).rstrip("/") in (PROJECT_REPO_URL, ORG_URL):
                 continue
         findings.append(full_tag[:140])
     return findings

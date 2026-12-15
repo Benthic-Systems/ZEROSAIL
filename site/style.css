@@ -587,6 +587,21 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .site-footer .wrap { display: grid; gap: 8px; }
 .site-footer .wrap span { display: block; max-width: 96ch; line-height: 1.6; }
 .site-footer code { color: var(--muted); }
+/* Org endorsement: small and secondary. Muted text, no project accent;
+ * the mark keeps its own Pale Ice on ink colors from the asset file. */
+.org-endorsement { margin: 0; }
+.org-endorsement-link {
+  display: inline-flex; align-items: center; gap: 10px;
+  color: var(--muted); text-decoration: none;
+  font-size: 12px; line-height: 1.4;
+}
+.org-endorsement-link:hover, .org-endorsement-link:focus-visible {
+  color: var(--text); text-decoration: underline; text-underline-offset: 2px;
+}
+/* The bare-span footer rule above stacks footer spans; the name must
+ * stay inline beside the mark. */
+.site-footer .wrap .org-endorsement-name { display: inline; }
+.org-endorsement-mark { width: 32px; height: 32px; flex: none; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 820px) {
