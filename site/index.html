@@ -132,22 +132,24 @@
         <article class="track-card is-prep">
           <div class="card-top">
             <span class="part-badge">PART 2</span>
-            <span class="status-pill pill-prep">PREPARATION</span>
+            <span class="status-pill pill-prep">IN PROGRESS</span>
           </div>
           <h3>Digitalis</h3>
           <p class="codename">Cosmos in the Lostbelt</p>
           <p class="card-body">
-            Getting ready: our own small Android 17 (API level 37) test device, called an AVD
+            Active: our own small Android 17 (API level 37) test device, called an AVD
             (Android Virtual Device), with the Digitalis translator (software that runs apps built
-            for a different processor) that can be switched on or off. It replaces Part 1 only if
-            FGO reaches a steady 30 FPS.
+            for a different processor) that can be switched on or off. Stage 1 tried Android 17
+            with FGO, and Stage 2 switched on Digitalis with all bring-up gates passed and a
+            rendered battle from the Bliss-seeded save. It replaces Part 1 only if FGO reaches a
+            steady 30 FPS.
           </p>
           <dl class="card-stats">
             <div><dt>Target</dt><dd>Android 17 / API 37</dd></div>
             <div><dt>Goal</dt><dd>&le; 33.3 ms</dd></div>
           </dl>
           <p class="card-credit">Credit: <strong>DigitalisX64</strong> (<code>github.com/DigitalisX64/digitalis</code>, Apache-2.0)<br>Built on AOSP Berberis (Google). Not endorsed by Google.</p>
-          <p class="card-next"><span>NEXT</span> Review the setup, try a clean Android 17 test device, switch on Digitalis, then measure.</p>
+          <p class="card-next"><span>NEXT</span> Measure battle frame times in Stage 3 once the preregistered protocol is approved and the host is quiet.</p>
         </article>
 
         <article class="track-card is-reserved">
@@ -173,39 +175,31 @@
       <div class="stage-rail" id="p2-stage-rail" aria-labelledby="p2-stage-title">
         <div class="stage-rail-head">
           <p class="eyebrow">PART 2 // DIGITALIS</p>
-          <h3 id="p2-stage-title">Part 2 preparation stages</h3>
-          <p class="stage-rail-note">Time shown is a budget, not a start time. Stages 2 to 4 are conditional. Each starts only if the stage before it passes. A stage is only complete after its dive has surfaced.</p>
+          <h3 id="p2-stage-title">Part 2 stages</h3>
+          <p class="stage-rail-note">Time shown is a budget, not a start time. Stages 2 and 3 are conditional. Each starts only if the stage before it passes. A stage is only complete after its dive has surfaced.</p>
         </div>
         <ol class="stage-list" id="stage-list">
-          <li class="stage-item" data-stage-id="p2-a37-image-audit" data-state="QUEUED">
+          <li class="stage-item" data-stage-id="p2-a37-image-audit" data-state="SURFACED">
             <span class="stage-num" aria-hidden="true">01</span>
             <div class="stage-body">
               <p class="stage-label">Stage 1: try Android 17 with FGO</p>
-              <p class="stage-note">Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.</p>
+              <p class="stage-note">Clean Android 17 (API 37) test device with the stock bridge: the 16 KB image was blocked by a loader page-size mismatch; the 4 KB fallback ran and reached a rendered tutorial battle. No frame-time or gauge claim.</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">1 h 30 min</span></span></span>
+            <span class="stage-state"><span class="status-pill st-landed">SURFACED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">1 h 30 min</span></span></span>
           </li>
-          <li class="stage-item" data-stage-id="p2-digitalis-overlay" data-state="QUEUED">
+          <li class="stage-item" data-stage-id="p2-digitalis-overlay" data-state="SURFACED">
             <span class="stage-num" aria-hidden="true">02</span>
             <div class="stage-body">
               <p class="stage-label">Stage 2: switch on Digitalis</p>
-              <p class="stage-note">Turn on the open-source Digitalis translator (runs apps built for a different processor) and confirm it is active.</p>
+              <p class="stage-note">Digitalis translator switched on over the stock Android 17 (API 37, 4 KB pages) device: all gates G0-G6 passed, the overlay verified 74 artifacts with 51 memfd:exec mappings, pinned FGO install and reach-battle were verified, and the Bliss-seeded save loaded with no re-download and rendered a free-quest attack.</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
-          </li>
-          <li class="stage-item" data-stage-id="p2-fgo-dive" data-state="QUEUED">
-            <span class="stage-num" aria-hidden="true">03</span>
-            <div class="stage-body">
-              <p class="stage-label">Stage 3: install FGO, reach battle</p>
-              <p class="stage-note">Install FGO, open it, and get into a battle so frame times can be measured.</p>
-            </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">45 min</span></span></span>
+            <span class="stage-state"><span class="status-pill st-landed">SURFACED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
           <li class="stage-item" data-stage-id="p2-frame-gate" data-state="QUEUED">
-            <span class="stage-num" aria-hidden="true">04</span>
+            <span class="stage-num" aria-hidden="true">03</span>
             <div class="stage-body">
-              <p class="stage-label">Stage 4: measure battle frame times</p>
-              <p class="stage-note">Measure battle animation frames against the 60.2 ms baseline and the ≤ 33.3 ms goal (9 out of 10 frames).</p>
+              <p class="stage-label">Stage 3: measure battle frame times</p>
+              <p class="stage-note">No measurement has been taken yet. Measure battle animation frames with the frozen SurfaceFlinger --latency sampler (at least 500 valid intervals per window) against the 60.2 ms baseline and the &le; 33.3 ms goal. A preregistered protocol is being drafted first; measurement starts only after user approval and a quiet host (WSL builds finished). No countdown while queued.</p>
             </div>
             <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
@@ -344,7 +338,7 @@
         </details>
         <details class="faq-item">
           <summary>What is a translator such as Houdini or Digitalis?</summary>
-          <p>A translator lets a phone app built for one kind of processor run on a different kind. Houdini is the one we use in Part 1. Digitalis is an open-source translator we are trying in Part 2. It is a tool, not a speed promise.</p>
+          <p>A translator lets a phone app built for one kind of processor run on a different kind. Houdini is the one we use in Part 1. Digitalis is the open-source translator we switched on in Part 2. It is a tool, not a speed promise.</p>
         </details>
         <details class="faq-item">
           <summary>What is an AVD, and what is Android 17 (API 37)?</summary>
@@ -364,7 +358,7 @@
         </details>
         <details class="faq-item">
           <summary>What is the difference between Serein and Digitalis?</summary>
-          <p>Serein is a separate Android 11 project; our closed Part 1.5 test ported Digitalis's heavy optimizer into the Serein fork and did not reach the goal, so it is GATE FAIL / NO-CLAIM with no performance claim. Credit to niizam (github.com/niizam/serein, GPL-3.0). Digitalis is the open-source translator being tried in Part 2, Apache-2.0, credit to DigitalisX64 (github.com/DigitalisX64/digitalis), built on AOSP Berberis (Google) and not endorsed by Google. They are separate efforts.</p>
+          <p>Serein is a separate Android 11 project; our closed Part 1.5 test ported Digitalis's heavy optimizer into the Serein fork and did not reach the goal, so it is GATE FAIL / NO-CLAIM with no performance claim. Credit to niizam (github.com/niizam/serein, GPL-3.0). Digitalis is the open-source translator switched on in Part 2, Apache-2.0, credit to DigitalisX64 (github.com/DigitalisX64/digitalis), built on AOSP Berberis (Google) and not endorsed by Google. They are separate efforts.</p>
         </details>
         <details class="faq-item">
           <summary>How live is the dive schedule?</summary>
@@ -426,7 +420,7 @@
   <script type="application/json" id="schedule-data">
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T09:02:09Z",
+  "generatedAt": "2026-12-15T09:16:11Z",
   "source": "embedded-fallback",
   "announcement": "Part 2 Stage 2 surfaced GO: the Digitalis overlay was switched on over the clean Android 17 test device, the seeded save loaded without a re-download, and a battle rendered. Frame times are not measured yet, so no gauge claim. A preregistered measurement protocol is being drafted next.",
   "events": [
@@ -436,10 +430,10 @@
       "track": "Part 2: Digitalis",
       "durationSeconds": 5400,
       "state": "SURFACED",
-      "note": "Clean Android 17 (API 37, 16 KB page size) test device booted, and the pinned FGO 2.141.1 splits installed and opened. FGO stayed on a black screen because the guest ELF loader rejected its bundled ARM64 library libcri_ware_unity.so, reporting 4 KB alignment against the 16 KB system page size under the stock translator. No frame-time or gauge claim.",
+      "note": "Clean Android 17 (API 37) test device with the stock bridge. On the 16 KB page-size image, the pinned FGO 2.141.1 splits installed and opened, but FGO stayed on a black screen because the guest ELF loader rejected its bundled ARM64 library libcri_ware_unity.so, reporting 4 KB alignment against the 16 KB system page size. The 4 KB API 37 fallback was cleared for launch and reached a rendered tutorial battle (Buster attack, golem HP 100,000 to 96,852). No frame-time or gauge claim.",
       "date": "2026-12-15",
-      "outcome": "BLOCKED: page-size loader mismatch",
-      "summary": "Android 17 try: blocked before title"
+      "outcome": "BLOCKED on 16 KB; 4 KB API 37 fallback GO, tutorial battle reached",
+      "summary": "16 KB blocked; 4 KB reached tutorial battle"
     },
     {
       "id": "p2-digitalis-overlay",
@@ -447,30 +441,19 @@
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
       "state": "SURFACED",
-      "note": "Digitalis translator switched on over the stock Android 17 image: all bring-up gates passed, the translator initialized with 51 executable translation mappings in the game process, and the seeded save resumed a free-quest battle with a rendered attack. No frame-time or gauge claim: measurement is a later, separately approved stage.",
+      "note": "Digitalis translator switched on over the stock Android 17 (API 37, 4 KB pages) test device: all bring-up gates G0-G6 passed, the overlay bundle verified 74/74, remount and overlayfs applied with 74 artifacts/props/modes restored (avc 0), pinned FGO install and reach-battle were verified, and the translator initialized with 51 memfd:exec mappings in the game process. The Bliss-seeded save loaded with no re-download and resumed a free-quest battle with a rendered Overkill attack. No frame-time or gauge claim: measurement is a later, separately approved stage.",
       "date": "2026-12-15",
       "outcome": "GO: all bring-up gates passed",
-      "summary": "Digitalis on, battle rendered"
-    },
-    {
-      "id": "p2-fgo-dive",
-      "label": "Stage 3: install FGO, reach battle",
-      "track": "Part 2: Digitalis",
-      "durationSeconds": 2700,
-      "state": "SURFACED",
-      "note": "Pinned FGO installed and reached battle twice over: first on the stock translator (tutorial battle on the 4 KB image), then on the Digitalis overlay (resumed free quest). Reaching battle is not a frame-time result; no timing claim.",
-      "date": "2026-12-15",
-      "outcome": "Battle reached on stock and overlay",
-      "summary": "FGO installed, battle reached",
+      "summary": "Digitalis on, battle rendered",
       "featured": true
     },
     {
       "id": "p2-frame-gate",
-      "label": "Stage 4: measure battle frame times",
+      "label": "Stage 3: measure battle frame times",
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
       "state": "QUEUED",
-      "note": "Measure battle animation frame times with the frozen sampler (500+ valid intervals per window) against the 60.2 ms baseline and the 33.3 ms goal. A preregistered protocol is being drafted first; this stage starts only after that protocol is approved and the host is quiet. No countdown is shown while queued."
+      "note": "No measurement has been taken yet. Measure battle animation frame times with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window, against the 60.2 ms reference baseline and the 33.3 ms target (9 out of 10 frames at or below). A preregistered protocol is being drafted first; this stage starts only after user approval and a quiet host (WSL builds finished). No countdown is shown while queued."
     },
     {
       "id": "p25-reserved",

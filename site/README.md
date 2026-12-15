@@ -16,7 +16,7 @@ Each track pairs an FGO story chapter name with a project codename (the technolo
 |---|---|---|
 | Part 1 | ZEROSAIL | Daily setup: Bliss Android 12 with Houdini in a QEMU/WHPX virtual machine. A3 screened 8 and 6 virtual CPUs; 8 did not beat the 6-core default, so screening stopped and 6 cores stayed the daily default. Canonical numbers unchanged. |
 | Part 1.5 (Epic of Remnant) | Serein | Closed Android 11 A/B test from the Serein/Digitalis fork (Digitalis's heavy optimizer ported into Serein). GATE FAIL / NO-CLAIM: the A/B showed no gain at about 50 ms p90, above the 33.3 ms target, so we make no performance claim. Credit: niizam (`github.com/niizam/serein`), GPL-3.0. |
-| Part 2 (Cosmos in the Lostbelt) | Digitalis | Preparation: our own small Android 17 (API level 37) test device, an AVD (Android Virtual Device), with a switchable Digitalis translator. Credit: DigitalisX64 (github.com/DigitalisX64/digitalis), Apache-2.0, built on AOSP Berberis; not endorsed by Google. |
+| Part 2 (Cosmos in the Lostbelt) | Digitalis | Active: our own small Android 17 (API level 37) test device, an AVD (Android Virtual Device), with a switchable Digitalis translator. Stage 1 surfaced: the 16 KB image was blocked by a loader page-size mismatch, and the 4 KB API 37 fallback reached a rendered tutorial battle. Stage 2 surfaced GO: all bring-up gates G0-G6 passed, pinned FGO install and reach-battle were verified, and the Bliss-seeded save loaded with no re-download and rendered a free-quest attack. Stage 3 (measure battle frame times) is queued pending a preregistered protocol, user approval, and a quiet host; no frame-time or gauge claim yet. Credit: DigitalisX64 (github.com/DigitalisX64/digitalis), Apache-2.0, built on AOSP Berberis; not endorsed by Google. |
 | Part 2.5 (Ordeal Call) | TBA | Reserved follow-on phase. "Ordeal Call" is the story chapter name, not a codename. |
 
 ## Files
@@ -28,7 +28,7 @@ Each track pairs an FGO story chapter name with a project codename (the technolo
 | `fonts/` | Only the adopted font files and their SIL OFL 1.1 licenses |
 | `assets/` | Public social assets: `og-card.png` (1200 x 630), `icon-180.png`, `icon-512.png`, `favicon.svg` |
 | `app.js` | Dive loader and renderer, copy buttons, hidden-tab pause, demo presets; exports pure helpers under Node |
-| `schedule.json` | The live schedule source (`dive-schedule/v1`): Part 2 stages queued, Part 1 and 1.5 surfaced history, Part 2.5 reserved |
+| `schedule.json` | The live schedule source (`dive-schedule/v1`): Part 2 stages (Stage 1 and Stage 2 surfaced, Stage 3 queued), Part 1 and 1.5 surfaced history, Part 2.5 reserved |
 | `make_schedule.py` | Operator helper that edits `schedule.json` and the embedded fallback together |
 | `build_public.py` | Hosted-safe static build with redaction and optional absolute social URLs |
 | `validate_site.py` | QA checks, run with `python -B validate_site.py` |
@@ -93,26 +93,26 @@ Event fields:
 - `note`: a short description shown for the current dive.
 - `date`: optional human-readable date or period, shown only in the surfaced dive log.
 - `outcome`: optional short verdict, shown next to the date in the surfaced dive log.
+- `featured`: optional boolean; when the dock is quiet the hero prefers the featured event, then falls back to the first event.
 
-The hero picks DIVING first, then COUNTING, then the nearest target, then the first event.
+The hero picks DIVING first, then COUNTING, then the nearest target; when the dock is quiet it prefers the event marked `featured: true` (Stage 2 GO), then falls back to the first event.
 
-The Surfaced Dive Log lists the earlier completed dives alongside the original two surfaced entries: the Part 1 baseline measurement, the 4 versus 6 CPU screening and its matched follow-up, and the Serein baseline scout and native-Windows screening. Each card shows the track, a date or period when one is recorded, an outcome and a short factual note. Screening-only and below-floor results are labeled as such; none of them changes a gauge number.
+The Surfaced Dive Log lists the surfaced Part 2 stages (Stage 1 try Android 17 with FGO and Stage 2 switch on Digitalis) alongside the earlier completed dives: the Part 1 baseline measurement, the 4 versus 6 CPU screening and its matched follow-up, and the Serein baseline scout and native-Windows screening. Each card shows the track, a date or period when one is recorded, an outcome and a short factual note. Screening-only and below-floor results are labeled as such; none of them changes a gauge number.
 
 ## How to schedule a dive
 
 `make_schedule.py` validates the state, updates `schedule.json` and the embedded fallback together, and keeps `generatedAt` current. Examples:
 
 ```bash
-python make_schedule.py --id p2-fgo-dive --state COUNTING --in 600 --announce "Dive starting soon."
-python make_schedule.py --id p2-fgo-dive --state DIVING --in 1800
-python make_schedule.py --id p2-fgo-dive --state SURFACED --note "Reached battle; frame times recorded."
+python make_schedule.py --id p2-frame-gate --state COUNTING --in 600 --announce "Dive starting soon."
+python make_schedule.py --id p2-frame-gate --state DIVING --in 1800
 ```
 
 Hand-editing `schedule.json` still works: keep `generatedAt` current and the embedded copy in sync except for `source`. The page picks up changes within 5 s locally; a hosted copy updates on deploy and may be cached.
 
 ## Accessibility and page features
 
-- The Part 2 stage rail follows the schedule ids `p2-a37-image-audit`, `p2-digitalis-overlay`, `p2-fgo-dive`, `p2-frame-gate`; stages are not marked done without evidence.
+- The Part 2 stage rail follows the 3-stage schedule ids `p2-a37-image-audit`, `p2-digitalis-overlay`, `p2-frame-gate`; stages are not marked done without evidence.
 - Each stage shows a time element. Active stages with a real target tick a countdown ("starts in" for COUNTING, "time box left" for DIVING); queued conditional stages show their `durationSeconds` as a budget; each starts only if the earlier stage passes. A queued stage is never given a start time.
 - The Surfaced Dive Log lists SURFACED events, and a trend note says when no trend is recorded.
 - Keyboard users get a skip link and visible focus styles; polite live regions announce state changes, not the ticking clock. The board uses table roles, the masthead state tag tracks the hero, and motion respects reduced-motion settings. Print styles are included.
@@ -131,7 +131,7 @@ Before publishing, run `python -B scan_public.py <dist> --strict` (offline leak 
 
 ## Tests
 
-- `python validate_site.py` (53 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
+- `python validate_site.py` (55 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
 - `node test_app.js` runs Node tests for the pure helpers exported by `app.js`.
 
 ## Credits and license

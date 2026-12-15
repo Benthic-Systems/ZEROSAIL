@@ -75,10 +75,10 @@ check('stageTimeParts shows budget for queued, conditional and surfaced stages',
   assert.strictEqual(q.text, 'Budget 2 h');
 
   // A target on a queued conditional stage must never become a countdown.
-  var withTarget = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'QUEUED', _targetMs: Date.now() + 60000 };
+  var withTarget = { id: 'p2-frame-gate', durationSeconds: 7200, state: 'QUEUED', _targetMs: Date.now() + 60000 };
   var wt = api.stageTimeParts(withTarget, 'QUEUED');
   assert.strictEqual(wt.live, false);
-  assert.strictEqual(wt.value, '45 min');
+  assert.strictEqual(wt.value, '2 h');
 
   var surfaced = { id: 'p2-a37-image-audit', durationSeconds: 5400, state: 'SURFACED', _targetMs: Date.now() + 60000 };
   var s = api.stageTimeParts(surfaced, 'SURFACED');
@@ -88,7 +88,7 @@ check('stageTimeParts shows budget for queued, conditional and surfaced stages',
 
 check('stageTimeParts live clock only for COUNTING/DIVING with a target', function () {
   var now = 1000000;
-  var counting = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 };
+  var counting = { id: 'p2-frame-gate', durationSeconds: 7200, state: 'COUNTING', _targetMs: now + 90000 };
   var c = api.stageTimeParts(counting, 'COUNTING', now);
   assert.strictEqual(c.live, true);
   assert.strictEqual(c.label, 'starts in');
@@ -115,9 +115,9 @@ check('stageTimeHtml renders budget text and a tickable live clock', function ()
   assert.ok(budget.indexOf('2 h') !== -1, 'no budget value');
   assert.ok(budget.indexOf('data-stage-clock') === -1, 'queued stage must not have a live clock');
 
-  var live = api.stageTimeHtml({ id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 }, 'COUNTING', now);
+  var live = api.stageTimeHtml({ id: 'p2-frame-gate', durationSeconds: 7200, state: 'COUNTING', _targetMs: now + 90000 }, 'COUNTING', now);
   assert.ok(live.indexOf('class="stage-time stage-countdown is-counting"') !== -1, 'no live class');
-  assert.ok(live.indexOf('data-stage-clock="p2-fgo-dive"') !== -1, 'no tick hook');
+  assert.ok(live.indexOf('data-stage-clock="p2-frame-gate"') !== -1, 'no tick hook');
   assert.ok(live.indexOf('starts in') !== -1, 'no live label');
   assert.ok(live.indexOf('T\u221200:01:30') !== -1, 'no live clock');
 
@@ -308,17 +308,39 @@ check('heroClockText shows DIVING (not STANDBY) for an active dive without a tim
 check('currentStageText picks active, then latest surfaced, then first queued', function () {
   var p2 = [
     { id: 'p2-a37-image-audit', label: 'Stage 1: try Android 17 with FGO', track: 'Part 2: Digitalis', state: 'SURFACED' },
-    { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', state: 'QUEUED' },
-    { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', state: 'QUEUED' }
+    { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', state: 'SURFACED' },
+    { id: 'p2-frame-gate', label: 'Stage 3: measure battle frame times', track: 'Part 2: Digitalis', state: 'QUEUED' }
   ];
-  assert.strictEqual(api.currentStageText(p2), 'Part 2, Stage 1');
+  assert.strictEqual(api.currentStageText(p2), 'Part 2, Stage 2');
   var diving = p2.map(function (e) { return Object.assign({}, e); });
-  diving[1].state = 'DIVING';
-  assert.strictEqual(api.currentStageText(diving), 'Part 2, Stage 2');
+  diving[2].state = 'DIVING';
+  assert.strictEqual(api.currentStageText(diving), 'Part 2, Stage 3');
   var queued = p2.map(function (e) { return Object.assign({}, e); });
   queued[0].state = 'QUEUED';
+  queued[1].state = 'QUEUED';
   assert.strictEqual(api.currentStageText(queued), 'Part 2, Stage 1');
   assert.strictEqual(api.currentStageText([]), 'Part 2, Stage 1');
+});
+
+check('canonical schedule has 3 Part 2 stages and picks Stage 2 GO as hero', function () {
+  var doc = require('./schedule.json');
+  var parsed = api.fromCanonical(doc);
+  var p2Ids = parsed.events.filter(function (e) {
+    return e.id.indexOf('p2-') === 0;
+  }).map(function (e) { return e.id; });
+  assert.deepStrictEqual(p2Ids, ['p2-a37-image-audit', 'p2-digitalis-overlay', 'p2-frame-gate']);
+  assert.deepStrictEqual(doc.events.filter(function (e) { return e.featured === true; }).map(function (e) { return e.id; }),
+    ['p2-digitalis-overlay']);
+  var stage3 = parsed.events.filter(function (e) { return e.id === 'p2-frame-gate'; })[0];
+  assert.strictEqual(stage3.label, 'Stage 3: measure battle frame times');
+  assert.strictEqual(stage3.state, 'QUEUED');
+  assert.strictEqual(stage3.durationSeconds, 7200);
+  var hero = api.pickHero(parsed.events);
+  assert.strictEqual(hero.id, 'p2-digitalis-overlay');
+  assert.strictEqual(hero.label, 'Stage 2: switch on Digitalis');
+  assert.strictEqual(hero.state, 'SURFACED');
+  assert.strictEqual(hero.featured, true);
+  assert.strictEqual(api.currentStageText(parsed.events), 'Part 2, Stage 2');
 });
 
 check('nextPollDelay backs off when quiet and keeps fast rate when active', function () {
@@ -331,9 +353,14 @@ check('nextPollDelay backs off when quiet and keeps fast rate when active', func
 });
 
 check('buildSyntheticDoc demo presets', function () {
+  var base = api.buildSyntheticDoc('counting');
+  assert.strictEqual(base.source, 'demo-preview');
+  assert.strictEqual(base.events.length, 11);
+  assert.deepStrictEqual(base.events.slice(0, 3).map(function (e) { return e.id; }),
+    ['p2-a37-image-audit', 'p2-digitalis-overlay', 'p2-frame-gate']);
+  assert.strictEqual(base.events[2].label, 'Stage 3: measure battle frame times');
+
   var counting = api.buildSyntheticDoc('counting');
-  assert.strictEqual(counting.source, 'demo-preview');
-  assert.strictEqual(counting.events.length, 12);
   assert.strictEqual(counting.events[2].state, 'COUNTING');
   assert.ok(counting.events[2].target, 'counting target missing');
   assert.ok(!isNaN(Date.parse(counting.events[2].target)), 'counting target not ISO');
@@ -348,16 +375,15 @@ check('buildSyntheticDoc demo presets', function () {
   assert.ok(!isNaN(Date.parse(diving.events[2].target)), 'diving target not ISO');
 
   var surfaced = api.buildSyntheticDoc('surfaced');
-  for (var i = 0; i < 4; i++) {
+  for (var i = 0; i < 3; i++) {
     assert.strictEqual(surfaced.events[i].state, 'SURFACED', 'stage ' + (i + 1));
   }
-  assert.strictEqual(surfaced.events[5].state, 'SURFACED');
-  assert.strictEqual(surfaced.events[6].state, 'SURFACED');
-  for (var j = 7; j < 12; j++) {
+  assert.strictEqual(surfaced.events[3].state, 'QUEUED');
+  for (var j = 4; j < 11; j++) {
     assert.strictEqual(surfaced.events[j].state, 'SURFACED', 'log ' + j);
   }
-  assert.strictEqual(surfaced.events[5].date, '2026-12-14 to 2026-12-15');
-  assert.strictEqual(surfaced.events[6].outcome, 'GATE FAIL / NO-CLAIM');
+  assert.strictEqual(surfaced.events[4].date, '2026-12-14 to 2026-12-15');
+  assert.strictEqual(surfaced.events[5].outcome, 'GATE FAIL / NO-CLAIM');
 });
 
 console.log('-'.repeat(60));

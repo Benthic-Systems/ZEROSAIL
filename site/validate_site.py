@@ -20,7 +20,7 @@ BASE = Path(__file__).resolve().parent
 SCHEMA = "dive-schedule/v1"
 STATES = ("QUEUED", "COUNTING", "DIVING", "SURFACED", "STALE")
 STAGE_IDS = ("p2-a37-image-audit", "p2-digitalis-overlay",
-             "p2-fgo-dive", "p2-frame-gate")
+             "p2-frame-gate")
 PALETTE = ("#101216 #15181D #1C2027 #232831 #0B0D10 #2D333D #E2E8F0 "
            "#8B96A5 #AAB5C2 #5EC5D6 #091C20 #4ADE80 #FACC15 #F87171").split()
 LEGACY = ("#57d9c4 #e8b45c #e0685a #9d8fe0 #070b12 #0b121c "
@@ -421,7 +421,8 @@ def main():
         le = events_of(live, "schedule.json")
         need([e["id"] for e in ee] == [e["id"] for e in le], "event ids/order differ")
         for a, b in zip(ee, le):
-            for key in ("state", "label", "note"):
+            for key in ("state", "label", "note", "featured", "summary",
+                        "outcome", "date", "durationSeconds"):
                 need(a.get(key) == b.get(key),
                      "event %s %s differs" % (a["id"], key))
         ek = set(emb) - {"source"}
@@ -457,7 +458,7 @@ def main():
             mid = re.search(r'\bdata-stage-id\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
             if re.search(r"\bstage-item\b", attrs) and mid:
                 items.append((mid.group(1), inner))
-        need(len(items) == 4, "expected exactly 4 .stage-item li, got %d" % len(items))
+        need(len(items) == 3, "expected exactly 3 .stage-item li, got %d" % len(items))
         live_ids = [e["id"] for e in events_of(json.loads(text("schedule.json")), "schedule.json")
                     if e["id"].startswith("p2-")]
         need(live_ids == list(STAGE_IDS),
@@ -488,7 +489,68 @@ def main():
         need("budget" in note_text or "time box" in note_text,
              "stage rail note does not explain the time budget")
         need("conditional" in note_text and "starts only if" in note_text,
-             "stage rail note does not mark stages 2 to 4 as conditional")
+             "stage rail note does not mark later stages as conditional")
+        need("stages 2 and 3" in note_text or "stage 3" in note_text,
+             "stage rail note does not mark stages 2 and 3 as conditional")
+
+    def part2_canonical_model():
+        doc = json.loads(text("schedule.json"))
+        events = events_of(doc, "schedule.json")
+        p2 = [e for e in events if str(e["id"]).startswith("p2-")]
+        need([e["id"] for e in p2] == list(STAGE_IDS),
+             "Part 2 event ids %r != %r" % ([e["id"] for e in p2], list(STAGE_IDS)))
+        by = {e["id"]: e for e in events}
+        s1, s2, s3 = (by[i] for i in STAGE_IDS)
+        need(s1["label"] == "Stage 1: try Android 17 with FGO", "Stage 1 label mismatch")
+        need(s2["label"] == "Stage 2: switch on Digitalis", "Stage 2 label mismatch")
+        need(s3["label"] == "Stage 3: measure battle frame times",
+             "Stage 3 label mismatch")
+        numbers = []
+        for sid in STAGE_IDS:
+            m = re.match(r"^Stage\s+(\d+):", by[sid]["label"])
+            need(m, "Part 2 stage label missing number: " + sid)
+            numbers.append(int(m.group(1)))
+        need(numbers == [1, 2, 3], "Part 2 stage numbers %r != [1, 2, 3]" % numbers)
+        need(s1["state"] == "SURFACED", "Stage 1 is not SURFACED")
+        need(s2["state"] == "SURFACED", "Stage 2 is not SURFACED")
+        need(s3["state"] == "QUEUED", "Stage 3 is not QUEUED")
+        s1n = s1.get("note", "").lower()
+        for token in ("16 kb", "4 kb", "tutorial battle", "frame-time or gauge claim"):
+            need(token in s1n, "Stage 1 note missing: " + token)
+        s2n = s2.get("note", "").lower()
+        for token in ("g0-g6", "74", "51 memfd:exec", "bliss-seeded",
+                      "no re-download", "rendered", "frame-time or gauge claim"):
+            need(token in s2n, "Stage 2 note missing: " + token)
+        need(s2.get("outcome") == "GO: all bring-up gates passed",
+             "Stage 2 outcome is not the GO verdict")
+        featured = [e["id"] for e in events if e.get("featured") is True]
+        need(featured == ["p2-digitalis-overlay"],
+             "featured events %r != ['p2-digitalis-overlay']" % featured)
+        need(s3.get("durationSeconds") == 7200, "Stage 3 durationSeconds != 7200")
+        need("target" not in s3 and "tMinusSeconds" not in s3,
+             "queued measurement stage has a target/countdown")
+        s3n = s3.get("note", "").lower()
+        for token in ("no measurement has been taken yet", "surfaceflinger --latency",
+                      "500 valid intervals", "60.2 ms", "33.3 ms",
+                      "preregistered protocol", "user approval", "quiet host",
+                      "no countdown"):
+            need(token in s3n, "Stage 3 note missing: " + token)
+        need(str(doc.get("announcement", "")).startswith("Part 2 Stage 2 surfaced GO"),
+             "announcement does not keep the Stage 2 surfaced GO message")
+        old_id = "p2-" + "fgo" + "-dive"
+        forbidden = (
+            re.compile(re.escape(old_id), re.I),
+            re.compile(r"\bstage\s+4\b", re.I),
+            re.compile(r"\bstages?\s+2\s+to\s+4\b", re.I),
+            re.compile(r"stage\s+3\s*:\s*install\s+fgo", re.I),
+        )
+        for name in ("index.html", "schedule.json", "app.js", "README.md",
+                     "make_schedule.py", "build_public.py", "test_app.js",
+                     "validate_site.py"):
+            body = text(name)
+            for pattern in forbidden:
+                need(not pattern.search(body),
+                     "stale Part 2 numbering in " + name + ": " + pattern.pattern)
 
     def dive_log():
         h = no_html_comments(text("index.html"))
@@ -982,6 +1044,7 @@ def main():
     qa.check("embedded / schedule.json parity", schedule_parity)
     qa.check("no em dashes in copy and scripts", no_em_dashes)
     qa.check("Part 2 stage rail", stage_rail)
+    qa.check("Part 2 canonical 3-stage model", part2_canonical_model)
     qa.check("Surfaced dive log section", dive_log)
     qa.check("app.js hidden-tab pause", app_hidden_pause)
     qa.check("app.js demo presets and DEMO badge", app_demo_presets)
