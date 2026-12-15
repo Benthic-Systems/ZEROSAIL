@@ -184,10 +184,47 @@ pub fn action_list(actions: &str) -> Vec<String> {
         .collect()
 }
 
+/// Upper bound for a CLI drag duration in ms (10 s). Without it, a
+/// malformed action carrying `u32::MAX` would interpolate ~268 M points
+/// (~4 GB Vec) and sleep for days (F-11).
+pub const MAX_DRAG_MS: u32 = 10_000;
+/// Defense-in-depth cap on interpolation points for direct callers of
+/// [`drag_steps`]; the CLI duration cap keeps the count well below this.
+pub const MAX_DRAG_STEPS: usize = 1000;
+
+/// Parse and bound a drag duration token. Non-numeric, zero, and absurd
+/// (> `MAX_DRAG_MS`) values get a descriptive parse error instead of
+/// driving an unbounded allocation/sleep loop.
+pub fn parse_drag_duration(token: &str) -> Result<u32, String> {
+    let dur: u32 = token
+        .parse()
+        .map_err(|_| format!("drag duration must be a positive integer in ms, got '{token}'"))?;
+    if dur == 0 {
+        return Err(format!("drag duration must be > 0 ms, got '{token}'"));
+    }
+    if dur > MAX_DRAG_MS {
+        return Err(format!(
+            "drag duration {dur}ms exceeds {MAX_DRAG_MS}ms maximum"
+        ));
+    }
+    Ok(dur)
+}
+
+/// GDI handle validity: `CreateCompatibleDC`/`CreateCompatibleBitmap`
+/// fail with NULL (0) and `SelectObject` fails with NULL or HGDI_ERROR
+/// (-1). Only positive handles are usable. Pure so the check is
+/// unit-testable without a live GUI (F-12).
+fn gdi_handle_ok(handle: isize) -> bool {
+    handle > 0
+}
+
 /// Drag interpolation in screen pixels: `steps` samples (>= 2) and the
-/// per-step sleep, mirroring the PS probe's 16 ms cadence math.
+/// per-step sleep, mirroring the PS probe's 16 ms cadence math. The step
+/// count is capped at [`MAX_DRAG_STEPS`] even for direct callers.
 pub fn drag_steps(from: (i32, i32), to: (i32, i32), dur_ms: u32) -> (Vec<(i32, i32)>, u32) {
-    let steps = ((f64::from(dur_ms) / 16.0).ceil() as u32).max(2);
+    let steps = ((f64::from(dur_ms) / 16.0).ceil() as u32)
+        .max(2)
+        .min(MAX_DRAG_STEPS as u32);
     let per_step = ((f64::from(dur_ms) / f64::from(steps)).round() as u32).max(1);
     let mut pts = Vec::with_capacity(steps as usize);
     for i in 1..=steps {
@@ -369,14 +406,34 @@ mod win {
             return Err("client rect has zero size".to_string());
         }
         let screen = GetDC(HWND::default());
-        if screen.0 == 0 {
+        if !gdi_handle_ok(screen.0) {
             return Err("GetDC failed".to_string());
         }
+        // Validate every GDI handle before passing it on: on failure,
+        // clean up only the resources that were successfully created and
+        // return a descriptive error instead of using a null/error handle
+        // (F-12).
         let mem = CreateCompatibleDC(screen);
+        if !gdi_handle_ok(mem.0) {
+            let _ = ReleaseDC(HWND::default(), screen);
+            return Err("CreateCompatibleDC failed".to_string());
+        }
         let bmp = CreateCompatibleBitmap(screen, w, h);
+        if !gdi_handle_ok(bmp.0) {
+            let _ = DeleteDC(mem);
+            let _ = ReleaseDC(HWND::default(), screen);
+            return Err("CreateCompatibleBitmap failed".to_string());
+        }
         let old: HGDIOBJ = SelectObject(mem, bmp);
+        if !gdi_handle_ok(old.0) {
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+            let _ = ReleaseDC(HWND::default(), screen);
+            return Err("SelectObject failed (could not select capture bitmap)".to_string());
+        }
         let blt = BitBlt(mem, 0, 0, w, h, screen, map.origin_x, map.origin_y, SRCCOPY);
-        SelectObject(mem, old);
+        // Restore the original bitmap only because SelectObject succeeded.
+        let _ = SelectObject(mem, old);
 
         let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
         let mut bi = BITMAPINFO::default();
@@ -399,7 +456,7 @@ mod win {
 
         let _ = DeleteObject(bmp);
         let _ = DeleteDC(mem);
-        ReleaseDC(HWND::default(), screen);
+        let _ = ReleaseDC(HWND::default(), screen);
         blt.map_err(|e| format!("BitBlt failed: {e}"))?;
         if got != h {
             return Err(format!("GetDIBits returned {got} of {h} lines"));
@@ -529,12 +586,7 @@ mod win {
                 tokens[1], tokens[2]
             ));
         }
-        let dur: u32 = tokens[3].parse().ok().filter(|d| *d > 0).ok_or_else(|| {
-            format!(
-                "drag duration must be a positive integer in ms, got '{}'",
-                tokens[3]
-            )
-        })?;
+        let dur = parse_drag_duration(&tokens[3])?;
         let cx1 = resolve_coord_token(p1[0], map.width)?;
         let cy1 = resolve_coord_token(p1[1], map.height)?;
         let cx2 = resolve_coord_token(p2[0], map.width)?;
@@ -906,6 +958,38 @@ mod tests {
         // Short durations still take >= 2 steps.
         let (pts, _) = drag_steps((0, 0), (10, 10), 1);
         assert_eq!(pts.len(), 2);
+    }
+
+    #[test]
+    fn drag_duration_parse_is_bounded() {
+        assert_eq!(parse_drag_duration("800"), Ok(800));
+        assert_eq!(parse_drag_duration("10000"), Ok(MAX_DRAG_MS));
+        for bad in ["0", "10001", "4294967295", "-1", "abc", ""] {
+            let err = parse_drag_duration(bad).unwrap_err();
+            assert!(err.contains("drag duration"), "bad token {bad:?}: {err}");
+        }
+        assert!(parse_drag_duration("10001")
+            .unwrap_err()
+            .contains("exceeds 10000ms maximum"));
+    }
+
+    #[test]
+    fn drag_steps_caps_point_count_for_direct_callers() {
+        let (pts, _) = drag_steps((0, 0), (10, 10), u32::MAX);
+        assert_eq!(pts.len(), MAX_DRAG_STEPS);
+        assert_eq!(pts.last(), Some(&(10, 10)));
+        // Normal durations are unaffected by the cap.
+        assert_eq!(drag_steps((0, 0), (10, 10), 800).0.len(), 50);
+    }
+
+    #[test]
+    fn gdi_handle_check_rejects_null_and_error() {
+        // NULL and HGDI_ERROR (-1) are both failures; only positive
+        // handles are usable. Pure helper needs no live GUI (F-12).
+        assert!(!gdi_handle_ok(0));
+        assert!(!gdi_handle_ok(-1));
+        assert!(gdi_handle_ok(1));
+        assert!(gdi_handle_ok(0x1234));
     }
 
     #[test]
