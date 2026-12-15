@@ -16,11 +16,13 @@
 //! added for bounded/scripted runs.
 
 use std::collections::{HashSet, VecDeque};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use crate::hashing::sha256_hex;
+use sha2::{Digest, Sha256};
+
 use crate::supervisor::QmpClient;
 
 /// Minimum sliding window the estimate accepts (same as the Python parser).
@@ -281,6 +283,45 @@ fn file_nonempty(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Max bytes we will stream from a captured frame for hashing (64 MiB).
+/// Real screendumps are ~1-8 MiB; a malformed/hostile QMP reply that writes
+/// a huge file is rejected instead of being copied fully into memory.
+pub const MAX_FRAME_HASH_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Bounded streaming SHA-256 of `path`. Reads in 64 KiB chunks (never
+/// holding the whole frame in memory) and rejects files larger than
+/// `max_bytes` with a descriptive error. Returns lowercase hex, matching
+/// the existing frame-digest contract (F-14).
+pub fn hash_file_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("could not read captured frame {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("could not read captured frame {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > max_bytes {
+            return Err(format!(
+                "captured frame {} exceeds {max_bytes} byte hash cap",
+                path.display()
+            ));
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
+}
+
 /// One captured frame.
 #[derive(Debug)]
 pub struct Sample {
@@ -303,9 +344,7 @@ pub fn sample_once(port: u16, png_path: &Path) -> Result<Sample, String> {
         .map_err(|e| format!("QMP capabilities failed: {e}"))?;
     let dump_start = Instant::now();
     let (path, fmt) = screendump_frame(&mut client, png_path)?;
-    let bytes = std::fs::read(&path)
-        .map_err(|e| format!("could not read captured frame {}: {e}", path.display()))?;
-    let digest = sha256_hex(&bytes);
+    let digest = hash_file_bounded(&path, MAX_FRAME_HASH_BYTES)?;
     let status = client
         .execute("query-status")
         .ok()
@@ -467,6 +506,53 @@ mod tests {
             ev(1.00, "a", true, 0.05),
             ev(1.25, "d", true, 0.07),
         ])
+    }
+
+    /// Write bytes to a uniquely named temp file and return its path.
+    fn temp_frame(name: &str, bytes: &[u8]) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("zs-fps-hash-{}-{name}", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn hash_file_bounded_matches_sha256_and_streams_chunks() {
+        let p = temp_frame("abc", b"abc");
+        assert_eq!(
+            hash_file_bounded(&p, 1024).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_file(&p);
+
+        // Larger than one 64 KiB chunk: streams across chunks and still
+        // matches the one-shot digest.
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let p = temp_frame("chunks", &bytes);
+        let mut h = Sha256::new();
+        h.update(&bytes);
+        let d = h.finalize();
+        let mut expected = String::with_capacity(64);
+        for b in d {
+            expected.push_str(&format!("{b:02x}"));
+        }
+        assert_eq!(hash_file_bounded(&p, 1_000_000).unwrap(), expected);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn hash_file_bounded_rejects_oversized_and_missing_files() {
+        let p = temp_frame("small", b"0123456789");
+        let err = hash_file_bounded(&p, 5).unwrap_err();
+        assert!(err.contains("exceeds 5 byte hash cap"), "err: {err}");
+        // Exactly at the cap is accepted; one byte over is not.
+        assert_eq!(hash_file_bounded(&p, 10).unwrap().len(), 64);
+        let err = hash_file_bounded(&p, 9).unwrap_err();
+        assert!(err.contains("exceeds 9 byte hash cap"), "err: {err}");
+        let _ = std::fs::remove_file(&p);
+
+        let missing =
+            std::env::temp_dir().join(format!("zs-fps-hash-{}-missing", std::process::id()));
+        assert!(hash_file_bounded(&missing, 1024).is_err());
     }
 
     #[test]

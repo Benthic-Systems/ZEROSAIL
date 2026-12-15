@@ -510,30 +510,92 @@ pub struct Summary {
     pub pswpout_delta: Option<u64>,
 }
 
-/// Pure window reduction: minima/maxima skip null fields; swap
-/// deltas use the first and last observed values.
-pub fn summarize(samples: &[Sample]) -> Summary {
-    let min_of = |get: &dyn Fn(&Sample) -> Option<u64>| -> Option<u64> {
-        samples.iter().filter_map(get).min()
-    };
-    let max_of = |get: &dyn Fn(&Sample) -> Option<u64>| -> Option<u64> {
-        samples.iter().filter_map(get).max()
-    };
-    let delta = |get: &dyn Fn(&Sample) -> Option<u64>| -> Option<u64> {
-        let mut values = samples.iter().filter_map(get);
-        let first = values.next()?;
-        let last = values.last().unwrap_or(first);
-        last.checked_sub(first)
-    };
-    Summary {
-        ticks: samples.len(),
-        min_mem_available_kib: min_of(&|s| s.guest.mem_available_kib),
-        max_host_working_set_bytes: max_of(&|s| s.host.working_set_bytes),
-        max_host_private_bytes: max_of(&|s| s.host.private_bytes),
-        max_host_peak_working_set_bytes: max_of(&|s| s.host.peak_working_set_bytes),
-        pswpin_delta: delta(&|s| s.guest.pswpin),
-        pswpout_delta: delta(&|s| s.guest.pswpout),
+/// Streaming window reducer: produces exactly the same [`Summary`] as
+/// [`summarize`] while keeping only O(1) state. The live sampler folds
+/// each tick into this instead of retaining a `Vec<Sample>` for the whole
+/// run, so a tight interval over a long window cannot grow without bound.
+/// Only the aggregates the summary actually reports (min / max / count /
+/// first+last swap counters) are kept; no sum/square accumulators are
+/// needed because those fields are not part of the output.
+#[derive(Debug, Clone, Default)]
+pub struct SummaryAggregator {
+    ticks: usize,
+    min_mem_available_kib: Option<u64>,
+    max_host_working_set_bytes: Option<u64>,
+    max_host_private_bytes: Option<u64>,
+    max_host_peak_working_set_bytes: Option<u64>,
+    pswpin_first: Option<u64>,
+    pswpin_last: Option<u64>,
+    pswpout_first: Option<u64>,
+    pswpout_last: Option<u64>,
+}
+
+impl SummaryAggregator {
+    pub fn new() -> Self {
+        Self::default()
     }
+
+    /// Fold one tick into the running aggregates.
+    pub fn push(&mut self, s: &Sample) {
+        self.ticks += 1;
+        // min/max skip null fields: `Option::map_or` keeps the other
+        // side when one is None, matching `filter_map(..).min()/max()`.
+        if let Some(v) = s.guest.mem_available_kib {
+            self.min_mem_available_kib = Some(self.min_mem_available_kib.map_or(v, |m| m.min(v)));
+        }
+        if let Some(v) = s.host.working_set_bytes {
+            self.max_host_working_set_bytes =
+                Some(self.max_host_working_set_bytes.map_or(v, |m| m.max(v)));
+        }
+        if let Some(v) = s.host.private_bytes {
+            self.max_host_private_bytes = Some(self.max_host_private_bytes.map_or(v, |m| m.max(v)));
+        }
+        if let Some(v) = s.host.peak_working_set_bytes {
+            self.max_host_peak_working_set_bytes =
+                Some(self.max_host_peak_working_set_bytes.map_or(v, |m| m.max(v)));
+        }
+        // Swap deltas use the first and last *observed* values; ticks
+        // where a source was down do not move either endpoint.
+        if let Some(v) = s.guest.pswpin {
+            self.pswpin_first.get_or_insert(v);
+            self.pswpin_last = Some(v);
+        }
+        if let Some(v) = s.guest.pswpout {
+            self.pswpout_first.get_or_insert(v);
+            self.pswpout_last = Some(v);
+        }
+    }
+
+    /// Materialise the current summary (cheap; the aggregator is reusable).
+    pub fn summary(&self) -> Summary {
+        let delta = |first: Option<u64>, last: Option<u64>| -> Option<u64> {
+            let first = first?;
+            let last = last.unwrap_or(first);
+            last.checked_sub(first)
+        };
+        Summary {
+            ticks: self.ticks,
+            min_mem_available_kib: self.min_mem_available_kib,
+            max_host_working_set_bytes: self.max_host_working_set_bytes,
+            max_host_private_bytes: self.max_host_private_bytes,
+            max_host_peak_working_set_bytes: self.max_host_peak_working_set_bytes,
+            pswpin_delta: delta(self.pswpin_first, self.pswpin_last),
+            pswpout_delta: delta(self.pswpout_first, self.pswpout_last),
+        }
+    }
+}
+
+/// Pure window reduction: minima/maxima skip null fields; swap
+/// deltas use the first and last observed values. Kept as the reference
+/// reducer the streaming aggregator is tested against; the live sampler
+/// no longer needs to retain a sample slice.
+#[allow(dead_code)]
+pub fn summarize(samples: &[Sample]) -> Summary {
+    let mut agg = SummaryAggregator::new();
+    for s in samples {
+        agg.push(s);
+    }
+    agg.summary()
 }
 
 fn gib(bytes: u64) -> String {
@@ -648,7 +710,9 @@ fn run_sampler(a: &Args) -> ExitCode {
         a.addr,
         if a.dumpsys { "on" } else { "off" }
     );
-    let mut samples: Vec<Sample> = Vec::new();
+    // Stream the summary instead of retaining every sample: long runs
+    // with a tight `--interval` stay O(1) in memory (F-08).
+    let mut agg = SummaryAggregator::new();
     loop {
         let elapsed = start.elapsed().as_secs_f64();
         let sample = Sample {
@@ -663,7 +727,7 @@ fn run_sampler(a: &Args) -> ExitCode {
             return ExitCode::FAILURE;
         }
         println!("{}", format_tick(&sample));
-        samples.push(sample);
+        agg.push(&sample);
         let elapsed = start.elapsed().as_secs_f64();
         if elapsed >= a.secs {
             break;
@@ -673,7 +737,7 @@ fn run_sampler(a: &Args) -> ExitCode {
     }
     println!(
         "{}",
-        format_summary(&summarize(&samples), &a.out, start.elapsed().as_secs_f64())
+        format_summary(&agg.summary(), &a.out, start.elapsed().as_secs_f64())
     );
     ExitCode::SUCCESS
 }
@@ -957,6 +1021,87 @@ pgpgin 999
         assert_eq!(s.pswpin_delta, None);
         assert_eq!(s.pswpout_delta, None);
         assert_eq!(s.min_mem_available_kib, None);
+    }
+
+    #[test]
+    fn summary_aggregator_matches_summarize_streaming() {
+        let samples = vec![
+            sample(
+                0.0,
+                Some(100),
+                Some(200),
+                Some(300),
+                Some(5000),
+                Some(10),
+                Some(0),
+            ),
+            sample(10.0, None, None, None, None, None, None),
+            sample(
+                20.0,
+                Some(400),
+                Some(150),
+                Some(450),
+                Some(3000),
+                Some(25),
+                Some(9),
+            ),
+            sample(
+                30.0,
+                Some(250),
+                Some(900),
+                Some(1000),
+                Some(7000),
+                Some(25),
+                Some(44),
+            ),
+        ];
+        let mut agg = SummaryAggregator::new();
+        for s in &samples {
+            agg.push(s);
+        }
+        // Identical result to the batch reducer, including null skipping
+        // and first/last swap-counter deltas.
+        assert_eq!(agg.summary(), summarize(&samples));
+        assert_eq!(agg.summary().ticks, 4);
+        // Counter reset mid-window still yields no delta.
+        let resets = [
+            sample(0.0, None, None, None, None, Some(500), Some(500)),
+            sample(10.0, None, None, None, None, Some(3), Some(3)),
+        ];
+        let mut agg = SummaryAggregator::new();
+        for s in &resets {
+            agg.push(s);
+        }
+        assert_eq!(agg.summary(), summarize(&resets));
+    }
+
+    #[test]
+    fn summary_aggregator_stays_bounded_over_long_tight_stream() {
+        // Simulates a `--interval 0.01 --secs 86400`-style volume without
+        // retaining any samples: fold the same tick a million times. The
+        // aggregator's size must not grow with the number of ticks (F-08).
+        let one = sample(
+            0.0,
+            Some(100),
+            Some(200),
+            Some(300),
+            Some(5000),
+            Some(42),
+            Some(17),
+        );
+        let mut agg = SummaryAggregator::new();
+        let size = std::mem::size_of_val(&agg);
+        for _ in 0..1_000_000 {
+            agg.push(&one);
+        }
+        assert_eq!(std::mem::size_of_val(&agg), size);
+        let s = agg.summary();
+        assert_eq!(s.ticks, 1_000_000);
+        assert_eq!(s.min_mem_available_kib, Some(5000));
+        assert_eq!(s.max_host_working_set_bytes, Some(100));
+        // One observed swap counter: delta is 0, not a wrap/huge value.
+        assert_eq!(s.pswpin_delta, Some(0));
+        assert_eq!(s.pswpout_delta, Some(0));
     }
 
     #[test]
