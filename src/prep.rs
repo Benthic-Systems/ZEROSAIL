@@ -72,7 +72,9 @@ pub(crate) const ANDROID_ISO_SIZE: u64 = 965_738_496;
 /// artifact from a trusted out-of-band copy (none exists in this
 /// repo/docs today) and verify it like the Bliss ISOs; until then
 /// HTTPS plus the exact-size hard check in `verify_houdini_len` are
-/// the integrity controls.
+/// the integrity controls. The prep client sets `https_only(true)`, so
+/// this documented no-HTTP-downgrade policy is enforced at the redirect
+/// layer: an HTTPS->HTTP redirect fails closed instead of being followed.
 pub(crate) const HOUDINI_URL: &str = "https://dl.android-x86.org/houdini.php?v=9_y";
 pub(crate) const HOUDINI_NAME: &str = "houdini9_y.sfs";
 pub(crate) const HOUDINI_SIZE: u64 = 48_119_808;
@@ -459,14 +461,19 @@ where
 /// HTTP client for prep downloads: user agent like the scripts, a connect
 /// timeout, and a per-read (idle) timeout so a stalled mirror cannot hang a
 /// multi-GB download forever. No total timeout: a slow but healthy
-/// download must be allowed to finish.
+/// download must be allowed to finish. `https_only(true)` enforces the
+/// documented HTTPS-only policy (see `HOUDINI_URL`): redirects to plain
+/// `http://` fail closed rather than being followed.
 fn http_client(user_agent: &str) -> Result<reqwest::blocking::Client, String> {
     // `read_timeout` is only exposed on the async builder; the blocking
-    // builder is constructed from it (reqwest 0.12 `From` impl).
+    // builder is constructed from it (reqwest 0.12 `From` impl), which
+    // carries `https_only` through as well.
     let builder = reqwest::Client::builder()
         .user_agent(user_agent)
         .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(120));
+        .read_timeout(Duration::from_secs(120))
+        // Fail closed on HTTPS->HTTP downgrade redirects (documented policy).
+        .https_only(true);
     reqwest::blocking::ClientBuilder::from(builder)
         .build()
         .map_err(|e| format!("cannot build HTTP client: {e}"))
