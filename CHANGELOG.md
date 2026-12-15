@@ -615,6 +615,163 @@ but undecided; see [README Packaging](docs/packaging.md).
   sections for tagged pre-releases; stable release process TBD
   (see the note at the top of this file).
 
+## [0.1.0-pre.3] - 2026-12-13
+
+Early pre-release build. Security hardening, storage tooling and
+VinciOS v0 build automation, on top of the pre.2 Rust ports.
+
+### Added
+
+- **Storage (`zero-sail disk`):** data-disk drives pass
+  `discard=unmap,detect-zeroes=unmap` (writable disk only), so
+  guest TRIM/discard and zero writes can release host clusters.
+  New `disk info|snapshots|compact` subcommands inspect qemu-img
+  data and compact offline, with before/after sizes. `compact`
+  refuses while QEMU runs, outside `images/` without `--force`,
+  and with internal snapshots without `--force`.
+- **RAM sampler (`zero-sail memsample`):** read-only host/guest
+  memory sampler emitting one JSONL line per tick. The exit
+  summary reports the MemAvailable minimum and host peaks.
+  It changes no launch args.
+- **VinciOS v0 build automation:** `apply --add-file`,
+  `vinci-build` and provenance output, plus guest-tools appliance
+  subcommands for the VinciOS Tier-1 boot path.
+- **GUI settings plumbing:** `machine`, `vga_device`,
+  `audio_device`, `usb_tablet` and `ram_guard_gb` fields reach
+  both launchers, plus CPU-model and kernel-append editors.
+- **Rust prep-init:** `prep-init.sh` is ported to a Rust initramfs
+  `/init` (`tools/prep-init`). The release workflow builds and
+  pins it, so releases do not embed a stale or shell fallback.
+
+### Changed
+
+- **Security review batches B1-B3:** adb status gating and shell
+  quoting, VNC allocation bound and loopback preflight, RAII temp
+  capture and incremental log scan, prep replace bounds, download
+  caps and swap recovery (P2-01 to P2-16 subset; see commits).
+  Houdini fetching now uses HTTPS with a hard size check, the
+  size pin is updated, and guest `pidof` output is validated
+  before root-shell use.
+- **Platform probe:** Windows disk-kind enrichment is native
+  (IOCTL volume extents plus the storage seek-penalty property),
+  replacing the PowerShell/CIM lookup. Failures leave the
+  sysinfo disk kind untouched.
+- **QEMU `audiodev` parsing:** a parser and backend fallback
+  selector land on the platform path. Wiring into supervisor
+  launch follows in pre.4.
+- **Guest RAM default:** `fgo-test` and the launchers default
+  to 6144 MB of guest RAM.
+- **Input (I-01):** the mouse hook installs before the
+  guest-size wait, and the grab state is rechecked periodically.
+- **CI:** cargo test legs on Linux and macOS (runtime still
+  untested), experimental Linux/macOS release assets, guest-tools
+  built in CI, a `cargo fmt --check` gate on the Windows job,
+  and `actions/checkout` v5.
+
+### Documentation
+
+- **VinciOS page** and a README landing refresh. Stale defaults,
+  discard and release claims are corrected.
+
+## [0.1.0-pre.2] - 2026-12-12
+
+Early pre-release build. The host tooling moves to Rust, the
+interactive launchers land, and tag-driven release packaging
+arrives.
+
+### Added
+
+- **Rust host tooling:** guest prep (`zero-sail prep`, including
+  linux-smoke and strace-guest), the mouse bridge and input probe
+  (`zero-sail bridge`, `zero-sail input-probe`), and the analysis
+  subcommands `measure-fps`, `watch-boot`, `parse-anim`,
+  `attribute-pcdump` and `fps-overlay` are Rust subcommands of
+  the one binary.
+- **Interactive launchers:** `zero-sail play`, a terminal UI over
+  the existing launch paths, and `zero-sail gui`, an egui launcher
+  with layout, theme and log-console polish. Checkpoint commands
+  gain `delete`.
+- **Bliss image pipeline (`zero-sail image`):** pure-Rust
+  `inspect`/`unpack`/`apply`/`pack` for Bliss guest images
+  (ISO9660, SquashFS, ext4), plus `cat`, `tree-diff` and the
+  `iso-label` tool.
+- **In-guest Rust tools:** `census-cap` and `dso-attr` are ported
+  to the in-guest `guest-tools` binary.
+- **Self-update:** `zero-sail update` downloads the newest GitHub
+  release Windows zip plus `SHA256SUMS.txt`, verifies the
+  checksum and swaps the executable in. The swap is Windows-only.
+  Pre-releases are included by default; `--skip-prerelease` opts
+  out. The GUI checks on startup and shows an update banner.
+- **Release CI:** a tag-driven release workflow publishes the
+  Windows zip and `SHA256SUMS.txt`. Windows CI runs cargo test
+  and a release build.
+
+### Changed
+
+- **Platform defaults:** per-OS accelerator/audio defaults and
+  Linux/macOS compile CI are added.
+- **Checkpoint restore:** restores are staged and swapped
+  atomically with fsync, and interrupted restores recover.
+- **`parse-anim`:** reports the true median and p90 and labels
+  the tail statistic.
+- **Input:** bridge-injected gestures use the touchscreen source.
+
+### Removed
+
+- **Superseded host scripts:** the Python/PowerShell guest-prep,
+  analysis, fps-overlay and input originals are deleted once the
+  Rust ports are verified. `scripts/` keeps the guest-side shell
+  helpers at this tag.
+
+### Documentation
+
+- **README and docs overhaul** and normalization, an image-tools
+  guide, and a storage troubleshooting entry for the
+  MediaProvider ISO volume-label crash loop.
+
+## [0.1.0-pre.1] - 2026-12-12
+
+First pre-release (portable zip). Core supervisor, guest boot,
+launcher and input work through Phase 5 first-run UX.
+
+### Added
+
+- **Supervisor / QEMU boot path:** hardware probe, QEMU supervisor
+  (`plan`/`smoke` over QMP), a tiny Linux boot verified by its
+  serial-log sentinel, and Android-x86 9.0-r2 reaching
+  `sys.boot_completed=1` over adb.
+- **Guest profiles:** Android-x86 9.0-r2, Bliss 15.9.2 and Bliss
+  16.9.7 as built-in `--guest` profiles, with Python prep scripts
+  at this tag and a Houdini 9 sideload for Android-x86 9.
+- **Persistent DATA disk:** a one-shot Alpine formatter guest
+  creates MBR + ext4 on the per-guest qcow2 data disk; later
+  boots reuse it untouched.
+- **Display and input:** SDL `--window` display, headless QMP
+  screendumps with a VNC/RFB fallback, click-to-grab window
+  input, the experimental `--usb-tablet` flag, the PowerShell
+  seamless mouse bridge, and `parse-anim.py` over the
+  SurfaceFlinger `--latency` ring.
+- **Snapshots and first-run UX:** `--snapshot-after-boot`,
+  `--loadvm` and `--snapshot-before-shutdown` flags, the
+  `zero-sail setup` wizard, and `checkpoint save|list|restore`.
+- **FGO harness (`fgo-test`):** installs user-supplied splits,
+  launches the game and drives the opening screens. No
+  proprietary game data is bundled or downloaded.
+
+### Changed
+
+- **Mouse-bridge hardening:** persistent tap shell with bounded
+  writes, wheel decode from the high word, a PowerShell 5.1
+  monotonic clock, and a pump-thread latency pass.
+- **Probes and checkpoints:** tool probes run at most once per
+  process, and `checkpoint list` hash verification is opt-in.
+
+### Documentation
+
+- **Docs set and guides:** architecture, guests, snapshots,
+  troubleshooting and development pages, plus a user guide,
+  diagnostics runbook and FAQ.
+
 ## [0.1.0-pre.4] - 2026-12-13
 
 Security, input and audio release - **no FPS/performance change**
