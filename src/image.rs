@@ -461,8 +461,12 @@ fn cmd_unpack(args: &[String]) -> Result<(), String> {
     }
     ensure_outside_dir(&tree, &source)?;
     fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
-    let tmp = out.join(".zero-sail-tmp");
-    fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+    // Unique per-invocation staging dir: never reuse a fixed suffix that
+    // could hold a user's pre-existing files or another unpack's state.
+    // `create_dir` (not `create_dir_all`) fails closed if the path already
+    // exists so cleanup below can only ever remove a dir we created here.
+    let tmp = staging_path(&out, "unpack");
+    fs::create_dir(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
 
     let img_path: PathBuf;
     if let Some(img) = flag_value(args, "--img") {
@@ -553,9 +557,10 @@ fn cmd_unpack(args: &[String]) -> Result<(), String> {
         if sfs.exists() {
             report_file(&sfs)?;
         }
-    } else {
-        let _ = fs::remove_dir_all(&tmp);
     }
+    // Remove only the unique staging dir this call created; any unrelated
+    // files (including a pre-existing `<out>/.zero-sail-tmp`) are untouched.
+    let _ = fs::remove_dir_all(&tmp);
     Ok(())
 }
 
@@ -1908,6 +1913,59 @@ mod tests {
         ]))
         .unwrap();
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unpack_preserves_preexisting_zero_sail_tmp() {
+        let dir = scratch("unpack-staging");
+        let tree = dir.join("tree");
+        let entries = make_tree(&tree);
+        let img = dir.join("system.img");
+        build_ext4(&tree, &entries, &img, 8 * 1024 * 1024, false, "test").unwrap();
+        let sfs = dir.join("system.sfs");
+        squash::write_sfs(&sfs, &img).unwrap();
+
+        let out = dir.join("unpack");
+        fs::create_dir_all(&out).unwrap();
+        // A fixed staging dir with user data must survive an unrelated unpack.
+        let old_tmp = out.join(".zero-sail-tmp");
+        fs::create_dir_all(&old_tmp).unwrap();
+        let keep_file = old_tmp.join("keep-me.txt");
+        fs::write(&keep_file, b"do not delete").unwrap();
+
+        cmd_unpack(&args(&[
+            "--sfs",
+            sfs.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]))
+        .unwrap();
+
+        assert_eq!(fs::read(&keep_file).unwrap(), b"do not delete");
+        // The unpack's own unique staging tree is cleaned up after use.
+        let leaked: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains("unpack.tmp"))
+            .collect();
+        assert!(leaked.is_empty(), "staging dir leaked: {leaked:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn staging_path_is_unique_per_invocation_and_not_fixed() {
+        let out = PathBuf::from("dir/out.img");
+        let a = staging_path(&out, "unpack");
+        let b = staging_path(&out, "unpack");
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        assert_ne!(a, b, "each call must get its own staging path");
+        assert!(name.contains("unpack"), "name: {name}");
+        assert!(
+            name.contains(&std::process::id().to_string()),
+            "name: {name}"
+        );
+        assert_ne!(name, ".zero-sail-tmp", "name: {name}");
+        assert_eq!(a.parent().unwrap(), Path::new("dir"));
     }
 
     // -- regressions from the image-pipeline review ---------------------

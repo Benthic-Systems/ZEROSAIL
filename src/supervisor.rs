@@ -1072,6 +1072,75 @@ fn check_loopback_ports_free(cfg: &QemuConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Fail closed on QEMU file-option paths that cannot be safely interpolated
+/// into QEMU's comma-separated option grammar (`-drive file=...`,
+/// `-serial file:...`) or passed as a bare file operand (`-kernel`,
+/// `-initrd`). QEMU treats `,` as an option separator, so a comma in a path
+/// would inject options (or break the device); empty/newline paths are
+/// likewise refused rather than handed to QEMU. Called from `spawn_qemu`
+/// before the child starts, so every real launch is covered while pure
+/// `build_args` planning/rendering stays unchanged.
+fn validate_qemu_paths(cfg: &QemuConfig) -> Result<(), String> {
+    let mut paths: Vec<(&str, &PathBuf)> = Vec::new();
+    if let Some(p) = &cfg.kernel {
+        paths.push(("kernel", p));
+    }
+    if let Some(p) = &cfg.initrd {
+        paths.push(("initrd", p));
+    }
+    if let Some(p) = &cfg.serial_log {
+        paths.push(("serial-log", p));
+    }
+    if let Some(p) = &cfg.cdrom {
+        paths.push(("cdrom", p));
+    }
+    if let Some(p) = &cfg.disk {
+        paths.push(("disk", p));
+    }
+    for (flag, path) in paths {
+        let s = path.as_os_str().to_string_lossy();
+        if s.is_empty() || s.contains(',') || s.contains('\n') || s.contains('\r') {
+            return Err(format!(
+                "unsafe --{flag} path '{}': QEMU file paths must be non-empty and cannot contain \
+                 commas or newlines",
+                s
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// An explicit `--vnc-port` skips the own-port collision loop in
+/// `vnc_screendump_port` (which only guards automatic allocation), while
+/// `check_loopback_ports_free` probes each port independently — two equal
+/// ports would both pass and QEMU would die on a bind conflict after spawn.
+/// Refuse an explicit VNC port that equals this config's QMP / adb / serial
+/// port before spawning. `Some(0)` disables VNC entirely and is allowed.
+fn validate_explicit_vnc_port(cfg: &QemuConfig) -> Result<(), String> {
+    let Some(port) = cfg.vnc_port else {
+        return Ok(());
+    };
+    if port == 0 {
+        return Ok(());
+    }
+    let mut taken: Vec<(&str, u16)> = vec![("QMP", cfg.qmp_port)];
+    if let Some(p) = cfg.adb_hostfwd_port {
+        taken.push(("adb", p));
+    }
+    if let Some(p) = cfg.serial_socket_port {
+        taken.push(("serial", p));
+    }
+    for (label, other) in taken {
+        if other == port {
+            return Err(format!(
+                "explicit --vnc-port {port} collides with the {label} port {other}; \
+                 choose a different VNC port"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Launch-prep audio detection: when the config has a sound device
 /// and no explicit `--audio-backend`, probe the QEMU binary's own
 /// `-audiodev help` list (bounded by the probe's internal 10 s
@@ -1120,11 +1189,20 @@ fn detect_launch_audio_config(binary: &Path, cfg: &QemuConfig) -> QemuConfig {
 /// `probe` never call this, so they never warn or refuse. The
 /// loopback-port preflight (`check_loopback_ports_free`) runs here so
 /// every session start (smoke / linux / Android / formatter guest)
-/// fails fast on a squatted QMP/VNC/serial port. Audio-detection
+/// fails fast on a squatted QMP/VNC/serial port, alongside the config
+/// checks that reject comma/newline-bearing QEMU file paths and an
+/// explicit VNC port colliding with this config's own ports. Audio-detection
 /// launch prep (`detect_launch_audio_config`: probe the binary's
 /// `-audiodev help` list and resolve the backend) also runs here,
 /// after the port preflight.
 pub fn spawn_qemu(binary: &Path, cfg: &QemuConfig) -> std::io::Result<Child> {
+    // Pure config validation first: unsafe QEMU file paths (F-03) and an
+    // explicit VNC port colliding with QMP/adb/serial (F-10) fail closed
+    // before any bind probe or child spawn.
+    validate_qemu_paths(cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    validate_explicit_vnc_port(cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     check_loopback_ports_free(cfg)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::AddrInUse, e))?;
     // Resolve the -audiodev backend from the binary's probed list
@@ -6481,6 +6559,113 @@ mod tests {
             ..Default::default()
         };
         super::check_loopback_ports_free(&cfg).unwrap();
+    }
+
+    type QemuPathCase = (&'static str, fn(&PathBuf) -> QemuConfig);
+
+    #[test]
+    fn qemu_paths_with_unsafe_chars_are_refused() {
+        let cases: [QemuPathCase; 5] = [
+            ("disk", |p| QemuConfig {
+                disk: Some(p.clone()),
+                ..Default::default()
+            }),
+            ("cdrom", |p| QemuConfig {
+                cdrom: Some(p.clone()),
+                ..Default::default()
+            }),
+            ("serial-log", |p| QemuConfig {
+                serial_log: Some(p.clone()),
+                ..Default::default()
+            }),
+            ("kernel", |p| QemuConfig {
+                kernel: Some(p.clone()),
+                ..Default::default()
+            }),
+            ("initrd", |p| QemuConfig {
+                initrd: Some(p.clone()),
+                ..Default::default()
+            }),
+        ];
+        for bad in ["my,disk.qcow2", "with\nnewline", "with\rcarriage", ""] {
+            for (flag, make) in cases {
+                let cfg = make(&PathBuf::from(bad));
+                let err = super::validate_qemu_paths(&cfg).unwrap_err();
+                assert!(err.contains(flag), "flag {flag}, path {bad:?}: {err}");
+                assert!(
+                    err.contains("cannot contain") || err.contains("non-empty"),
+                    "flag {flag}, path {bad:?}: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn qemu_paths_with_safe_chars_are_accepted() {
+        let cfg = QemuConfig {
+            disk: Some(PathBuf::from(r"C:\Users\Doe John\data.qcow2")),
+            cdrom: Some(PathBuf::from("images/bliss.iso")),
+            serial_log: Some(PathBuf::from("logs/serial.log")),
+            kernel: Some(PathBuf::from("images/kernel")),
+            initrd: Some(PathBuf::from("images/initrd.img")),
+            ..Default::default()
+        };
+        super::validate_qemu_paths(&cfg).unwrap();
+        super::validate_qemu_paths(&QemuConfig::default()).unwrap();
+    }
+
+    #[test]
+    fn explicit_vnc_port_collision_is_refused() {
+        let collisions = [
+            (
+                "QMP",
+                QemuConfig {
+                    qmp_port: 4444,
+                    vnc_port: Some(4444),
+                    ..Default::default()
+                },
+            ),
+            (
+                "adb",
+                QemuConfig {
+                    adb_hostfwd_port: Some(5555),
+                    vnc_port: Some(5555),
+                    ..Default::default()
+                },
+            ),
+            (
+                "serial",
+                QemuConfig {
+                    serial_socket_port: Some(7777),
+                    vnc_port: Some(7777),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (label, cfg) in collisions {
+            let err = super::validate_explicit_vnc_port(&cfg).unwrap_err();
+            assert!(err.contains(label), "label {label}: {err}");
+            assert!(err.contains("collides"), "label {label}: {err}");
+            assert!(err.contains("vnc-port"), "label {label}: {err}");
+        }
+
+        // No explicit port, disabled VNC, or a distinct port all pass.
+        for cfg in [
+            QemuConfig::default(),
+            QemuConfig {
+                vnc_port: Some(0),
+                ..Default::default()
+            },
+            QemuConfig {
+                qmp_port: 4444,
+                adb_hostfwd_port: Some(5555),
+                serial_socket_port: Some(7777),
+                vnc_port: Some(5901),
+                ..Default::default()
+            },
+        ] {
+            super::validate_explicit_vnc_port(&cfg).unwrap();
+        }
     }
 
     #[test]

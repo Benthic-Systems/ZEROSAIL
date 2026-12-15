@@ -624,8 +624,40 @@ pub(crate) const VIRGL_APPEND_EXTRA: &str = " video=1024x768 HWC=drm_minigbm GRA
 /// against the historical bare-default ARM32 experiments).
 const BLISS_CPU_DEFAULT: &str = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq";
 
+/// Guest names accepted by the CLI `--guest` flag (byte-identical to the
+/// `GuestProfile::name` values below). Kept as one list so the rejection
+/// message and the profile match can never drift.
+pub(crate) const CLI_GUEST_NAMES: &[&str] = &["android-x86", "bliss", "bliss16"];
+
+/// CLI-side validation for the first `--guest` flag: reject an unrecognized
+/// name with a clear error listing the valid names instead of silently
+/// booting the `android-x86` data disk on a typo (F-15). A missing `--guest`
+/// is fine (the default profile applies). `guest_profile` keeps its
+/// programmatic fallback for internal callers/tests; this check is the
+/// fail-closed gate used by the boot subcommands.
+pub(crate) fn check_guest_arg(args: &[String]) -> Result<(), String> {
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--guest" {
+            if let Some(v) = args.get(i + 1) {
+                if !CLI_GUEST_NAMES.contains(&v.as_str()) {
+                    return Err(format!(
+                        "unknown --guest value '{v}' (valid names: {})",
+                        CLI_GUEST_NAMES.join(", ")
+                    ));
+                }
+            }
+            break;
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Resolve the `--guest` profile: the first `--guest` flag wins; missing
-/// or unrecognized values fall back to the `android-x86` profile.
+/// or unrecognized values fall back to the `android-x86` profile (the
+/// programmatic fallback; the CLI rejects unknown names via
+/// `check_guest_arg` before reaching here).
 pub(crate) fn guest_profile(args: &[String]) -> GuestProfile {
     let mut name = "android-x86";
     let mut i = 1;
@@ -882,6 +914,10 @@ fn main() -> ExitCode {
             }
         }
         "boot-android" => {
+            if let Err(e) = check_guest_arg(&args) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
             let prof = guest_profile(&args);
             let mut cfg = profile_base_config(&prof, 4096);
             cfg = parse_config_args(&args, cfg);
@@ -980,6 +1016,10 @@ fn main() -> ExitCode {
             }
         }
         "fgo-test" => {
+            if let Err(e) = check_guest_arg(&args) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
             let prof = guest_profile(&args);
             let mut cfg = profile_base_config(&prof, FGO_TEST_DEFAULT_MEMORY_MB);
             cfg = parse_config_args(&args, cfg);
@@ -1569,6 +1609,27 @@ mod tests {
         assert_eq!(names("bliss16"), "bliss16");
         // Unrecognized still resolves (fallback) to the android-x86 name.
         assert_eq!(names("bogus"), "android-x86");
+    }
+
+    #[test]
+    fn cli_guest_check_rejects_unknown_names_and_lists_valid_ones() {
+        // The CLI gate fails closed on a typo; the profile helper above keeps
+        // its programmatic fallback for internal callers.
+        for bad in ["bogus", "blis", "android", ""] {
+            let err = check_guest_arg(&argv(&["boot-android", "--guest", bad])).unwrap_err();
+            assert!(err.contains(bad), "bad: {bad:?}, err: {err}");
+            assert!(err.contains("unknown --guest"), "bad: {bad:?}, err: {err}");
+            for name in CLI_GUEST_NAMES {
+                assert!(err.contains(name), "err must list {name}: {err}");
+            }
+        }
+        for good in CLI_GUEST_NAMES {
+            check_guest_arg(&argv(&["fgo-test", "--guest", good])).unwrap();
+            check_guest_arg(&argv(&["boot-android", "--guest", good])).unwrap();
+        }
+        // Missing --guest and a first valid --guest (later ones ignored).
+        check_guest_arg(&argv(&["boot-android"])).unwrap();
+        check_guest_arg(&argv(&["fgo-test", "--guest", "bliss", "--guest", "bogus"])).unwrap();
     }
 
     #[test]
