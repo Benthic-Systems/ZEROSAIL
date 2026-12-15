@@ -1,8 +1,8 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T07:40:11Z",
+  "generatedAt": "2026-12-15T07:42:57Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Part 2 Stage 1 surfaced with a blocker: FGO opens on the clean Android 17 test device but stays black because its 4 KB-aligned arm64 library cannot load on 16 KB pages. No frame-time or gauge claim.",
+  "announcement": "Part 2 Stage 1 surfaced with a blocker: FGO opens on the clean Android 17 test device but stays black because the guest loader rejected a bundled ARM64 library, reporting 4 KB alignment against a 16 KB system page size. No frame-time or gauge claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -10,7 +10,7 @@
       "track": "Part 2: Digitalis",
       "durationSeconds": 5400,
       "state": "SURFACED",
-      "note": "Clean Android 17 (API 37, 16 KB page size) test device booted, and the pinned FGO 2.141.1 splits installed and opened. FGO stayed on a black screen because its 4 KB-aligned arm64 library libcri_ware_unity.so cannot load on 16 KB pages under the stock translator. No frame-time or gauge claim.",
+      "note": "Clean Android 17 (API 37, 16 KB page size) test device booted, and the pinned FGO 2.141.1 splits installed and opened. FGO stayed on a black screen because the guest ELF loader rejected its bundled ARM64 library libcri_ware_unity.so, reporting 4 KB alignment against the 16 KB system page size under the stock translator. No frame-time or gauge claim.",
       "date": "2026-12-15",
       "outcome": "BLOCKED: page-size loader mismatch"
     },
