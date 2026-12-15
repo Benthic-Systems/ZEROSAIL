@@ -334,6 +334,58 @@ pub fn sums_signature_asset(release: &Release) -> Option<&Asset> {
         .find(|a| a.name == signing::SUMS_SIGNATURE_ASSET)
 }
 
+/// Hosts allowed to serve release assets. `browser_download_url` from
+/// the GitHub release API uses `github.com`; GitHub's release-asset CDN
+/// hosts are allowed too in case an API response points at one
+/// directly. Matching is by exact host, so look-alikes such as
+/// `github.com.example.net` are rejected.
+const ALLOWED_ASSET_HOSTS: [&str; 3] = [
+    "github.com",
+    "objects.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+
+/// Validate a release asset download URL before any HTTP request.
+///
+/// Asset URLs come from release metadata, which is not a trust anchor.
+/// This rejects plaintext `http://`, URLs with no host, embedded user
+/// info, non-`https` schemes, and any host outside [`ALLOWED_ASSET_HOSTS`]
+/// (including `github.com.evil.example` style look-alikes). Errors carry
+/// the rejected URL so the caller can report it clearly.
+pub fn validate_asset_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("https://") {
+        return Err(format!(
+            "refusing asset URL '{url}': only https:// downloads are allowed"
+        ));
+    }
+    let after_scheme = &url["https://".len()..];
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(format!("refusing asset URL '{url}': missing host"));
+    }
+    // User info (`user@host`) is never needed for a release asset and
+    // would make the host check ambiguous, so reject it outright.
+    if authority.contains('@') {
+        return Err(format!(
+            "refusing asset URL '{url}': user info is not allowed"
+        ));
+    }
+    // Strip an optional numeric port to compare the bare host. A
+    // non-numeric suffix stays part of the host and fails the allowlist.
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    let host_lower = host.to_ascii_lowercase();
+    if !ALLOWED_ASSET_HOSTS.contains(&host_lower.as_str()) {
+        return Err(format!(
+            "refusing asset URL '{url}': host '{host}' is not an allowed GitHub release host"
+        ));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------
 // Release source (network behind a trait)
 // ---------------------------------------------------------------------
@@ -405,6 +457,11 @@ impl ReleaseSource for GitHubReleases {
         if asset.browser_download_url.is_empty() {
             return Err(format!("asset {} has no download URL", asset.name));
         }
+        // Validate before any HTTP request: release metadata is not a
+        // trust anchor, so never send a request to a URL it supplied
+        // unless the scheme and host are ones we expect (F-04).
+        validate_asset_url(&asset.browser_download_url)
+            .map_err(|e| format!("asset {}: {e}", asset.name))?;
         // Pre-check the claimed size, then stream through a counter
         // capped at limit+1 so an over-long body is rejected while
         // reading, not after buffering all of it (P2-02).
@@ -1353,14 +1410,77 @@ legacy zero-sail-* names) manually instead - it is experimental and
 runtime is untested there.
 ";
 
+/// What the parsed `update` arguments asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateAction {
+    /// No flags: perform a real self-update (the destructive path).
+    Apply,
+    /// `--check`: report versions/assets without downloading or swapping.
+    Check,
+    /// `--help`/`-h`: print usage and exit without any action.
+    Help,
+}
+
+/// Strictly parsed `zero-sail update` arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateArgs {
+    pub action: UpdateAction,
+    pub include_prereleases: bool,
+}
+
+/// Parse `update` arguments without doing any network or filesystem work.
+///
+/// `args[0]` is the `update` subcommand word (as passed by `main`); the
+/// flags follow in `args[1..]`. Every token must be a known flag — an
+/// unknown flag or a stray positional is an error, so a typo of
+/// `--check` (for example `--chek`) can never fall through to the
+/// destructive apply path. `--help`/`-h` wins over other flags;
+/// `--check` selects the dry run; with no flags the action is `Apply`.
+pub fn parse_update_args(args: &[String]) -> Result<UpdateArgs, String> {
+    let mut help = false;
+    let mut check = false;
+    let mut skip_prerelease = false;
+    for arg in args.iter().skip(1) {
+        match arg.as_str() {
+            "--help" | "-h" => help = true,
+            "--check" => check = true,
+            "--skip-prerelease" => skip_prerelease = true,
+            other => {
+                return Err(format!(
+                    "unrecognized argument '{other}'; expected --check, \
+                     --skip-prerelease, --help or -h\n\n{UPDATE_USAGE}"
+                ));
+            }
+        }
+    }
+    let action = if help {
+        UpdateAction::Help
+    } else if check {
+        UpdateAction::Check
+    } else {
+        UpdateAction::Apply
+    };
+    Ok(UpdateArgs {
+        action,
+        include_prereleases: !skip_prerelease,
+    })
+}
+
 /// `zero-sail update` subcommand.
 pub fn run_update(args: &[String]) -> ExitCode {
-    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+    let parsed = match parse_update_args(args) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            eprintln!("update: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if parsed.action == UpdateAction::Help {
         print!("{UPDATE_USAGE}");
         return ExitCode::SUCCESS;
     }
-    let check = args.iter().skip(1).any(|a| a == "--check");
-    let include_prereleases = !args.iter().skip(1).any(|a| a == "--skip-prerelease");
+    let check = parsed.action == UpdateAction::Check;
+    let include_prereleases = parsed.include_prereleases;
     if !check && !cfg!(windows) {
         eprintln!(
             "update: self-update is only supported on Windows (this host is {}); \
@@ -1476,6 +1596,117 @@ mod tests {
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap_or_else(|| panic!("{s} parses"))
+    }
+
+    /// Build the argument vector `main` passes for `zero-sail update ...`.
+    fn update_args(flags: &[&str]) -> Vec<String> {
+        let mut args = vec!["update".to_string()];
+        args.extend(flags.iter().map(|f| f.to_string()));
+        args
+    }
+
+    #[test]
+    fn parse_update_args_no_flags_means_apply() {
+        assert_eq!(
+            parse_update_args(&update_args(&[])).unwrap(),
+            UpdateArgs {
+                action: UpdateAction::Apply,
+                include_prereleases: true,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_update_args_help_and_short_help() {
+        for flag in ["--help", "-h"] {
+            assert_eq!(
+                parse_update_args(&update_args(&[flag])).unwrap(),
+                UpdateArgs {
+                    action: UpdateAction::Help,
+                    include_prereleases: true,
+                }
+            );
+        }
+        // Help is non-destructive and wins if combined with other flags.
+        assert_eq!(
+            parse_update_args(&update_args(&["--check", "-h"]))
+                .unwrap()
+                .action,
+            UpdateAction::Help
+        );
+    }
+
+    #[test]
+    fn parse_update_args_check_and_skip_prerelease() {
+        assert_eq!(
+            parse_update_args(&update_args(&["--check"])).unwrap(),
+            UpdateArgs {
+                action: UpdateAction::Check,
+                include_prereleases: true,
+            }
+        );
+        assert_eq!(
+            parse_update_args(&update_args(&["--skip-prerelease"])).unwrap(),
+            UpdateArgs {
+                action: UpdateAction::Apply,
+                include_prereleases: false,
+            }
+        );
+        // Both flags together: dry run that ignores pre-releases.
+        assert_eq!(
+            parse_update_args(&update_args(&["--check", "--skip-prerelease"])).unwrap(),
+            UpdateArgs {
+                action: UpdateAction::Check,
+                include_prereleases: false,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_update_args_rejects_unknown_flag_assignment_and_positional() {
+        for bad in ["--chek", "--check=true", "extra.bin", "-x"] {
+            let err = parse_update_args(&update_args(&[bad])).unwrap_err();
+            assert!(err.contains("unrecognized argument"), "{err}");
+            assert!(err.contains(bad), "{err}");
+            assert!(err.contains("USAGE:"), "{err}");
+        }
+        // A typo mixed with a valid flag is still rejected — it must not
+        // silently select the apply path.
+        assert!(parse_update_args(&update_args(&["--check", "--chek"])).is_err());
+    }
+
+    #[test]
+    fn validate_asset_url_allows_github_and_cdn_hosts() {
+        validate_asset_url(
+            "https://github.com/redivonaut/zero-sail/releases/download/v0.1.0/z.zip",
+        )
+        .unwrap();
+        validate_asset_url(
+            "https://objects.githubusercontent.com/github-production-release-asset.zip",
+        )
+        .unwrap();
+        validate_asset_url("https://github-releases.githubusercontent.com/asset.zip").unwrap();
+        // A port and uppercase host are still GitHub.
+        validate_asset_url("https://GITHUB.COM:443/a/b").unwrap();
+    }
+
+    #[test]
+    fn validate_asset_url_rejects_http_and_non_github_hosts() {
+        let bad = [
+            "http://github.com/a/b.zip",
+            "https://example.invalid/a.zip",
+            "https://github.com.evil.example/a.zip",
+            "https://evil.example/github.com/a.zip",
+            "https://user@github.com/a.zip",
+            "https:///missing-host",
+            "ftp://github.com/a.zip",
+            "github.com/a.zip",
+        ];
+        for url in bad {
+            let err = validate_asset_url(url).unwrap_err();
+            assert!(err.contains("refusing asset URL"), "{err}");
+            assert!(err.contains(url), "{err}");
+        }
     }
 
     #[test]

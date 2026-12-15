@@ -75,6 +75,35 @@ install. Treat `images/fgo-test/fgo-logcat.txt` and screendumps as
 private: redact account tokens before pasting excerpts into an issue
 (see `.github/ISSUE_TEMPLATE/bug_report.md`).
 
+### Updates (self-update trust model)
+
+`zero-sail update` and the GUI's Update button download a release zip
+and `SHA256SUMS.txt` from the project's GitHub releases over HTTPS,
+verify the zip's SHA-256 against the sums file, and replace the
+running exe. Asset URLs from release metadata are restricted to
+`https://` and GitHub hosts (`github.com` and GitHub's release-asset
+CDN hosts); a plaintext or non-GitHub URL is refused before any
+request. Redirects are still followed, so do not route update traffic
+through a TLS-intercepting proxy you do not trust: a proxy that can
+substitute both the zip and the sums defeats checksum verification.
+
+**Current phase — checksum-only, not authenticated.** The minisign
+public keys in `src/signing.rs` (`PINNED_PUBLIC_KEYS`) are empty
+placeholders, so signature verification reports `NotConfigured`,
+warns, and proceeds with **SHA-256 checksum verification only**. A
+matching checksum proves the zip is the one named in `SHA256SUMS.txt`,
+but it does **not** establish authenticity: anyone who can replace the
+release assets can replace both coherently. Do not treat updates in
+this build as authenticated, and verify the published hashes
+out-of-band if you need that assurance.
+
+**Pinned phase — planned.** After the maintainer signing ceremony
+replaces the placeholders with real pinned keys, verification becomes
+fail-closed: a missing, malformed, or wrong-key signature refuses the
+update before anything is extracted or written. The current behaviour,
+the two phases, and the ceremony are documented in
+[packaging §6](docs/packaging.md#6-self-update-mvp-implemented-2026-12-12).
+
 ## Reporting a vulnerability
 
 > [!IMPORTANT]
