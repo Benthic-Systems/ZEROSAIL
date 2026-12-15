@@ -309,10 +309,9 @@
     var now = Date.now();
     var iso = function (offsetMs) { return new Date(now + offsetMs).toISOString(); };
     var events = [
-      { id: 'p2-a37-image-audit', label: 'Stage 1: try Android 17 with FGO', track: 'Part 2: Digitalis', durationSeconds: 5400, state: 'QUEUED', note: 'Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.' },
-      { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Turn on the open-source Digitalis translator and confirm it is active.' },
-      { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', durationSeconds: 2700, state: 'QUEUED', note: 'Install FGO, open it, and get into a battle so frame times can be measured.' },
-      { id: 'p2-frame-gate', label: 'Stage 4: measure battle frame times', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Measure battle animation frames against the baseline and the goal.' },
+      { id: 'p2-a37-image-audit', label: 'Stage 1: try Android 17 with FGO', track: 'Part 2: Digitalis', durationSeconds: 5400, state: 'QUEUED', note: 'Try the clean Android 17 (API 37) test device with the stock bridge; the 4 KB fallback reached a tutorial battle.' },
+      { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Turn on the open-source Digitalis translator, verify pinned FGO install and reach-battle, and render a Bliss-seeded battle.', featured: true },
+      { id: 'p2-frame-gate', label: 'Stage 3: measure battle frame times', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Measure battle animation frames with the frozen sampler against the 60.2 ms baseline and the 33.3 ms goal. A preregistered protocol is drafted first and no countdown is shown while queued.' },
       { id: 'p25-reserved', label: 'Part 2.5: reserved (TBA)', track: 'Part 2.5', state: 'QUEUED', note: 'Reserved follow-on phase. No target set.' },
       { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14 to 2026-12-15', outcome: 'STOP at smp6, 6 CPUs kept', summary: '8 vs 6 CPUs: 6 stayed', note: 'Canonical numbers unchanged.' },
       { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-14', outcome: 'GATE FAIL / NO-CLAIM', summary: 'Gate fail, p90 about 50 ms', note: 'No gain. Track closed.' },
@@ -332,13 +331,12 @@
       events[1].state = 'SURFACED';
       events[2].state = 'DIVING';
       events[2].target = iso(120000);
-      events[2].durationSeconds = 2700;
+      events[2].durationSeconds = 7200;
       events[2].note = 'Demo: dive in progress. This is a preview, not a real measurement.';
     } else if (kind === 'surfaced') {
       events[0].state = 'SURFACED';
       events[1].state = 'SURFACED';
       events[2].state = 'SURFACED';
-      events[3].state = 'SURFACED';
       events[2].note = 'Demo: dive finished. This is a preview, not a real result.';
     }
     return {

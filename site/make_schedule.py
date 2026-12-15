@@ -10,8 +10,8 @@ The embedded copy is identical to schedule.json except that its "source" field
 is "embedded-fallback". Both files are written atomically.
 
 Examples:
-  python make_schedule.py --id p2-fgo-dive --state COUNTING --in 120 --announce "Dive starting"
-  python make_schedule.py --id p2-fgo-dive --target 2026-12-15T10:00:00Z
+  python make_schedule.py --id p2-frame-gate --state COUNTING --in 120 --announce "Dive starting"
+  python make_schedule.py --id p2-frame-gate --target 2026-12-15T10:00:00Z
   python make_schedule.py --id a3-smp8-smp6 --state SURFACED --note "Finished"
   python make_schedule.py --announce "Dock quiet" --dry-run
 """
