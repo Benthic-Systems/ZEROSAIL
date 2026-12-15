@@ -251,3 +251,11 @@ google_apis
 versionName
 versionCode
 goldfish_pipe
+
+# Benthic Systems landing page vocabulary (site/README.md).
+Lasengle
+Lostbelt
+niizam
+Chakra
+Petch
+wordmark

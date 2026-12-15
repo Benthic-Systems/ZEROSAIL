@@ -1,0 +1,733 @@
+/* ZEROSAIL: Dive Schedule / Countdown widget
+ *
+ * Reads a "dive-schedule/v1" document over HTTP (schedule.json by default,
+ * polled every 5 s so edits to the schedule appear live) and falls back to the
+ * embedded <script id="schedule-data"> JSON when opened via file:// or if the
+ * fetch fails.
+ *
+ * Feed can be overridden with ?feed=<url> or data-feed="..." on #countdown,
+ * but only same-origin relative ./... paths are accepted.
+ * Force offline fallback with ?demo=1 (or file://). Preview a state with
+ * ?demo=counting, ?demo=diving, or ?demo=surfaced (no feed is fetched).
+ *
+ * Minimal schema (see README.md for the full contract):
+ * {
+ *   schema: "dive-schedule/v1", generatedAt: ISO, source: string, announcement: string,
+ *   events: [{
+ *     id, label, track,
+ *     tMinusSeconds: number | null,   // relative to generatedAt (or receive time if absent)
+ *     target: ISO | null,             // absolute; wins over tMinusSeconds when present
+ *     durationSeconds: number | null,
+ *     state: "QUEUED"|"COUNTING"|"DIVING"|"SURFACED"|"STALE",
+ *     stale: boolean, note: string
+ *   }]
+ * }
+ *
+ * The pure helpers below are exported for node test_app.js. Browser-only
+ * lookup, loading, and timers run only when a document is present.
+ */
+(function () {
+  'use strict';
+
+  var DEFAULT_FEED = './schedule.json';
+  var POLL_MS = 5000;   // feed refresh
+  var TICK_MS = 1000;   // local clock redraw
+  var FETCH_TIMEOUT_MS = 4000; // abort a stalled poll before the next one starts
+  var MAX_POLL_SECONDS = 3600;
+
+  var el = {};           // filled by boot() in a browser
+  var cfg = null;        // filled by boot() in a browser
+  var current = null;    // normalized { events, generatedAt, source, announcement }
+  var mode = 'loading';
+  var lastGoodMs = null; // last successful live load, for relative freshness
+  var freshnessKind = 'pending'; // pending | live | embedded | demo | delayed
+  var lastAnnounceKey = null;
+  var pollTimer = null;
+  var tickTimer = null;
+
+  /* ------------------------------------------------------------------ */
+  /* Pure helpers (safe to require in node)                              */
+  /* ------------------------------------------------------------------ */
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function num(value) {
+    if (value === null || value === undefined || value === '') return null;
+    var n = Number(value);
+    return isFinite(n) ? n : null;
+  }
+  function pad(n) { return n < 10 ? '0' + n : String(n); }
+
+  function formatClock(ms) {
+    if (ms === null || ms === undefined || !isFinite(ms)) return 'T−--:--:--';
+    var negative = ms < 0;
+    var total = Math.floor(Math.abs(ms) / 1000);
+    var days = Math.floor(total / 86400); total -= days * 86400;
+    var hours = Math.floor(total / 3600); total -= hours * 3600;
+    var mins = Math.floor(total / 60);
+    var secs = total % 60;
+    return (negative ? 'T+' : 'T−') + (days ? days + 'd ' : '') +
+      pad(hours) + ':' + pad(mins) + ':' + pad(secs);
+  }
+
+  var STATE_ALIASES = {
+    'QUEUED': 'QUEUED', 'PENDING': 'QUEUED', 'PREPARED': 'QUEUED',
+    'PARKED': 'QUEUED', 'GROUNDED': 'QUEUED', 'STRIKER': 'QUEUED',
+    'MANUAL': 'QUEUED', 'NOT READY': 'QUEUED', 'GATE RESET': 'QUEUED', 'HOLD': 'QUEUED',
+    'COUNTING': 'COUNTING', 'GATE CLEAR': 'COUNTING', 'ARMED': 'COUNTING', 'READY': 'COUNTING',
+    'DIVING': 'DIVING', 'IN FLIGHT': 'DIVING', 'LAUNCHED': 'DIVING', 'FLYING': 'DIVING',
+    'SURFACED': 'SURFACED', 'LANDED': 'SURFACED', 'DONE': 'SURFACED', 'COMPLETE': 'SURFACED', 'PASSED': 'SURFACED',
+    'STALE': 'STALE'
+  };
+  function normState(raw) {
+    var key = String(raw == null ? '' : raw).trim().toUpperCase();
+    return STATE_ALIASES[key] || 'QUEUED';
+  }
+
+  function normalizeEvent(raw) {
+    var label = raw.label || raw.Label || raw.name || raw.Name || 'Unnamed dive';
+    var state = normState(raw.state != null ? raw.state : raw.stateKind);
+    var stale = raw.stale === true || state === 'STALE';
+    return {
+      id: String(raw.id || label).replace(/\s+/g, '-').toLowerCase(),
+      label: String(label),
+      track: String(raw.track || ''),
+      state: stale ? 'STALE' : state,
+      tMinusSeconds: num(raw.tMinusSeconds != null ? raw.tMinusSeconds : raw.remainingSeconds),
+      target: raw.target || raw.targetTime || null,
+      durationSeconds: num(raw.durationSeconds != null ? raw.durationSeconds : raw.plannedDurationSeconds),
+      stale: stale,
+      note: String(raw.note || raw.why || '')
+    };
+  }
+
+  /* Canonical document from schedule.json / embedded JSON / demo preview. */
+  function fromCanonical(doc) {
+    if (!doc || !Array.isArray(doc.events)) return null;
+    var when = Date.parse(doc.generatedAt || '');
+    return {
+      source: doc.source || 'dive-schedule',
+      generatedAt: doc.generatedAt || null,
+      announcement: doc.announcement || doc.callout || null,
+      events: doc.events.map(normalizeEvent),
+      goalProbability: doc.goalProbability || null,
+      bestValidP90: doc.bestValidP90 || null,
+      docTimeMs: isFinite(when) ? when : null
+    };
+  }
+
+  function parseDoc(doc) {
+    return fromCanonical(doc);
+  }
+
+  function pillClassFor(state) {
+    if (state === 'STALE') return 'st-stale';
+    if (state === 'COUNTING') return 'st-counting';
+    if (state === 'DIVING') return 'st-inflight';
+    if (state === 'SURFACED') return 'st-landed';
+    return '';
+  }
+
+  function stateClass(state) {
+    var pill = pillClassFor(state);
+    return 'status-pill' + (pill ? ' ' + pill : '');
+  }
+
+  function mastheadLabel(quiet, heroState) {
+    if (quiet) return 'DOCK QUIET';
+    if (heroState === 'DIVING') return 'DIVE IN PROGRESS';
+    if (heroState === 'COUNTING') return 'COUNTING';
+    if (heroState === 'SURFACED') return 'SURFACED';
+    if (heroState === 'STALE') return 'STALE';
+    return heroState ? String(heroState).toUpperCase() : 'QUEUED';
+  }
+
+  function remainingOf(e) {
+    return e._targetMs === null || e._targetMs === undefined ? null : e._targetMs - Date.now();
+  }
+
+  function pickHero(events) {
+    var diving = events.filter(function (e) { return e.state === 'DIVING'; });
+    if (diving.length) return diving[0];
+    var counting = events.filter(function (e) {
+      return e.state === 'COUNTING' && remainingOf(e) !== null;
+    });
+    if (counting.length) {
+      return counting.sort(function (a, b) { return remainingOf(a) - remainingOf(b); })[0];
+    }
+    var withTime = events.filter(function (e) {
+      return remainingOf(e) !== null && e.state !== 'SURFACED';
+    });
+    if (withTime.length) {
+      return withTime.sort(function (a, b) { return remainingOf(a) - remainingOf(b); })[0];
+    }
+    return events[0];
+  }
+
+  /* The dock is quiet when no dive is counting/diving and nothing has a live
+   * target. Surfaced history and target-less queued items do not count. */
+  function dockQuiet(events) {
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      if (e.state === 'COUNTING' || e.state === 'DIVING') return false;
+      if (e.state !== 'SURFACED' && e.state !== 'STALE' && e._targetMs !== null && e._targetMs !== undefined) return false;
+    }
+    return true;
+  }
+
+  /* Only same-origin relative ./... file paths are allowed. No scheme, no
+   * protocol-relative //, no backslash, and no .. path segments. */
+  function safeFeed(value) {
+    var raw = String(value == null ? '' : value).trim();
+    var relative = raw.indexOf('./') === 0;
+    if (!raw || !relative || raw.charAt(1) !== '/') return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null;
+    if (raw.indexOf('//') !== -1 || raw.indexOf('\\') !== -1) return null;
+    var segs = raw.split('/');
+    if (segs.length < 2) return null;
+    for (var i = 1; i < segs.length; i++) {
+      if (!segs[i] || segs[i] === '..') return null;
+    }
+    return raw;
+  }
+
+  function buildSyntheticDoc(kind) {
+    var now = Date.now();
+    var iso = function (offsetMs) { return new Date(now + offsetMs).toISOString(); };
+    var events = [
+      { id: 'p2-a37-image-audit', label: 'Stage 1: try Android 17 with FGO', track: 'Part 2: Digitalis', durationSeconds: 5400, state: 'QUEUED', note: 'Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.' },
+      { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Turn on the open-source Digitalis translator and confirm it is active.' },
+      { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', durationSeconds: 2700, state: 'QUEUED', note: 'Install FGO, open it, and get into a battle so frame times can be measured.' },
+      { id: 'p2-frame-gate', label: 'Stage 4: measure battle frame times', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Measure battle animation frames against the baseline and the goal.' },
+      { id: 'p25-reserved', label: 'Part 2.5: reserved (TBA)', track: 'Part 2.5', state: 'QUEUED', note: 'Reserved follow-on phase. No target set.' },
+      { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', note: 'Canonical numbers unchanged.' },
+      { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', note: 'No gain. Track closed.' }
+    ];
+    var announcement = 'Demo preview only. No live feed was fetched. The selected state is shown for layout review.';
+    if (kind === 'counting') {
+      events[2].state = 'COUNTING';
+      events[2].target = iso(90000);
+      events[2].note = 'Demo: counting down from about 90 seconds. This is a preview, not a real dive.';
+    } else if (kind === 'diving') {
+      events[0].state = 'SURFACED';
+      events[1].state = 'SURFACED';
+      events[2].state = 'DIVING';
+      events[2].target = iso(120000);
+      events[2].durationSeconds = 2700;
+      events[2].note = 'Demo: dive in progress. This is a preview, not a real measurement.';
+    } else if (kind === 'surfaced') {
+      events[0].state = 'SURFACED';
+      events[1].state = 'SURFACED';
+      events[2].state = 'SURFACED';
+      events[3].state = 'SURFACED';
+      events[2].note = 'Demo: dive finished. This is a preview, not a real result.';
+    }
+    return {
+      schema: 'dive-schedule/v1',
+      generatedAt: new Date(now).toISOString(),
+      source: 'demo-preview',
+      announcement: announcement,
+      events: events
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Browser config                                                      */
+  /* ------------------------------------------------------------------ */
+  function resolveConfig() {
+    var params = new URLSearchParams(window.location.search);
+    var feedParam = params.get('feed');
+    var dataFeed = el.root && el.root.getAttribute('data-feed');
+    var feedParamOk = safeFeed(feedParam);
+    var dataFeedOk = safeFeed(dataFeed);
+    if ((feedParam && !feedParamOk) || (dataFeed && !dataFeedOk)) {
+      console.warn('[ZEROSAIL] Invalid feed override ignored, using ' + DEFAULT_FEED);
+    }
+    var feed = feedParamOk || dataFeedOk || DEFAULT_FEED;
+
+    var pollSec = parseInt(params.get('poll'), 10);
+    if (!isFinite(pollSec) || pollSec <= 0) pollSec = POLL_MS / 1000;
+    if (pollSec > MAX_POLL_SECONDS) pollSec = MAX_POLL_SECONDS;
+
+    var demoRaw = String(params.get('demo') || '').toLowerCase();
+    var demoKind = (demoRaw === 'counting' || demoRaw === 'diving' || demoRaw === 'surfaced')
+      ? demoRaw : null;
+    return {
+      feed: feed,
+      pollMs: pollSec * 1000,
+      synthetic: demoKind !== null,
+      demoKind: demoKind,
+      demo: demoKind !== null || demoRaw === '1' || window.location.protocol === 'file:'
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Loading                                                             */
+  /* ------------------------------------------------------------------ */
+  function fetchJson(url) {
+    var controller = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = null;
+    var opts = { cache: 'no-store', headers: { 'Accept': 'application/json' } };
+    if (controller) {
+      opts.signal = controller.signal;
+      timer = setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS);
+    }
+    return fetch(url, opts)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (doc) {
+        if (timer) clearTimeout(timer);
+        return doc;
+      }, function (err) {
+        if (timer) clearTimeout(timer);
+        throw err; // caller falls back to the embedded schedule
+      });
+  }
+
+  function embeddedDoc() {
+    var node = document.getElementById('schedule-data');
+    if (!node) throw new Error('No embedded schedule');
+    return JSON.parse(node.textContent);
+  }
+
+  function setFreshness(kind) {
+    freshnessKind = kind;
+    if (kind === 'live') lastGoodMs = Date.now();
+  }
+
+  function apply(parsed, nextMode) {
+    if (!parsed || !parsed.events.length) throw new Error('No events in schedule');
+    current = parsed;
+    mode = nextMode;
+    // Absolute targets stay fixed. Relative T-minus values are anchored to the
+    // document's generatedAt when present (so a live schedule polled every 5 s
+    // does not reset the countdown), otherwise to the receive time.
+    var now = Date.now();
+    var anchor = parsed.docTimeMs !== null && parsed.docTimeMs !== undefined ? parsed.docTimeMs : now;
+    current.events.forEach(function (e) {
+      var t = e.target ? Date.parse(e.target) : NaN;
+      if (isFinite(t)) {
+        e._targetMs = t; // absolute target always wins when valid
+      } else if (e.tMinusSeconds !== null) {
+        e._targetMs = anchor + e.tMinusSeconds * 1000;
+      } else {
+        e._targetMs = null;
+      }
+    });
+    // Synthetic previews carry no gauge fields; leave the canonical numbers alone.
+    if (nextMode !== 'demo') updateGauges(current);
+    if (nextMode === 'live') setFreshness('live');
+    else if (nextMode === 'demo') setFreshness('demo');
+    else setFreshness('embedded');
+    renderFeed();
+  }
+
+  function load() {
+    if (cfg.synthetic) {
+      try {
+        apply(parseDoc(buildSyntheticDoc(cfg.demoKind)), 'demo');
+      } catch (e) { showError(e); }
+      return Promise.resolve();
+    }
+    if (!cfg.demo) {
+      return fetchJson(cfg.feed)
+        .then(function (doc) {
+          var parsed = parseDoc(doc);
+          if (!parsed) throw new Error('Unrecognized schedule shape');
+          apply(parsed, 'live');
+        })
+        .catch(function () { return loadFallback(); });
+    }
+    return loadFallback();
+  }
+
+  function loadFallback() {
+    // 2) ./schedule.json over HTTP (if primary feed differed), 3) embedded JSON.
+    if (window.location.protocol !== 'file:' && cfg.feed !== './schedule.json') {
+      return fetchJson('./schedule.json')
+        .then(function (doc) {
+          var parsed = fromCanonical(doc);
+          if (!parsed) throw new Error('Bad schedule.json');
+          apply(parsed, 'live');
+        })
+        .catch(function () {
+          try { apply(fromCanonical(embeddedDoc()), 'demo-embedded'); }
+          catch (e2) { showError(e2); }
+        });
+    }
+    try { apply(fromCanonical(embeddedDoc()), 'demo-embedded'); }
+    catch (e) { showError(e); }
+    return Promise.resolve();
+  }
+
+  function showError(err) {
+    mode = 'error';
+    setFreshness('delayed');
+    if (el.mode) { el.mode.textContent = 'FEED ERROR'; el.mode.setAttribute('data-mode', 'error'); }
+    if (el.kicker) el.kicker.textContent = 'DOCK QUIET';
+    if (el.clock) el.clock.textContent = 'T−--:--:--';
+    if (el.label) el.label.textContent = 'No schedule data';
+    if (el.state) { el.state.textContent = 'STALE'; el.state.className = stateClass('STALE'); }
+    if (el.note) el.note.textContent = String(err && err.message ? err.message : err);
+    if (el.list) el.list.innerHTML = '';
+    if (el.ticker) el.ticker.textContent = 'Dock quiet. No dive scheduled (feed unavailable).';
+    if (el.endpoint) el.endpoint.textContent = cfg.feed;
+    if (el.hint) el.hint.textContent = 'schedule feed unavailable, retrying automatically';
+    if (el.mastheadState) el.mastheadState.textContent = 'FEED ERROR';
+    renderUpdated();
+    announce('error|feed', 'Schedule feed unavailable.');
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Rendering (data / mode changes only)                                */
+  /* ------------------------------------------------------------------ */
+  function remainingText(e) {
+    if (e.state === 'SURFACED') return 'SURFACED';
+    if (e.state === 'STALE') return 'STALE';
+    if (e._targetMs === null || e._targetMs === undefined) return 'STANDBY';
+    return formatClock(e._targetMs - Date.now());
+  }
+
+  function findEvent(id) {
+    var key = String(id == null ? '' : id).trim().toLowerCase();
+    if (!current) return null;
+    for (var i = 0; i < current.events.length; i++) {
+      if (current.events[i].id === key) return current.events[i];
+    }
+    return null;
+  }
+
+  function rowFor(e, idx) {
+    var tClass = 'flight-tminus';
+    if (e.state === 'STALE') tClass += ' tminus-stale';
+    if (e._targetMs === null || e._targetMs === undefined) tClass += ' tminus-idle';
+    return '<li class="flight-row" role="row">' +
+      '<span class="flight-label" role="cell" title="' + esc(e.label) + '">' + esc(e.label) + '</span>' +
+      '<span class="flight-track" role="cell" title="' + esc(e.track) + '">' + esc(e.track || 'none') + '</span>' +
+      '<span class="flight-state" role="cell"><span class="status-pill ' + pillClassFor(e.state) + '">' + esc(e.state) + '</span></span>' +
+      '<span class="' + tClass + '" role="cell" data-idx="' + idx + '"><span>' + esc(remainingText(e)) + '</span></span>' +
+      '</li>';
+  }
+
+  function updateStageRail() {
+    var nodes = document.querySelectorAll('#stage-list .stage-item[data-stage-id]');
+    if (!nodes.length) return;
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var ev = findEvent(node.getAttribute('data-stage-id'));
+      var state = ev ? ev.state : 'QUEUED';
+      var pill = pillClassFor(state);
+      node.setAttribute('data-state', state);
+      if (node.classList) {
+        node.classList.toggle('is-complete', state === 'SURFACED');
+        node.classList.toggle('is-active', state === 'DIVING' || state === 'COUNTING');
+      }
+      var slot = node.querySelector('.stage-state');
+      if (slot) {
+        slot.innerHTML = '<span class="status-pill ' + pill + '">' + esc(state) + '</span>';
+      }
+    }
+  }
+
+  function renderDiveLog() {
+    var container = document.getElementById('dive-log-list');
+    if (!container) return;
+    var surfaced = current.events.filter(function (e) { return e.state === 'SURFACED'; });
+    if (!surfaced.length) {
+      container.innerHTML = '<li class="dive-log-item"><p class="dive-log-note">No dives have surfaced yet.</p></li>';
+      return;
+    }
+    container.innerHTML = surfaced.map(function (e) {
+      return '<li class="dive-log-item" data-state="SURFACED">' +
+        '<div class="dive-log-head">' +
+          '<span class="dive-log-track">' + esc(e.track || 'none') + '</span>' +
+          '<span class="status-pill st-landed">SURFACED</span>' +
+        '</div>' +
+        '<p class="dive-log-label">' + esc(e.label) + '</p>' +
+        '<p class="dive-log-note">' + esc(e.note || '') + '</p>' +
+        '</li>';
+    }).join('');
+  }
+
+  function announce(key, message) {
+    var node = el.srAnnounce || document.getElementById('sr-announce');
+    if (!node || lastAnnounceKey === key) return;
+    lastAnnounceKey = key;
+    node.textContent = message;
+  }
+
+  function announceState() {
+    var quiet = dockQuiet(current.events);
+    var hero = pickHero(current.events);
+    var key = [hero.id, hero.state, quiet ? 'quiet' : 'active', mode,
+      current.announcement || ''].join('|');
+    var msg;
+    if (mode === 'error') msg = 'Schedule feed unavailable.';
+    else if (quiet) msg = 'Dock quiet. No dive scheduled.';
+    else if (hero.state === 'DIVING') msg = 'Dive in progress: ' + hero.label + '.';
+    else if (hero.state === 'COUNTING') msg = 'Next dive: ' + hero.label + '.';
+    else if (hero.state === 'SURFACED') msg = 'Dive finished: ' + hero.label + '.';
+    else if (hero.state === 'STALE') msg = 'Schedule data is stale.';
+    else msg = 'Dive scheduled: ' + hero.label + '.';
+    announce(key, msg);
+  }
+
+  function modeText() {
+    if (mode === 'live') return 'LIVE FEED';
+    if (mode === 'demo') return 'DEMO · ' + String(cfg.demoKind || '').toUpperCase();
+    if (mode === 'demo-embedded') return 'OFFLINE · EMBEDDED';
+    if (mode === 'error') return 'FEED ERROR';
+    return 'INITIALIZING';
+  }
+
+  function hintText() {
+    if (mode === 'demo') return 'demo preview only, no feed was fetched, gauge values are unchanged';
+    if (mode === 'demo-embedded') return 'schedule feed unavailable - using embedded fallback';
+    if (mode === 'error') return 'schedule feed unavailable, retrying automatically';
+    return 'schedule feed - checked every ' + (cfg.pollMs / 1000) +
+      ' s while this tab is visible; hosted copies may lag';
+  }
+
+  function renderFeed() {
+    if (!current) return;
+
+    if (el.mode) { el.mode.textContent = modeText(); el.mode.setAttribute('data-mode', mode); }
+    if (el.endpoint) el.endpoint.textContent = (mode === 'demo') ? 'demo mode (no feed fetched)' : cfg.feed;
+    if (el.hint) el.hint.textContent = hintText();
+    renderUpdated();
+
+    var quiet = dockQuiet(current.events);
+    var hero = pickHero(current.events);
+    if (el.mastheadState) el.mastheadState.textContent = mastheadLabel(quiet, hero.state);
+    if (el.kicker) {
+      el.kicker.textContent = quiet ? 'DOCK QUIET'
+        : hero.state === 'DIVING' ? 'DIVE IN PROGRESS' : 'NEXT DIVE';
+    }
+    if (el.label) el.label.textContent = hero.label;
+    if (el.track) el.track.textContent = hero.track || 'none';
+    if (el.state) { el.state.textContent = hero.state; el.state.className = stateClass(hero.state); }
+    if (el.note) el.note.textContent = hero.note || 'No note supplied.';
+
+    if (el.list) el.list.innerHTML = current.events.map(rowFor).join('');
+
+    var ticker = current.announcement || (quiet
+      ? 'Dock quiet. No dive scheduled. Countdown climbs to the dive number.'
+      : 'Standing by for dive telemetry.');
+    if (el.ticker) el.ticker.textContent = ticker;
+
+    updateStageRail();
+    renderDiveLog();
+    announceState();
+    tickClocks(); // populate clock and row countdowns once after a full render
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Clock tick (text only, no innerHTML)                                */
+  /* ------------------------------------------------------------------ */
+  function renderUpdated() {
+    if (!el.updated) return;
+    var text;
+    var stale = false;
+    if (freshnessKind === 'demo') text = 'demo preview';
+    else if (freshnessKind === 'embedded') text = 'offline copy';
+    else if (freshnessKind === 'delayed') { text = 'update delayed'; stale = true; }
+    else if (freshnessKind === 'live' && lastGoodMs !== null) {
+      var secs = Math.max(0, Math.floor((Date.now() - lastGoodMs) / 1000));
+      text = 'updated ' + secs + 's ago';
+    } else text = 'pending';
+    if (el.updated.textContent !== text) el.updated.textContent = text;
+    if (stale) el.updated.classList.add('is-stale');
+    else el.updated.classList.remove('is-stale');
+    if (current && current.generatedAt) {
+      var checked = (freshnessKind === 'live' && lastGoodMs !== null)
+        ? new Date(lastGoodMs).toISOString() : 'not available';
+      el.updated.title = 'Schedule document generatedAt: ' + current.generatedAt +
+        '; last checked ' + checked;
+    } else el.updated.removeAttribute('title');
+  }
+
+  function tickClocks() {
+    if (!current) return;
+    var quiet = dockQuiet(current.events);
+    var hero = pickHero(current.events);
+    if (el.clock) {
+      if (quiet) el.clock.textContent = 'DOCK QUIET';
+      else if (hero.state === 'STALE') el.clock.textContent = 'STALE';
+      else if (hero.state === 'SURFACED') el.clock.textContent = 'SURFACED';
+      else if (hero._targetMs === null || hero._targetMs === undefined) el.clock.textContent = 'STANDBY';
+      else el.clock.textContent = formatClock(hero._targetMs - Date.now());
+    }
+    if (el.list) {
+      var rows = el.list.querySelectorAll('.flight-tminus[data-idx]');
+      for (var i = 0; i < rows.length; i++) {
+        var node = rows[i];
+        var idx = parseInt(node.getAttribute('data-idx'), 10);
+        var e = current.events[idx];
+        var inner = node.getElementsByTagName('span')[0];
+        if (e && inner) {
+          var txt = remainingText(e);
+          if (inner.textContent !== txt) inner.textContent = txt;
+        }
+      }
+    }
+    renderUpdated();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Gauges: only sourced, evidenced feed fields may move canonical values */
+  /* ------------------------------------------------------------------ */
+  function hasSourceEvidence(obj) {
+    return !!obj && typeof obj.source === 'string' && obj.source.trim() !== '' &&
+      typeof obj.evidence === 'string' && obj.evidence.trim() !== '';
+  }
+
+  function updateGauges(doc) {
+    var gp = doc.goalProbability;
+    if (hasSourceEvidence(gp) && gp.point !== undefined) {
+      var point = num(gp.point), low = num(gp.low), high = num(gp.high);
+      if (point !== null) {
+        setText('g-confidence-val', point + '%');
+        var bar = document.getElementById('g-confidence-bar');
+        if (bar) bar.style.width = Math.max(0, Math.min(100, point)) + '%';
+      }
+      if (low !== null && high !== null) setText('g-confidence-range', low + '-' + high + '%');
+    }
+    var p90 = doc.bestValidP90;
+    if (hasSourceEvidence(p90) && p90.valueMs !== undefined) {
+      var v = num(p90.valueMs);
+      if (v !== null) {
+        setText('g-p90-val', v + ' ms');
+        var b = document.getElementById('g-p90-bar');
+        if (b) b.style.width = Math.max(0, Math.min(100, v / 70 * 100)) + '%';
+      }
+      var t = num(p90.targetMs);
+      if (t !== null) {
+        setText('g-target-val', '≤' + t + ' ms');
+        var tb = document.getElementById('g-target-bar');
+        if (tb) tb.style.width = Math.max(0, Math.min(100, t / 70 * 100)) + '%';
+      }
+    }
+  }
+  function setText(id, value) { var n = document.getElementById(id); if (n) n.textContent = value; }
+
+  /* ------------------------------------------------------------------ */
+  /* Copy path buttons (delegated)                                       */
+  /* ------------------------------------------------------------------ */
+  function fallbackCopy(text, done) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.left = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    done(ok);
+  }
+
+  function bindCopyButtons() {
+    document.addEventListener('click', function (ev) {
+      var target = ev && ev.target;
+      var btn = target && target.closest
+        ? target.closest('button.copy-btn[data-copy-target]') : null;
+      if (!btn) return;
+      var id = btn.getAttribute('data-copy-target');
+      var node = id ? document.getElementById(id) : null;
+      if (!node) return;
+      var text = node.textContent;
+      var original = btn.textContent;
+      var done = function (ok) {
+        if (ok) {
+          btn.textContent = 'Copied';
+          announce('copied|' + id + '|' + text, 'Copied: ' + text);
+          setTimeout(function () { btn.textContent = original; }, 1500);
+        } else {
+          announce('copyfail|' + id, 'Copy failed. Select the text and copy it manually.');
+        }
+      };
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () {
+          fallbackCopy(text, done);
+        });
+      } else {
+        fallbackCopy(text, done);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Timer control                                                       */
+  /* ------------------------------------------------------------------ */
+  function stopTimers() {
+    if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
+    if (tickTimer !== null) { clearInterval(tickTimer); tickTimer = null; }
+  }
+
+  function startTimers() {
+    stopTimers(); // guard against duplicate timers on every visibility change
+    if (document.hidden) return;
+    pollTimer = setInterval(function () { load().catch(function () {}); }, cfg.pollMs);
+    tickTimer = setInterval(function () { try { tickClocks(); } catch (e) {} }, TICK_MS);
+  }
+
+  function boot() {
+    el = {
+      root: document.getElementById('countdown'),
+      mode: document.getElementById('feed-mode'),
+      updated: document.getElementById('feed-updated'),
+      kicker: document.getElementById('hero-kicker'),
+      clock: document.getElementById('hero-clock'),
+      label: document.getElementById('hero-label'),
+      track: document.getElementById('hero-track'),
+      state: document.getElementById('hero-state'),
+      note: document.getElementById('hero-note'),
+      endpoint: document.getElementById('feed-endpoint'),
+      hint: document.getElementById('feed-hint'),
+      list: document.getElementById('flight-list'),
+      ticker: document.getElementById('ticker'),
+      srAnnounce: document.getElementById('sr-announce'),
+      mastheadState: document.getElementById('masthead-state')
+    };
+    cfg = resolveConfig();
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopTimers();
+      else {
+        load().catch(function () {});
+        startTimers();
+      }
+    });
+    bindCopyButtons();
+    load().catch(function () {});
+    startTimers();
+  }
+
+  if (typeof document !== 'undefined') boot();
+
+  /* Pure helpers for node test_app.js (browser path is unaffected). */
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      esc: esc,
+      num: num,
+      formatClock: formatClock,
+      normState: normState,
+      normalizeEvent: normalizeEvent,
+      fromCanonical: fromCanonical,
+      parseDoc: parseDoc,
+      pickHero: pickHero,
+      dockQuiet: dockQuiet,
+      mastheadLabel: mastheadLabel,
+      safeFeed: safeFeed,
+      pillClassFor: pillClassFor,
+      stateClass: stateClass,
+      buildSyntheticDoc: buildSyntheticDoc
+    };
+  }
+})();
