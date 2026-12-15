@@ -32,9 +32,11 @@ IDS = ("brief-title tracks-title gauges-title countdown-title evidence-title "
        "g-confidence-range g-score-val g-score-bar g-p90-bar g-p90-val "
        "g-target-bar g-target-val feed-mode feed-updated hero-kicker "
        "hero-clock hero-label hero-track hero-state hero-note feed-endpoint "
-       "feed-hint flight-list ticker schedule-data").split()
+       "feed-hint flight-list ticker schedule-data hero-status hero-baseline "
+       "hero-target hero-current").split()
 CLASSES = ("brand masthead track-card gauge countdown-section flight-board "
-           "site-footer status-pill").split()
+           "site-footer status-pill site-nav hero-status card-details feed-info").split()
+REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
 CREDITS = ("niizam github.com/niizam/serein digitalisx64 "
            "github.com/DigitalisX64/digitalis aosp berberis google").split()
 ALLOW = ("Serein/Digitalis AOSP LDPlayer github.com").split()
@@ -194,9 +196,8 @@ def main():
         for item in CREDITS:
             need(item.lower() in low, "missing credit token: " + item)
         v = visible().lower()
-        need("fgo" in v and "jp first" in v
-             and ("all servers" in v or "other servers" in v or "servers as a goal" in v),
-             "missing FGO JP-first / other-servers blurb")
+        need("fgo" in v and "jp server" in v and "all servers" in v,
+             "missing FGO JP-server / all-servers blurb")
 
     def embedded_schedule():
         need(len(events_of(embedded(), "embedded JSON")) >= 5, "too few embedded events")
@@ -272,7 +273,9 @@ def main():
         low = js.lower()
         need("./schedule.json" in low, "app.js does not reference ./schedule.json")
         need("fetch(" in low, "app.js has no fetch()")
-        need("5000" in js, "app.js has no 5 s poll (5000 ms)")
+        need("5000" in js and "30000" in js,
+             "app.js missing the 5 s active / 30 s idle poll intervals")
+        need("nextPollDelay" in js, "app.js missing the idle poll backoff helper")
         for state in STATES:
             need(state in js, "app.js missing state " + state)
         need("8766" not in js, "app.js references legacy port 8766")
@@ -289,6 +292,11 @@ def main():
         for pat in patterns:
             need(not re.search(pat, html, re.I), "external link in index.html: " + pat)
             need(not re.search(pat, other, re.I), "external CDN in style.css/app.js: " + pat)
+        # Anchors may link only to this project's own repository.
+        for href in re.findall(r'<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\']', html, re.I):
+            need(not (href.lower().startswith(("http://", "https://"))
+                      and href.rstrip("/") != REPO_URL),
+                 "external anchor other than the project repo: " + href)
 
     def readme():
         low = text("README.md").lower()
@@ -358,8 +366,15 @@ def main():
         head = re.search(r'<[^>]*\bclass=["\'][^"\']*\bboard-head\b[^"\']*["\'][^>]*>', h, re.I)
         need(head and re.search(r'\brole\s*=\s*["\']row["\']', head.group(0), re.I),
              ".board-head has no role=row")
-        cols = re.findall(r"<span\b[^>]*\brole\s*=\s*[\"']columnheader[\"'][^>]*>", h, re.I)
-        need(len(cols) == 4, "expected 4 role=columnheader spans, got %d" % len(cols))
+        css = no_c_comments(text("style.css"))
+        need(not re.search(r"\.flight-list\s*\{[^}]*overflow-y\s*:\s*auto", css, re.I),
+             "schedule list still scrolls inside its own inner area")
+        need(re.search(r"@media[^{]*max-width\s*:\s*600px", css, re.I),
+             "no narrow-width schedule card breakpoint in style.css")
+        cols = re.findall(r"<span\b[^>]*\brole\s*=\s*[\"']columnheader[\"'][^>]*>(.*?)</span>", h, re.I | re.S)
+        labels = [bare(c).upper() for c in cols]
+        need(labels == ["DIVE", "TRACK", "STATUS"],
+             "schedule column headers are %r, expected DIVE/TRACK/STATUS" % labels)
         lst = re.search(r"<[^>]*\bid=[\"']flight-list[\"'][^>]*>", h, re.I)
         need(lst and re.search(r'\brole\s*=\s*["\']rowgroup["\']', lst.group(0), re.I),
              "#flight-list has no role=rowgroup")
@@ -384,6 +399,11 @@ def main():
         for prop in ("og:title", "og:description", "og:type"):
             need(re.search(r'<meta\b[^>]*\b(?:property|name)\s*=\s*["\']' + re.escape(prop) + r'["\']', head, re.I),
                  "no " + prop + " meta")
+        need(re.search(r"<title>\s*ZEROSAIL, FGO on PC\s*</title>", head, re.I),
+             "<title> is not the short ZEROSAIL, FGO on PC title")
+        need(re.search(r'<meta\b[^>]*\bproperty\s*=\s*["\']og:title["\'][^>]*\bcontent\s*=\s*["\']ZEROSAIL, FGO on PC["\']', head, re.I)
+             or re.search(r'<meta\b[^>]*\bcontent\s*=\s*["\']ZEROSAIL, FGO on PC["\'][^>]*\bproperty\s*=\s*["\']og:title["\']', head, re.I),
+             "og:title does not match the short title")
         need(not re.search(r'\b(?:src|href)\s*=\s*["\']https?://', head, re.I),
              "external URL in head attribute")
         need(not re.search(r'\bcontent\s*=\s*["\']https?://', head, re.I),
@@ -686,13 +706,18 @@ def main():
              "no h2#help-title in #help")
         body = sec.group(1)
         low = bare(body).lower()
-        need("500" in low, "#help does not mention the 500-interval method")
+        need("evidence" in low, "#help does not point to the evidence method")
+        need("500 valid frameready" not in low,
+             "#help still repeats the 500-interval lab wording outside Evidence")
         need("data updates" in low or "never accept" in low,
              "#help does not say we never accept FGO data updates")
         for repo in ("github.com/niizam/serein", "github.com/digitalisx64/digitalis"):
             need(repo.lower() in low, "#help missing plain-text credit repo: " + repo)
-        need(not re.search(r'<a\b[^>]*\bhref\s*=\s*["\']https?://', body, re.I),
-             "#help contains an external <a href> link")
+        hrefs = re.findall(r'<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\']', body, re.I)
+        need(hrefs, "#help has no outbound links at all")
+        for href in hrefs:
+            need(href.rstrip("/") == REPO_URL,
+                 "#help links somewhere other than the project repo: " + href)
 
     def public_source_privacy():
         h = no_html_comments(text("index.html"))
@@ -833,19 +858,42 @@ def main():
 
     def corrected_copy():
         low = no_html_comments(text("index.html")).lower()
-        need("500 valid frameready intervals" in low,
-             "missing '500 valid frameReady intervals' wording")
-        need("anim" in low and "whole dedup" in low, "missing ANIM / WHOLE dedup floor")
+        # The 500-interval floor and ANIM/WHOLE wording belong in Latest Evidence only.
+        ev = re.search(r'<section\b[^>]*\bid=["\']evidence["\'][^>]*>(.*?)</section>',
+                       no_html_comments(text("index.html")), re.S | re.I)
+        need(ev, "no #evidence section")
+        evlow = bare(ev.group(1)).lower()
+        need("500 valid frameready" in evlow,
+             "Latest Evidence missing the 500 frameReady sample floor")
+        need("anim" in evlow and "whole dedup" in evlow,
+             "Latest Evidence missing ANIM / WHOLE dedup floor")
+        main_low = (low[:low.find('<section id="evidence"')]
+                    + low[low.find('</section>', low.find('<section id="evidence"')):])
+        need("dc zva" not in main_low, "DC ZVA lab wording is still outside Latest Evidence")
         need("figures we measure against" in low, "missing 'figures we measure against' wording")
         need("our own measurements" in low, "missing 'our own measurements' wording")
         need("official numbers" not in low, "old 'official numbers' wording remains")
         need("500 short intervals" not in low, "old '500 short intervals' wording remains")
         need("remind me later" not in low, "'Remind me later' label still present")
+        need("performance research is paused for now" in low,
+             "Part 1 card does not use public paused wording")
+        need("resume performance research when work restarts" in low,
+             "Part 1 NEXT line does not use public resume wording")
+        need("the user" not in low and "user's" not in low and "go-ahead" not in low,
+             "internal 'the user / go-ahead' wording remains in page copy")
+        need("starting with jp first" not in low, "JP-first wording not updated")
+        need("clearly explained" not in low, "old long title suffix remains")
+        track_heads = re.search(r'<section\b[^>]*\bid=["\']tracks["\'][^>]*>(.*?)</section>',
+                                no_html_comments(text("index.html")), re.S | re.I)
+        need(track_heads and "jp server" in bare(track_heads.group(1)).lower()
+             and "all servers" in bare(track_heads.group(1)).lower(),
+             "JP-server explainer missing from the Main Quest section")
         sched = text("schedule.json").lower()
         need("8 and 6" in sched and "6-core" in sched, "A3 note not corrected")
         need("stopped early" not in sched, "A3 note still says the screen stopped early")
         need("50" in sched and ("no gain" in sched or "failed" in sched),
              "Serein note not corrected")
+        need("dc zva" not in sched, "DC ZVA lab wording remains in schedule.json")
 
     def public_help_copy():
         h = no_html_comments(text("index.html"))
@@ -853,13 +901,13 @@ def main():
                         h, re.S | re.I)
         need(sec, "no #help section")
         low = bare(sec.group(1)).lower()
-        need("500 valid frameready intervals" in low,
-             "#help missing 500 valid frameReady intervals")
         need("never accept fgo data" in low, "#help missing never-accept FGO data rule")
         need("account" in low or "terms" in low or "credentials" in low,
              "#help missing account / ToS safety")
-        need("issue tracker" in low or "public repository" in low
-             or "github.com/benthic-systems" in low, "#help missing contact route")
+        help_html = sec.group(1)
+        need(re.search(r'<a\b[^>]*\bhref\s*=\s*["\']' + re.escape(REPO_URL) + r'["\']',
+                       help_html, re.I),
+             "#help is missing a link to the ZEROSAIL repository")
         need("python validate_site.py" not in low,
              "#help still contains the private validator instruction")
 

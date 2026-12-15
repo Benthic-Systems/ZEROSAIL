@@ -18,10 +18,12 @@ Modes and exit codes:
                 local site, must be excluded from a public build). Fails only
                 on secrets and external resource references.
 
-Absolute http(s) URLs are allowed only in <link rel="canonical"> and in social
-card meta tags (og:url, og:image, twitter:image); these are injected by the
-public build. External anchors, scripts, stylesheets, images and CSS url() or
-@import references are still flagged.
+Absolute http(s) URLs are allowed only in <link rel="canonical">, in social
+card meta tags (og:url, og:image, twitter:image), and in a plain anchor that
+points to the project repository itself (https://github.com/Benthic-Systems/ZEROSAIL);
+canonical and social tags are injected by the public build. Other external
+anchors, scripts, stylesheets, images and CSS url() or @import references are
+still flagged.
 
 --json prints a machine readable report instead of the text report.
 """
@@ -120,6 +122,7 @@ EXT_RES = (
     ("@import reference", re.compile(r"@import\b[^;]*?\b(https?://[^\s;'\"]+)", re.I)),
 )
 EXT_ALLOW = ("www.w3.org/2000/svg",)
+PROJECT_REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
 SOCIAL_META_KEYS = frozenset((
     "og:url", "og:image", "og:image:width", "og:image:height",
     "twitter:image", "twitter:card",
@@ -216,6 +219,10 @@ def is_allowed_public_url(line, offset, url):
     if re.match(r"<meta\b", tag, re.I):
         key = META_KEY_RE.search(tag)
         if key and key.group(1).lower() in SOCIAL_META_KEYS:
+            return True
+    if re.match(r"<a\b", tag, re.I):
+        href = re.search(r"\bhref\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
+        if href and url == href.group(1) and url.rstrip("/") == PROJECT_REPO_URL:
             return True
     return False
 
@@ -380,9 +387,10 @@ def main(argv=None):
             "  python -B scan_public.py . --allow-local # local site, paths are info only\n"
             "  python -B scan_public.py dist --strict   # fail on any finding, including copy\n"
             "  python -B scan_public.py dist --json     # machine readable output\n\n"
-            "Allowed in built output: http(s) URLs in <link rel=\"canonical\"> and in\n"
-            "og:url / og:image / twitter:image meta content (social cards). All other\n"
-            "external URLs, including <a href=\"http...\">, are reported.\n\n"
+            "Allowed in built output: http(s) URLs in <link rel=\"canonical\">, in\n"
+            "og:url / og:image / twitter:image meta content (social cards), and an anchor\n"
+            "to the project repository https://github.com/Benthic-Systems/ZEROSAIL.\n"
+            "All other external URLs are reported.\n\n"
             "Exit codes: 0 = no blocking findings, 1 = at least one blocking finding."
         ),
     )
