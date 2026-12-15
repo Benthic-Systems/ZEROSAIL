@@ -50,7 +50,7 @@ jobs:
     name: build, package and publish Windows zip (authoritative)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # On tag push this is the tag ref; on workflow_dispatch it is the input.
           ref: ${{ github.event.inputs.tag || github.ref }}
@@ -171,7 +171,7 @@ jobs:
           - runner: macos-latest
             label: macos-aarch64
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # On tag push this is the tag ref; on workflow_dispatch it is the input.
           ref: ${{ github.event.inputs.tag || github.ref }}
