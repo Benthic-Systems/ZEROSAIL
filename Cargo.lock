@@ -5083,7 +5083,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sysinfo",
- "windows 0.52.0",
+ "windows 0.58.0",
 ]
 
 [[package]]
