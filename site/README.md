@@ -37,7 +37,7 @@ Each track pairs an FGO story chapter name with a project codename (the technolo
 | `LICENSE` | MIT License for the page code and text (fonts remain SIL OFL 1.1) |
 | `README.md` | This file |
 
-The footer endorsement mark (`assets/benthic-systems-mark.png`, a 48 x 48 PNG shown at 32 CSS px) is the approved Benthic Systems organization mark, mark only (Pale Ice on ink), copied from the approved organization brand kit. The footer links it to `github.com/Benthic-Systems`. This is an organization endorsement only: the ZEROSAIL project wordmark, the site accent cyan `#5EC5D6`, the tracks, gauges and schedule are unchanged, and the mark does not imply an official FGO or company product.
+The footer endorsement mark (`assets/benthic-systems-mark.png`, a 32 x 32 PNG shown at 32 CSS px) is the approved Variant A (seabed-floor) Benthic Systems organization mark, mark only (Pale Ice on ink), copied from `revision-a-seabed-mark-tile-32.png` (SHA-256 `54fcc709d81deafe11bbbf92310daba18915a1f1412b6239692191ea77261c7b`) in the approved Variant A revision assets. The footer links it to `github.com/Benthic-Systems`. This is an organization endorsement only: the ZEROSAIL project wordmark, the site accent cyan `#5EC5D6`, the tracks, gauges and schedule are unchanged, and the mark does not imply an official FGO or company product.
 
 ## Typography
 

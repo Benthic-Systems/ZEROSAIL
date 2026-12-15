@@ -877,7 +877,7 @@ def main():
         png_size(adir / "og-card.png", (1200, 630))
         png_size(adir / "icon-180.png", (180, 180))
         png_size(adir / "icon-512.png", (512, 512))
-        png_size(adir / "benthic-systems-mark.png", (48, 48))
+        png_size(adir / "benthic-systems-mark.png", (32, 32))
         need("<svg" in (adir / "favicon.svg").read_text(
             encoding="utf-8", errors="replace").lower(), "favicon.svg has no <svg>")
 
