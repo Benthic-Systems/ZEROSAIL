@@ -459,6 +459,16 @@ def main():
             need(sstate, sid + " missing .stage-state")
             need(re.search(r'\bstatus-pill\b', sstate.group(1), re.I),
                  sid + " .stage-state missing .status-pill")
+            need(re.search(r'\bstage-time\b', sstate.group(1), re.I),
+                 sid + " .stage-state missing .stage-time")
+        note = re.search(r'<p\b[^>]*\bclass=["\'][^"\']*\bstage-rail-note\b[^"\']*["\'][^>]*>(.*?)</p>',
+                         body, re.S | re.I)
+        need(note, "missing .stage-rail-note")
+        note_text = bare(note.group(1)).lower()
+        need("budget" in note_text or "time box" in note_text,
+             "stage rail note does not explain the time budget")
+        need("conditional" in note_text and "starts only if" in note_text,
+             "stage rail note does not mark stages 2 to 4 as conditional")
 
     def dive_log():
         h = no_html_comments(text("index.html"))
@@ -556,6 +566,19 @@ def main():
         need("stage-state" in js, "app.js does not update .stage-state")
         need("dive-log-list" in js, "app.js does not render into #dive-log-list")
         need("SURFACED" in js, "app.js does not handle SURFACED events for the dive log")
+
+    def app_stage_time():
+        js = text("app.js")
+        need("formatDuration" in js, "app.js has no formatDuration helper")
+        need("stageTimeParts" in js, "app.js has no stageTimeParts helper")
+        need("stage-time" in js, "app.js does not render .stage-time")
+        need("data-stage-clock" in js, "app.js has no ticking stage clock hook")
+        bodies = function_bodies(js)
+        tick = bodies.get("tickClocks") or js
+        need("data-stage-clock" in tick, "tickClocks does not update stage clocks")
+        need("textContent" in tick, "tickClocks does not update stage clocks via textContent")
+        rail = bodies.get("updateStageRail") or js
+        need("stageTimeHtml" in rail, "updateStageRail does not render stage time")
 
     def tooling_files():
         for name in ("make_schedule.py", "build_public.py"):
@@ -918,6 +941,7 @@ def main():
     qa.check("app.js gauge guard", app_gauge_guard)
     qa.check("app.js render/tick split", app_render_tick_split)
     qa.check("app.js announcer, stage rail, dive log", app_announcer_stage_log)
+    qa.check("app.js stage time budgets and live clocks", app_stage_time)
     qa.check("tool scripts present and parseable", tooling_files)
     qa.check("README new feature docs", readme_new_content)
     qa.check("style.css accessibility and tokens", style_tokens)

@@ -72,6 +72,54 @@
       pad(hours) + ':' + pad(mins) + ':' + pad(secs);
   }
 
+  /* Friendly compact form of a time budget, e.g. 5400 -> "1 h 30 min". */
+  function formatDuration(seconds) {
+    var n = num(seconds);
+    if (n === null || n < 0) return null;
+    var total = Math.floor(n);
+    var days = Math.floor(total / 86400); total -= days * 86400;
+    var hours = Math.floor(total / 3600); total -= hours * 3600;
+    var mins = Math.floor(total / 60);
+    var secs = total % 60;
+    var parts = [];
+    if (days) parts.push(days + ' d');
+    if (hours) parts.push(hours + ' h');
+    if (mins) parts.push(mins + ' min');
+    if (secs) parts.push(secs + ' s');
+    return parts.length ? parts.join(' ') : '0 s';
+  }
+
+  /* Honest time display for one Part 2 stage. A live clock is shown only for
+   * an active stage that carries a real target; every other state shows its
+   * budget. Conditional stages are described in the shared stage rail note. */
+  function stageTimeParts(e, state, nowMs) {
+    var active = state === 'COUNTING' || state === 'DIVING';
+    var hasTarget = !!e && e._targetMs !== null && e._targetMs !== undefined;
+    if (active && hasTarget) {
+      var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+      var label = state === 'COUNTING' ? 'starts in' : 'time box left';
+      var value = formatClock(e._targetMs - now);
+      return { live: true, state: state, label: label, value: value, text: label + ' ' + value };
+    }
+    var budget = formatDuration(e && e.durationSeconds);
+    var budgetValue = budget === null ? 'no time box' : budget;
+    return {
+      live: false, state: state, label: 'Budget',
+      value: budgetValue, text: 'Budget ' + budgetValue
+    };
+  }
+
+  function stageTimeHtml(e, state, nowMs) {
+    var p = stageTimeParts(e, state, nowMs);
+    var cls = 'stage-time' + (p.live ? ' stage-countdown is-' + p.state.toLowerCase() : '');
+    var value = p.live
+      ? '<span class="stage-time-value stage-clock" data-stage-clock="' +
+        esc(e.id) + '">' + esc(p.value) + '</span>'
+      : '<span class="stage-time-value">' + esc(p.value) + '</span>';
+    return '<span class="' + cls + '" data-stage-time>' +
+      '<span class="stage-time-label">' + esc(p.label) + '</span> ' + value + '</span>';
+  }
+
   var STATE_ALIASES = {
     'QUEUED': 'QUEUED', 'PENDING': 'QUEUED', 'PREPARED': 'QUEUED',
     'PARKED': 'QUEUED', 'GROUNDED': 'QUEUED', 'STRIKER': 'QUEUED',
@@ -435,7 +483,8 @@
       }
       var slot = node.querySelector('.stage-state');
       if (slot) {
-        slot.innerHTML = '<span class="status-pill ' + pill + '">' + esc(state) + '</span>';
+        slot.innerHTML = '<span class="status-pill ' + pill + '">' + esc(state) + '</span>' +
+          stageTimeHtml(ev, state);
       }
     }
   }
@@ -593,6 +642,16 @@
         }
       }
     }
+    if (el.stageList) {
+      var stageClocks = el.stageList.querySelectorAll('[data-stage-clock]');
+      for (var j = 0; j < stageClocks.length; j++) {
+        var cnode = stageClocks[j];
+        var cev = findEvent(cnode.getAttribute('data-stage-clock'));
+        if (!cev) continue;
+        var ctxt = formatClock(remainingOf(cev));
+        if (cnode.textContent !== ctxt) cnode.textContent = ctxt;
+      }
+    }
     renderUpdated();
   }
 
@@ -711,6 +770,7 @@
       endpoint: document.getElementById('feed-endpoint'),
       hint: document.getElementById('feed-hint'),
       list: document.getElementById('flight-list'),
+      stageList: document.getElementById('stage-list'),
       ticker: document.getElementById('ticker'),
       srAnnounce: document.getElementById('sr-announce'),
       mastheadState: document.getElementById('masthead-state')
@@ -736,6 +796,9 @@
       esc: esc,
       num: num,
       formatClock: formatClock,
+      formatDuration: formatDuration,
+      stageTimeParts: stageTimeParts,
+      stageTimeHtml: stageTimeHtml,
       normState: normState,
       normalizeEvent: normalizeEvent,
       fromCanonical: fromCanonical,

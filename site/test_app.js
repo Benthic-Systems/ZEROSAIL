@@ -25,7 +25,8 @@ function ev(id, state, targetMs) {
 }
 
 check('module exports the pure helpers', function () {
-  ['esc', 'num', 'formatClock', 'normState', 'normalizeEvent', 'fromCanonical',
+  ['esc', 'num', 'formatClock', 'formatDuration', 'stageTimeParts', 'stageTimeHtml',
+    'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
     'pillClassFor', 'stateClass', 'diveLogItemHtml', 'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
@@ -51,6 +52,75 @@ check('formatClock positive, negative, null and days', function () {
   assert.strictEqual(api.formatClock(-1000), 'T+00:00:01');
   assert.strictEqual(api.formatClock(null), 'T\u2212--:--:--');
   assert.strictEqual(api.formatClock(90061000), 'T\u22121d 01:01:01');
+});
+
+check('formatDuration compact budgets', function () {
+  assert.strictEqual(api.formatDuration(5400), '1 h 30 min');
+  assert.strictEqual(api.formatDuration(7200), '2 h');
+  assert.strictEqual(api.formatDuration(2700), '45 min');
+  assert.strictEqual(api.formatDuration(90), '1 min 30 s');
+  assert.strictEqual(api.formatDuration(0), '0 s');
+  assert.strictEqual(api.formatDuration(null), null);
+  assert.strictEqual(api.formatDuration(-5), null);
+});
+
+check('stageTimeParts shows budget for queued, conditional and surfaced stages', function () {
+  var queued = { id: 'p2-digitalis-overlay', durationSeconds: 7200, state: 'QUEUED', _targetMs: null };
+  var q = api.stageTimeParts(queued, 'QUEUED');
+  assert.strictEqual(q.live, false);
+  assert.strictEqual(q.label, 'Budget');
+  assert.strictEqual(q.value, '2 h');
+  assert.strictEqual(q.text, 'Budget 2 h');
+
+  // A target on a queued conditional stage must never become a countdown.
+  var withTarget = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'QUEUED', _targetMs: Date.now() + 60000 };
+  var wt = api.stageTimeParts(withTarget, 'QUEUED');
+  assert.strictEqual(wt.live, false);
+  assert.strictEqual(wt.value, '45 min');
+
+  var surfaced = { id: 'p2-a37-image-audit', durationSeconds: 5400, state: 'SURFACED', _targetMs: Date.now() + 60000 };
+  var s = api.stageTimeParts(surfaced, 'SURFACED');
+  assert.strictEqual(s.live, false);
+  assert.strictEqual(s.value, '1 h 30 min');
+});
+
+check('stageTimeParts live clock only for COUNTING/DIVING with a target', function () {
+  var now = 1000000;
+  var counting = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 };
+  var c = api.stageTimeParts(counting, 'COUNTING', now);
+  assert.strictEqual(c.live, true);
+  assert.strictEqual(c.label, 'starts in');
+  assert.strictEqual(c.value, 'T\u221200:01:30');
+
+  var diving = { id: 'p2-frame-gate', durationSeconds: 7200, state: 'DIVING', _targetMs: now + 120000 };
+  var d = api.stageTimeParts(diving, 'DIVING', now);
+  assert.strictEqual(d.live, true);
+  assert.strictEqual(d.label, 'time box left');
+  assert.strictEqual(d.value, 'T\u221200:02:00');
+
+  // Active without a target falls back to the budget, not a fake clock.
+  var noTarget = { id: 'p2-a37-image-audit', durationSeconds: 5400, state: 'DIVING', _targetMs: null };
+  var nt = api.stageTimeParts(noTarget, 'DIVING', now);
+  assert.strictEqual(nt.live, false);
+  assert.strictEqual(nt.value, '1 h 30 min');
+});
+
+check('stageTimeHtml renders budget text and a tickable live clock', function () {
+  var now = 1000000;
+  var budget = api.stageTimeHtml({ id: 'p2-digitalis-overlay', durationSeconds: 7200, state: 'QUEUED', _targetMs: null }, 'QUEUED', now);
+  assert.ok(budget.indexOf('class="stage-time"') !== -1, 'no stage-time');
+  assert.ok(budget.indexOf('Budget') !== -1, 'no budget label');
+  assert.ok(budget.indexOf('2 h') !== -1, 'no budget value');
+  assert.ok(budget.indexOf('data-stage-clock') === -1, 'queued stage must not have a live clock');
+
+  var live = api.stageTimeHtml({ id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 }, 'COUNTING', now);
+  assert.ok(live.indexOf('class="stage-time stage-countdown is-counting"') !== -1, 'no live class');
+  assert.ok(live.indexOf('data-stage-clock="p2-fgo-dive"') !== -1, 'no tick hook');
+  assert.ok(live.indexOf('starts in') !== -1, 'no live label');
+  assert.ok(live.indexOf('T\u221200:01:30') !== -1, 'no live clock');
+
+  var escaped = api.stageTimeHtml({ id: 'a"b', durationSeconds: 60, state: 'DIVING', _targetMs: now + 1000 }, 'DIVING', now);
+  assert.ok(escaped.indexOf('data-stage-clock="a&quot;b"') !== -1, 'id not escaped');
 });
 
 check('pickHero priority: DIVING, then nearest COUNTING, then nearest target, then first', function () {

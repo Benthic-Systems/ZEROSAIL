@@ -113,6 +113,7 @@ Hand-editing `schedule.json` still works: keep `generatedAt` current and the emb
 ## Accessibility and page features
 
 - The Part 2 stage rail follows the schedule ids `p2-a37-image-audit`, `p2-digitalis-overlay`, `p2-fgo-dive`, `p2-frame-gate`; stages are not marked done without evidence.
+- Each stage shows a time element. Active stages with a real target tick a countdown ("starts in" for COUNTING, "time box left" for DIVING); queued conditional stages show their `durationSeconds` as a budget; each starts only if the earlier stage passes. A queued stage is never given a start time.
 - The Surfaced Dive Log lists SURFACED events, and a trend note says when no trend is recorded.
 - Keyboard users get a skip link and visible focus styles; polite live regions announce state changes, not the ticking clock. The board uses table roles, the masthead state tag tracks the hero, and motion respects reduced-motion settings. Print styles are included.
 - The plain-language FAQ (`#faq`) covers FPS, p90, translator, AVD / API 37, dive states, Serein vs Digitalis and hosted caching.
