@@ -410,20 +410,67 @@
   <!-- Embedded fallback schedule: used when the page is opened via file:// or schedule.json is unavailable. Kept in sync with schedule.json except for "source". -->
   <script type="application/json" id="schedule-data">
   {
-    "schema": "dive-schedule/v1",
-    "generatedAt": "2026-12-15T09:00:00Z",
-    "source": "embedded-fallback",
-    "announcement": "Dock quiet. No dive scheduled. Next up: try Android 17 with FGO as a baseline.",
-    "events": [
-      { "id": "p2-a37-image-audit", "label": "Stage 1: try Android 17 with FGO", "track": "Part 2: Digitalis", "durationSeconds": 5400, "state": "QUEUED", "note": "Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything." },
-      { "id": "p2-digitalis-overlay", "label": "Stage 2: switch on Digitalis", "track": "Part 2: Digitalis", "durationSeconds": 7200, "state": "QUEUED", "note": "Turn on the open-source Digitalis translator (runs apps built for a different processor) and confirm it is active." },
-      { "id": "p2-fgo-dive", "label": "Stage 3: install FGO, reach battle", "track": "Part 2: Digitalis", "durationSeconds": 2700, "state": "QUEUED", "note": "Install FGO, open it, and get into a battle so frame times can be measured." },
-      { "id": "p2-frame-gate", "label": "Stage 4: measure battle frame times", "track": "Part 2: Digitalis", "durationSeconds": 7200, "state": "QUEUED", "note": "Measure battle animation frames against the 60.2 ms baseline and the ≤ 33.3 ms goal (9 out of 10 frames)." },
-      { "id": "p25-reserved", "label": "Part 2.5: reserved (TBA)", "track": "Part 2.5", "state": "QUEUED", "note": "Ordeal Call is the story chapter, and our codename is still to be announced. No target set. Opens only after Part 2 shows a measured result." },
-      { "id": "a3-smp8-smp6", "label": "Part 1 A3: core-count screening", "track": "Part 1: ZEROSAIL", "state": "SURFACED", "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms." },
-      { "id": "serein-a11-ab", "label": "Serein Android 11 comparison", "track": "Part 1.5: Serein", "state": "SURFACED", "note": "The controlled A/B failed: battle-animation p90 was about 50 ms, above the 33.3 ms target. The final fixed source did not run a new A/B, so the stable-30 gate stays unmet and we make no performance claim. The earlier DC ZVA correctness issue was fixed in source. Track closed." }
-    ]
-  }
+  "schema": "dive-schedule/v1",
+  "generatedAt": "2026-12-15T07:11:33Z",
+  "source": "embedded-fallback",
+  "announcement": "Part 2 Stage 1 is counting: preparing a clean Android 17 test device.",
+  "events": [
+    {
+      "id": "p2-a37-image-audit",
+      "label": "Stage 1: try Android 17 with FGO",
+      "track": "Part 2: Digitalis",
+      "durationSeconds": 5400,
+      "state": "COUNTING",
+      "note": "Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.",
+      "tMinusSeconds": 900
+    },
+    {
+      "id": "p2-digitalis-overlay",
+      "label": "Stage 2: switch on Digitalis",
+      "track": "Part 2: Digitalis",
+      "durationSeconds": 7200,
+      "state": "QUEUED",
+      "note": "Turn on the open-source Digitalis translator (runs apps built for a different processor) and confirm it is active."
+    },
+    {
+      "id": "p2-fgo-dive",
+      "label": "Stage 3: install FGO, reach battle",
+      "track": "Part 2: Digitalis",
+      "durationSeconds": 2700,
+      "state": "QUEUED",
+      "note": "Install FGO, open it, and get into a battle so frame times can be measured."
+    },
+    {
+      "id": "p2-frame-gate",
+      "label": "Stage 4: measure battle frame times",
+      "track": "Part 2: Digitalis",
+      "durationSeconds": 7200,
+      "state": "QUEUED",
+      "note": "Measure battle animation frames against the 60.2 ms baseline and the ≤ 33.3 ms goal (9 out of 10 frames)."
+    },
+    {
+      "id": "p25-reserved",
+      "label": "Part 2.5: reserved (TBA)",
+      "track": "Part 2.5",
+      "state": "QUEUED",
+      "note": "Ordeal Call is the story chapter, and our codename is still to be announced. No target set. Opens only after Part 2 shows a measured result."
+    },
+    {
+      "id": "a3-smp8-smp6",
+      "label": "Part 1 A3: core-count screening",
+      "track": "Part 1: ZEROSAIL",
+      "state": "SURFACED",
+      "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms."
+    },
+    {
+      "id": "serein-a11-ab",
+      "label": "Serein Android 11 comparison",
+      "track": "Part 1.5: Serein",
+      "state": "SURFACED",
+      "note": "The controlled A/B failed: battle-animation p90 was about 50 ms, above the 33.3 ms target. The final fixed source did not run a new A/B, so the stable-30 gate stays unmet and we make no performance claim. The earlier DC ZVA correctness issue was fixed in source. Track closed."
+    }
+  ]
+}
   </script>
   <script src="./app.js" defer></script>
 </body>
