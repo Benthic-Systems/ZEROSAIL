@@ -85,6 +85,108 @@ pub const ADB_DETACH_MAX_CHILDREN: usize = 64;
 /// never blocking the pump); a full queue falls back to a detached adb
 /// child (P2-13-bounded), which is the only path that can reorder.
 pub const ADB_SHELL_QUEUE_CAPACITY: usize = 8;
+/// F-01: bound for every startup adb probe (`adb connect`, `wm size`). A
+/// hung `adb connect` previously used `status()` with no deadline at all,
+/// freezing the WH_MOUSE_LL pump thread indefinitely.
+pub const ADB_STARTUP_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// F-01: overall deadline for the startup worker that runs connect+size.
+/// Slightly above the two internally-bounded calls (10 s + 10 s) so the
+/// pump-side wait never abandons a call that is about to return.
+pub const ADB_STARTUP_WORKER_DEADLINE: Duration = Duration::from_secs(25);
+/// F-02/F-03: how long shutdown waits for a helper thread before it
+/// deliberately abandons it, bounding worst-case shutdown latency.
+pub const HELPER_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+// ------------------------------------- bounded waits / guards (unit-tested)
+
+/// Per-slice decision for the F-01 startup worker-wait loop. Abort wins
+/// over a delivered result: a Ctrl+C/WM_QUIT during the wait must still
+/// stop the bridge. A finished worker is delivered, an expired deadline
+/// is treated as a failed probe, otherwise the loop keeps pumping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PumpWaitDecision {
+    Continue,
+    Deliver,
+    Abort,
+    Expire,
+}
+
+pub fn pump_wait_decision(
+    worker_finished: bool,
+    wm_quit: bool,
+    stop: bool,
+    deadline_reached: bool,
+) -> PumpWaitDecision {
+    if wm_quit || stop {
+        PumpWaitDecision::Abort
+    } else if worker_finished {
+        PumpWaitDecision::Deliver
+    } else if deadline_reached {
+        PumpWaitDecision::Expire
+    } else {
+        PumpWaitDecision::Continue
+    }
+}
+
+/// Poll result for a bounded helper-thread join (F-02/F-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinPoll {
+    Wait,
+    Join,
+    Detach,
+}
+
+pub fn join_poll(is_finished: bool, deadline_reached: bool) -> JoinPoll {
+    if is_finished {
+        JoinPoll::Join
+    } else if deadline_reached {
+        JoinPoll::Detach
+    } else {
+        JoinPoll::Wait
+    }
+}
+
+/// Join `thread` if it finishes within `timeout`, otherwise deliberately
+/// detach it by dropping the handle. Never blocks shutdown forever
+/// (F-02/F-03). Returns true when joined, false when abandoned.
+///
+/// Worst case when abandoned: a helper blocked in a wedged adb write or
+/// shell query lives until that I/O unblocks or the process exits; a
+/// bounded shutdown is preferable to an unbounded `join()` hang.
+pub fn bounded_join(thread: std::thread::JoinHandle<()>, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match join_poll(thread.is_finished(), std::time::Instant::now() >= deadline) {
+            JoinPoll::Join => {
+                let _ = thread.join();
+                return true;
+            }
+            JoinPoll::Detach => return false,
+            JoinPoll::Wait => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+}
+
+/// F-04: build the ambiguous-QEMU-window warning, or `None` for 0/1
+/// matches. Titles are passed in enumeration order so "first" is exactly
+/// the deterministic target the bridge keeps.
+pub fn multiple_qemu_window_warning(titles: &[String], pattern: &str) -> Option<String> {
+    if titles.len() <= 1 {
+        return None;
+    }
+    let all = titles
+        .iter()
+        .map(|t| format!("'{}'", t))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "{} QEMU windows match '{}'; using first: '{}' (all: {})",
+        titles.len(),
+        pattern,
+        titles[0],
+        all
+    ))
+}
 
 // ------------------------------------------------- pure math (unit-tested)
 
@@ -861,6 +963,9 @@ mod win {
     struct SearchCtx {
         pattern: String,
         found: HWND,
+        /// Every matching QEMU window (hwnd + title) in enumeration order,
+        /// for the F-04 ambiguity warning. `found` stays the first match.
+        matches: Vec<(HWND, String)>,
     }
 
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -886,8 +991,13 @@ mod win {
                 .map(|n| n.to_lowercase().starts_with("qemu-system-"))
                 .unwrap_or(false)
             {
-                ctx.found = hwnd;
-                return BOOL(0);
+                // F-04: keep the FIRST match as the deterministic target,
+                // but do not stop enumerating - an ambiguous prefix (two
+                // VMs) must be reported instead of silently mis-targeting.
+                if ctx.found.0 == 0 {
+                    ctx.found = hwnd;
+                }
+                ctx.matches.push((hwnd, title));
             }
         }
         BOOL(1)
@@ -918,8 +1028,20 @@ mod win {
         let mut ctx = SearchCtx {
             pattern: pattern.to_string(),
             found: HWND(0),
+            matches: Vec::new(),
         };
         let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut SearchCtx as isize));
+        // F-04: mirror input_probe's guard - an ambiguous prefix can route
+        // gestures to the wrong guest, so name every match and the chosen
+        // first. 0/1 matches stay silent and behave exactly as before.
+        let titles = ctx
+            .matches
+            .iter()
+            .map(|(_, t)| t.clone())
+            .collect::<Vec<_>>();
+        if let Some(warning) = multiple_qemu_window_warning(&titles, pattern) {
+            eprintln!("mouse-bridge: WARNING - {warning}");
+        }
         ctx.found
     }
 
@@ -1176,12 +1298,18 @@ mod win {
     impl Drop for Adb {
         fn drop(&mut self) {
             // Persistent shell first: closing the channel ends the writer
-            // thread, whose ShellGuard kills + waits the shell; join
-            // so neither the thread nor the shell outlives `Adb`. Then
-            // kill + wait every remaining detached child.
+            // thread, whose ShellGuard kills + waits the shell. F-02: bound
+            // the join - a shell that stopped reading stdin can wedge
+            // `write_all`/`flush` forever, and an unbounded `join()` here
+            // would hang shutdown. Normal shutdown still joins promptly.
             self.cmd_tx.take();
             if let Some(thread) = self.cmd_thread.take() {
-                let _ = thread.join();
+                if !bounded_join(thread, HELPER_JOIN_TIMEOUT) {
+                    eprintln!(
+                        "mouse-bridge: WARNING - adb shell writer did not stop within {}s; abandoning it (wedged stdin)",
+                        HELPER_JOIN_TIMEOUT.as_secs()
+                    );
+                }
             }
             for (mut child, _started) in self.children.drain(..) {
                 kill_and_wait(&mut child);
@@ -1254,21 +1382,67 @@ mod win {
 
     fn adb_connect(adb: &std::path::Path, serial: &str) {
         let mut cmd = Command::new(adb);
-        cmd.args(["connect", serial])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        cmd.args(["connect", serial]).stdin(Stdio::null());
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // F-01: bounded, like `query_guest_size`. An unbounded `status()`
+        // here froze the hook pump until adb returned (possibly forever).
         // Probes are never fatal: a pre-boot port is not listening yet.
-        let _ = cmd.status();
+        let _ = crate::supervisor::run_with_timeout(&mut cmd, ADB_STARTUP_PROBE_TIMEOUT);
     }
 
     fn query_guest_size(adb: &std::path::Path, serial: &str) -> Option<(i32, i32)> {
         let mut cmd = Command::new(adb);
         cmd.args(["-s", serial, "shell", "wm size"]);
         let (_status, out) =
-            crate::supervisor::run_with_timeout(&mut cmd, Duration::from_secs(10))?;
+            crate::supervisor::run_with_timeout(&mut cmd, ADB_STARTUP_PROBE_TIMEOUT)?;
         parse_wm_size(&out)
+    }
+
+    /// F-01: result of a startup adb call run off the pump thread.
+    enum StartupAdbWait<T> {
+        Done(T),
+        Quit,
+        Stopped,
+        TimedOut,
+    }
+
+    /// F-01: run `job` on a worker and keep pumping WH_MOUSE_LL messages on
+    /// this thread in 5 ms slices until it finishes. The worker's own calls
+    /// are internally bounded, so a stalled adb can never freeze the pump
+    /// or hang startup. WM_QUIT / Ctrl+C are honoured during the wait.
+    fn pump_while_adb<T: Send + 'static>(
+        job: impl FnOnce() -> T + Send + 'static,
+        deadline: Instant,
+    ) -> StartupAdbWait<T> {
+        let (tx, rx) = mpsc::channel::<T>();
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+        });
+        loop {
+            let wm_quit = pump_messages();
+            let stop = STOP.load(Ordering::SeqCst);
+            let recv = rx.recv_timeout(Duration::from_millis(5));
+            // Ok and Disconnected both mean the worker is done (Disconnected
+            // = it returned without a value / panicked: a failed probe).
+            let worker_finished = !matches!(recv, Err(mpsc::RecvTimeoutError::Timeout));
+            match pump_wait_decision(worker_finished, wm_quit, stop, Instant::now() >= deadline) {
+                PumpWaitDecision::Continue => continue,
+                PumpWaitDecision::Deliver => {
+                    return match recv {
+                        Ok(v) => StartupAdbWait::Done(v),
+                        _ => StartupAdbWait::TimedOut,
+                    }
+                }
+                PumpWaitDecision::Abort => {
+                    return if wm_quit {
+                        StartupAdbWait::Quit
+                    } else {
+                        StartupAdbWait::Stopped
+                    }
+                }
+                PumpWaitDecision::Expire => return StartupAdbWait::TimedOut,
+            }
+        }
     }
 
     // -------------------------------------------------------------- pump
@@ -1566,6 +1740,9 @@ mod win {
             );
 
             let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
+            // F-03: allow `run_bridge` to be reused in one process - a prior
+            // run (or a WM_QUIT exit) leaves STOP set, so reset it here.
+            STOP.store(false, Ordering::SeqCst);
 
             // Patient startup: the bridge may be launched before the guest
             // is up (or before a VM restart) - retry connect + size, and the
@@ -1633,11 +1810,29 @@ mod win {
                 if pump_messages() {
                     break;
                 }
-                if waited_s >= next_connect_s {
-                    adb_connect(&adb_path, &opts.adb_serial);
+                // F-01: run connect + size on a worker while THIS thread
+                // keeps pumping the LL hook (both calls are bounded, and
+                // `pump_while_adb` also honours WM_QUIT / Ctrl+C).
+                let do_connect = waited_s >= next_connect_s;
+                if do_connect {
                     next_connect_s = waited_s + ADB_CONNECT_EVERY_S;
                 }
-                guest = query_guest_size(&adb_path, &opts.adb_serial);
+                let probe_adb = adb_path.clone();
+                let probe_serial = opts.adb_serial.clone();
+                let probe_deadline = Instant::now() + ADB_STARTUP_WORKER_DEADLINE;
+                match pump_while_adb(
+                    move || {
+                        if do_connect {
+                            adb_connect(&probe_adb, &probe_serial);
+                        }
+                        query_guest_size(&probe_adb, &probe_serial)
+                    },
+                    probe_deadline,
+                ) {
+                    StartupAdbWait::Done(size) => guest = size,
+                    StartupAdbWait::Quit | StartupAdbWait::Stopped => aborted = true,
+                    StartupAdbWait::TimedOut => guest = None,
+                }
                 if guest.is_none() {
                     // Sleep in 5 ms pump slices (the main loop's cadence)
                     // so hook callbacks fire - and swallow - throughout
@@ -1761,7 +1956,9 @@ mod win {
             // thread sleeps in 1 s slices so `STOP` breaks it promptly;
             // `guest_refresh_due` gates the actual 30 s cadence.
             let guest_atomic = Arc::new(AtomicU64::new(pack_guest_size(p.guest.0, p.guest.1)));
-            {
+            // F-03: keep the handle so every exit path (STOP, WM_QUIT,
+            // normal loop end) can signal and join the refresher.
+            let refresher_thread = {
                 let a = guest_atomic.clone();
                 std::thread::spawn(move || {
                     let started = Instant::now();
@@ -1782,8 +1979,8 @@ mod win {
                             }
                         }
                     }
-                });
-            }
+                })
+            };
             loop {
                 if STOP.load(Ordering::SeqCst) {
                     break;
@@ -1953,7 +2150,18 @@ mod win {
 
                 std::thread::sleep(Duration::from_millis(5));
             }
+            // F-03: signal the refresher on EVERY exit path (STOP break,
+            // WM_QUIT break, normal loop end) and join it with a short
+            // bound, so it cannot outlive the bridge or keep spawning
+            // `adb shell wm size` queries after shutdown.
+            STOP.store(true, Ordering::SeqCst);
             uninstall_hook();
+            if !bounded_join(refresher_thread, HELPER_JOIN_TIMEOUT) {
+                println!(
+                    "mouse-bridge: WARN guest-size refresher did not stop within {}s (abandoned)",
+                    HELPER_JOIN_TIMEOUT.as_secs()
+                );
+            }
             println!("mouse-bridge: stopped (hook removed)");
             ExitCode::SUCCESS
         }
@@ -2665,5 +2873,86 @@ mod tests {
             parse_options(&["bridge".to_string()]),
             BridgeOptions::default()
         );
+    }
+
+    #[test]
+    fn startup_probe_and_join_timeouts_are_bounded() {
+        // F-01: every startup adb call is bounded, and the pump-side
+        // worker deadline exceeds the two internally-bounded calls so it
+        // never abandons a call that is about to return. F-02/F-03: helper
+        // joins are bounded too.
+        assert_eq!(
+            ADB_STARTUP_PROBE_TIMEOUT,
+            std::time::Duration::from_secs(10)
+        );
+        assert!(ADB_STARTUP_WORKER_DEADLINE > ADB_STARTUP_PROBE_TIMEOUT * 2);
+        assert_eq!(HELPER_JOIN_TIMEOUT, std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn pump_wait_decision_abort_wins_over_delivery() {
+        // F-01: Ctrl+C / WM_QUIT during a startup adb call must still stop
+        // the bridge, even if the worker result arrived at the same slice.
+        assert_eq!(
+            pump_wait_decision(true, true, false, false),
+            PumpWaitDecision::Abort
+        );
+        assert_eq!(
+            pump_wait_decision(true, false, true, false),
+            PumpWaitDecision::Abort
+        );
+        assert_eq!(
+            pump_wait_decision(true, false, false, true),
+            PumpWaitDecision::Deliver
+        );
+        assert_eq!(
+            pump_wait_decision(false, false, false, true),
+            PumpWaitDecision::Expire
+        );
+        assert_eq!(
+            pump_wait_decision(false, false, false, false),
+            PumpWaitDecision::Continue
+        );
+    }
+
+    #[test]
+    fn join_poll_joins_finished_detaches_expired() {
+        // F-02/F-03: a finished helper is joined even at the deadline, an
+        // unfinished one is abandoned only after the deadline, else wait.
+        assert_eq!(join_poll(true, false), JoinPoll::Join);
+        assert_eq!(join_poll(true, true), JoinPoll::Join);
+        assert_eq!(join_poll(false, false), JoinPoll::Wait);
+        assert_eq!(join_poll(false, true), JoinPoll::Detach);
+    }
+
+    #[test]
+    fn bounded_join_joins_fast_and_detaches_slow() {
+        // No real adb: plain threads only. A quick helper joins promptly;
+        // a wedged helper is abandoned at the deadline rather than hanging.
+        let quick = std::thread::spawn(|| {});
+        assert!(bounded_join(quick, HELPER_JOIN_TIMEOUT));
+        let wedged =
+            std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_millis(80)));
+        assert!(!bounded_join(wedged, std::time::Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn multiple_qemu_window_warning_only_on_ambiguity() {
+        // F-04: 0/1 matches stay silent (existing behavior); 2+ name every
+        // title and the deterministic first pick.
+        assert_eq!(multiple_qemu_window_warning(&[], "zs"), None);
+        assert_eq!(
+            multiple_qemu_window_warning(&["zs-alpha".to_string()], "zs"),
+            None
+        );
+        let two = ["zs-alpha".to_string(), "zs-beta".to_string()];
+        let warning = multiple_qemu_window_warning(&two, "zs").unwrap();
+        assert!(warning.contains("2 QEMU windows match 'zs'"));
+        assert!(warning.contains("using first: 'zs-alpha'"));
+        assert!(warning.contains("'zs-beta'"));
+        let three = ["zs-a".to_string(), "zs-b".to_string(), "zs-c".to_string()];
+        assert!(multiple_qemu_window_warning(&three, "zs")
+            .unwrap()
+            .contains("3 QEMU windows match 'zs'"));
     }
 }
