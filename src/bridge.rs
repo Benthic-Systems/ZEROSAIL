@@ -8,7 +8,9 @@
 //! `adb shell input touchscreen tap`/`swipe`: quick tap, drag-swipe, timed hold
 //! (>= 400 ms), wheel-fling scroll, plus click-to-focus (Alt +
 //! `SetForegroundWindow`). Motion events pass through, so the user aims
-//! freely.
+//! freely. Injected (synthetic) clicks are classified at the press point by
+//! duration alone, so concurrent physical cursor motion cannot turn a
+//! synthetic tap into a drag.
 //!
 //! The gesture/wheel/mapping math at the top is platform-independent and
 //! unit-tested; the Win32 hook, message pump, adb plumbing and window
@@ -147,6 +149,75 @@ pub fn classify_gesture(moved_guest_px: i32, dur_ms: i64) -> Option<Gesture> {
     } else {
         Some(Gesture::Tap)
     }
+}
+
+/// Raw bit values of `MSLLHOOKSTRUCT.flags` that mark a low-level mouse
+/// event as synthetic: `LLMHF_INJECTED` (SendInput/mouse_event) and
+/// `LLMHF_LOWER_IL_INJECTED` (injected from a lower integrity level). Kept
+/// as plain constants so the decoder stays platform-independent/testable.
+pub const LLMHF_INJECTED_BITS: u32 = 0x1;
+pub const LLMHF_LOWER_IL_INJECTED_BITS: u32 = 0x2;
+
+/// True iff a `WH_MOUSE_LL` event was injected rather than produced by a
+/// physical device. Either injected bit is sufficient.
+pub fn hook_flags_injected(flags: u32) -> bool {
+    flags & (LLMHF_INJECTED_BITS | LLMHF_LOWER_IL_INJECTED_BITS) != 0
+}
+
+/// Resolve which provenance governs a completed press/release pair.
+///
+/// The press is the gesture origin, so its injected bit alone selects the
+/// classification mode. The release bit is deliberately ignored here: a
+/// mismatched pair (e.g. injected press + physical release, or the reverse)
+/// is inherently ambiguous, and resolving it by the press keeps the result
+/// deterministic while leaving purely physical input byte-for-byte
+/// unchanged. In particular, a synthetic release can never turn a physical
+/// press into an injected tap, nor can a physical release turn an injected
+/// press into a drag.
+pub fn pair_injected(press_injected: bool, _release_injected: bool) -> bool {
+    press_injected
+}
+
+/// Inputs to [`classify_press_release`]: a completed press/release pair
+/// already mapped into guest coordinates by the pump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureInput {
+    /// Guest point frozen at press time (the gesture origin).
+    pub press: (i32, i32),
+    /// Guest point observed at release time (falls back to `press`).
+    pub release: (i32, i32),
+    /// Wrap-corrected press→release duration in ms.
+    pub dur_ms: i64,
+    /// Resolved provenance from [`pair_injected`] (press decides).
+    pub injected: bool,
+}
+
+/// Classify a completed press/release pair, with injected clicks anchored
+/// at the press point.
+///
+/// * Physical (`injected == false`): the Chebyshev distance between the
+///   press and release guest points drives the decision, exactly as
+///   [`classify_gesture`] always has. No on-screen change.
+/// * Injected (`injected == true`): the gesture is driver-controlled.
+///   `mouse_event`/`SendInput` synthesise the button pair, but genuine host
+///   mouse motion still passes through the hook, so the cursor can drift
+///   far between the synthetic press and release even though the driver
+///   never meant to drag. The release point is therefore ignored: the
+///   gesture is anchored at the press point and classified by duration
+///   alone (quick → Tap, >= 400 ms → Hold).
+///
+/// A driver-driven synthetic drag is deliberately NOT inferred from the
+/// release displacement: that displacement is indistinguishable from the
+/// physical drift that caused this bug, so treating it as a drag would
+/// reintroduce the misclassification. Callers that need a guest swipe
+/// should drive it through adb/their own touch injection instead.
+pub fn classify_press_release(input: GestureInput) -> Option<Gesture> {
+    let moved = if input.injected {
+        0
+    } else {
+        guest_move_distance(input.press, input.release)
+    };
+    classify_gesture(moved, input.dur_ms)
 }
 
 /// What to do with one `WM_LBUTTONUP` at the hook (I-04).
@@ -578,6 +649,10 @@ mod win {
         /// 0 = left press, 1 = left release, 2 = vertical wheel notch,
         /// 3 = horizontal wheel notch (I-08).
         kind: u8,
+        /// True when `MSLLHOOKSTRUCT.flags` has an injected bit
+        /// (`LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED`). The pump resolves
+        /// the pair's provenance from the press flag via `pair_injected`.
+        injected: bool,
     }
 
     struct HookShared {
@@ -641,6 +716,11 @@ mod win {
                 h.events_seen.fetch_add(1, Ordering::SeqCst);
                 let msg = wparam.0 as u32;
                 let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+                // Synthetic button events (SendInput/mouse_event) are
+                // flagged; physical device input is not. Thread this into
+                // the pump so injected clicks can be classified at the
+                // press point instead of wherever the host cursor drifted.
+                let injected = hook_flags_injected(info.flags);
                 let inside = inside_client(get_hwnd(), info.pt.x, info.pt.y);
                 let push = |ev: HookEvent| {
                     if let Ok(mut q) = h.queue.lock() {
@@ -663,6 +743,7 @@ mod win {
                         y: info.pt.y,
                         data: info.time as i32,
                         kind: 1,
+                        injected,
                     });
                     return LRESULT(1);
                 }
@@ -677,6 +758,7 @@ mod win {
                                 y: info.pt.y,
                                 data: info.time as i32,
                                 kind: 0,
+                                injected,
                             });
                             return LRESULT(1);
                         }
@@ -695,6 +777,7 @@ mod win {
                                 y: info.pt.y,
                                 data: delta,
                                 kind: 2,
+                                injected,
                             });
                             return LRESULT(1);
                         }
@@ -707,6 +790,7 @@ mod win {
                                 y: info.pt.y,
                                 data: delta,
                                 kind: 3,
+                                injected,
                             });
                             return LRESULT(1);
                         }
@@ -1197,6 +1281,9 @@ mod win {
         /// the live rect at release.
         guest: Option<(i32, i32)>,
         t: u32,
+        /// Injected bit from the press event; decides the classification
+        /// mode for the pair (see `pair_injected`).
+        injected: bool,
     }
 
     #[derive(Default)]
@@ -1311,6 +1398,7 @@ mod win {
                         y: ev.y,
                         guest,
                         t: ev.data as u32,
+                        injected: ev.injected,
                     });
                 }
                 2 => {
@@ -1346,10 +1434,18 @@ mod win {
                     // Release endpoint deliberately keeps the live rect
                     // (I-05): you release where you release now.
                     let b = screen_to_guest(p, ev.x, ev.y).unwrap_or(a);
-                    // I-07: threshold distance in guest px, not host px.
-                    let moved = guest_move_distance(a, b);
                     let dur = wrap_duration_ms(ev.data as u32, press.t);
-                    let Some(g) = classify_gesture(moved, dur) else {
+                    // The press is the gesture origin: an injected press is
+                    // anchored at its own point (release drift, possibly
+                    // from physical mouse motion, cannot fake a drag), while
+                    // physical presses keep the shipped press→release math
+                    // (I-07: threshold distance in guest px, not host px).
+                    let Some(g) = classify_press_release(GestureInput {
+                        press: a,
+                        release: b,
+                        dur_ms: dur,
+                        injected: pair_injected(press.injected, ev.injected),
+                    }) else {
                         return;
                     };
                     match g {
@@ -2137,6 +2233,126 @@ mod tests {
         // Stale press (>5 s) is dropped, never paired with a later release.
         assert_eq!(classify_gesture(0, 5001), None);
         assert_eq!(classify_gesture(0, 9999), None);
+    }
+
+    // Injected-click classification (LLMHF_INJECTED / LLMHF_LOWER_IL_INJECTED).
+
+    #[test]
+    fn hook_flags_injected_decodes_both_bits() {
+        assert!(!hook_flags_injected(0));
+        assert!(hook_flags_injected(LLMHF_INJECTED_BITS));
+        assert!(hook_flags_injected(LLMHF_LOWER_IL_INJECTED_BITS));
+        assert!(hook_flags_injected(
+            LLMHF_INJECTED_BITS | LLMHF_LOWER_IL_INJECTED_BITS
+        ));
+        // Unrelated flag bits (e.g. LLMHF_INPUT_QUEUE bit 3) stay physical.
+        assert!(!hook_flags_injected(0x8));
+        assert!(!hook_flags_injected(0xFFFF_FFFC));
+    }
+
+    #[test]
+    fn injected_click_with_cursor_drift_is_tap_at_press_point() {
+        // The replay bug: a synthetic mouse_event press+release (90 ms)
+        // while the physical host mouse moved >8 guest px. The release
+        // point is drifted; an injected pair must still be a Tap anchored
+        // at the press point.
+        let press = (500, 400);
+        let drifted_release = (560, 440); // 60 guest px away
+        assert_eq!(guest_move_distance(press, drifted_release), 60);
+        assert_eq!(
+            classify_press_release(GestureInput {
+                press,
+                release: drifted_release,
+                dur_ms: 90,
+                injected: true,
+            }),
+            Some(Gesture::Tap)
+        );
+        // Even an extreme drift cannot fake a drag for an injected click.
+        assert_eq!(
+            classify_press_release(GestureInput {
+                press,
+                release: (1079, 1919),
+                dur_ms: 10,
+                injected: true,
+            }),
+            Some(Gesture::Tap)
+        );
+    }
+
+    #[test]
+    fn physical_click_with_cursor_drift_is_drag_unchanged() {
+        // Physical semantics are byte-for-byte unchanged: release drift
+        // >= 8 guest px is still a drag, at the actual release point.
+        let input = GestureInput {
+            press: (500, 400),
+            release: (508, 400),
+            dur_ms: 100,
+            injected: false,
+        };
+        assert_eq!(guest_move_distance(input.press, input.release), 8);
+        assert_eq!(
+            classify_press_release(input),
+            Some(Gesture::Drag { dur_ms: 100 })
+        );
+        // The legacy pure classifier gives the same answer.
+        assert_eq!(
+            classify_gesture(8, 100),
+            Some(Gesture::Drag { dur_ms: 100 })
+        );
+    }
+
+    #[test]
+    fn injected_hold_threshold_and_stale_press() {
+        // Injected gestures classify by duration alone at the press point:
+        // 399 ms is a tap, 400 ms a hold, clamped/stale as for physical.
+        let pair = |dur_ms: i64| GestureInput {
+            press: (300, 300),
+            release: (900, 900), // large drift: must be ignored
+            dur_ms,
+            injected: true,
+        };
+        assert_eq!(classify_press_release(pair(399)), Some(Gesture::Tap));
+        assert_eq!(
+            classify_press_release(pair(400)),
+            Some(Gesture::Hold { dur_ms: 400 })
+        );
+        assert_eq!(
+            classify_press_release(pair(4500)),
+            Some(Gesture::Hold {
+                dur_ms: HOLD_MAX_MS
+            })
+        );
+        assert_eq!(classify_press_release(pair(5001)), None);
+    }
+
+    #[test]
+    fn mismatched_press_release_flags_resolve_by_press() {
+        // The press is the gesture origin, so its flag decides the mode for
+        // both mismatch directions. This keeps every outcome deterministic
+        // and never changes the behaviour of a purely physical press.
+        assert!(pair_injected(true, false));
+        assert!(!pair_injected(false, true));
+        // Injected press + physical release: still a Tap at the press point.
+        assert_eq!(
+            classify_press_release(GestureInput {
+                press: (100, 100),
+                release: (400, 400),
+                dur_ms: 90,
+                injected: pair_injected(true, false),
+            }),
+            Some(Gesture::Tap)
+        );
+        // Physical press + injected release: physical semantics retained.
+        assert_eq!(
+            classify_press_release(GestureInput {
+                press: (100, 100),
+                release: (108, 100),
+                dur_ms: 90,
+                injected: pair_injected(false, true),
+            }),
+            Some(Gesture::Drag { dur_ms: 90 })
+        );
     }
 
     #[test]
