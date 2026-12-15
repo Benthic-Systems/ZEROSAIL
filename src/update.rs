@@ -8,13 +8,15 @@
 //! 2. pick the newest tag by a small semver-ish comparator
 //!    (`0.1.0-pre.2` < `0.1.0-pre.10` < `0.1.0`; a pre-release is older
 //!    than its release),
-//! 3. download `zero-sail-<ver>-windows-x86_64.zip` and
-//!    `SHA256SUMS.txt`, verify the zip's SHA-256 against the sums file
-//!    (and, once maintainer keys are pinned — see `src/signing.rs` —
-//!    first verify the detached `SHA256SUMS.txt.minisig` signature over
-//!    the sums bytes, fail-closed), extract `zero-sail.exe`, and
-//! 4. swap it in: rename the running exe to `zero-sail.exe.old`, put the
-//!    new exe at the original path.
+//! 3. download `zerosail-<ver>-windows-x86_64.zip` (or the legacy
+//!    `zero-sail-<ver>-windows-x86_64.zip`) and `SHA256SUMS.txt`,
+//!    verify the zip's SHA-256 against the sums file (and, once
+//!    maintainer keys are pinned - see `src/signing.rs` - first verify
+//!    the detached `SHA256SUMS.txt.minisig` signature over the sums
+//!    bytes, fail-closed), extract `zerosail.exe` (or the legacy
+//!    `zero-sail.exe`), and
+//! 4. swap it in: rename the running exe to `<name>.old`, put the new
+//!    exe at the original path.
 //!
 //! **Relaunch choice:** after a successful swap the CLI does *not* spawn
 //! the new exe - it exits and tells the user to relaunch. That is the
@@ -261,31 +263,46 @@ pub fn latest_release(releases: &[Release], include_prereleases: bool) -> Option
         .map(|(_, r)| r)
 }
 
-/// The Windows x86_64 zip asset (`zero-sail-<ver>-windows-x86_64.zip`).
+/// Release-asset name prefixes in selection-preference order: the
+/// canonical `zerosail-` name first, then the legacy `zero-sail-` name.
+/// Release CI publishes both during the rename transition, so selection
+/// must prefer one explicitly rather than depend on the order the
+/// GitHub API happens to list assets in.
+const ASSET_NAME_PREFIXES: [&str; 2] = ["zerosail-", "zero-sail-"];
+
+/// Find the release asset named `<prefix><version><suffix>` for the
+/// first matching prefix in [`ASSET_NAME_PREFIXES`].
+fn asset_with_suffix<'a>(release: &'a Release, suffix: &str) -> Option<&'a Asset> {
+    ASSET_NAME_PREFIXES.iter().find_map(|prefix| {
+        release
+            .assets
+            .iter()
+            .find(|a| a.name.starts_with(prefix) && a.name.ends_with(suffix))
+    })
+}
+
+/// The Windows x86_64 zip asset (`zerosail-<ver>-windows-x86_64.zip`,
+/// or the legacy `zero-sail-<ver>-windows-x86_64.zip`). The canonical
+/// `zerosail-` asset is preferred when both names are published.
 pub fn windows_zip_asset(release: &Release) -> Option<&Asset> {
-    release
-        .assets
-        .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-windows-x86_64.zip"))
+    asset_with_suffix(release, "-windows-x86_64.zip")
 }
 
 /// The experimental Linux x86_64 tarball asset
-/// (`zero-sail-<ver>-linux-x86_64.tar.gz`).
+/// (`zerosail-<ver>-linux-x86_64.tar.gz`, or the legacy
+/// `zero-sail-<ver>-linux-x86_64.tar.gz`; the canonical name wins when
+/// both are published).
 pub fn linux_tar_asset(release: &Release) -> Option<&Asset> {
-    release
-        .assets
-        .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-linux-x86_64.tar.gz"))
+    asset_with_suffix(release, "-linux-x86_64.tar.gz")
 }
 
 /// The experimental macOS aarch64 tarball asset
-/// (`zero-sail-<ver>-macos-aarch64.tar.gz`; release CI builds it on the
-/// arm64 `macos-latest` runner).
+/// (`zerosail-<ver>-macos-aarch64.tar.gz`, or the legacy
+/// `zero-sail-<ver>-macos-aarch64.tar.gz`; release CI builds it on the
+/// arm64 `macos-latest` runner, and the canonical name wins when both
+/// are published).
 pub fn macos_tar_asset(release: &Release) -> Option<&Asset> {
-    release
-        .assets
-        .iter()
-        .find(|a| a.name.starts_with("zero-sail-") && a.name.ends_with("-macos-aarch64.tar.gz"))
+    asset_with_suffix(release, "-macos-aarch64.tar.gz")
 }
 
 /// The download asset for a host OS (`std::env::consts::OS` values:
@@ -538,7 +555,7 @@ pub(crate) fn perform_update_with_pins(
     }
     .ok_or_else(|| {
         format!(
-            "release {} has no zero-sail-*-windows-x86_64.zip asset",
+            "release {} has no zerosail-*- or zero-sail-*-windows-x86_64.zip asset",
             report.release.tag_name
         )
     })?;
@@ -1314,13 +1331,13 @@ zero-sail update - self-update from the project's GitHub releases
 USAGE:
   zero-sail update [--check] [--skip-prerelease]
 
-Downloads the newest release's zero-sail-<ver>-windows-x86_64.zip,
-verifies its SHA-256 against SHA256SUMS.txt, extracts zero-sail.exe and
-swaps it in beside the running exe (the old one is kept as
-zero-sail.exe.old). Relaunch zero-sail afterwards - the update command
-never starts the new exe itself. If an interrupted swap ever leaves
-zero-sail.exe missing, rename zero-sail.exe.old back to
-zero-sail.exe manually.
+Downloads the newest release's zerosail-<ver>-windows-x86_64.zip (or
+the legacy zero-sail-<ver>-windows-x86_64.zip), verifies its SHA-256
+against SHA256SUMS.txt, extracts zerosail.exe (or legacy zero-sail.exe)
+and swaps it in beside the running exe (the old one is kept as
+<name>.old). Relaunch zero-sail afterwards - the update command never
+starts the new exe itself. If an interrupted swap ever leaves the exe
+missing, rename <name>.old back manually.
 
   --check            Print the current and latest versions plus asset
                      names, then exit. Exit code 0 = up to date,
@@ -1331,8 +1348,9 @@ zero-sail.exe manually.
 
 Self-update (the swap) is Windows-only; --check works everywhere.
 On Linux/macOS, download the platform tarball
-(zero-sail-<ver>-linux-x86_64.tar.gz / -macos-aarch64.tar.gz) manually
-instead - it is experimental and runtime is untested there.
+(zerosail-<ver>-linux-x86_64.tar.gz / -macos-aarch64.tar.gz, or the
+legacy zero-sail-* names) manually instead - it is experimental and
+runtime is untested there.
 ";
 
 /// `zero-sail update` subcommand.
@@ -1372,9 +1390,13 @@ pub fn run_update(args: &[String]) -> ExitCode {
                 let asset = platform_asset(&report.release, std::env::consts::OS)
                     .map(|a| a.name.clone())
                     .unwrap_or_else(|| match std::env::consts::OS {
-                        "linux" => "(missing zero-sail-*-linux-x86_64.tar.gz)".to_string(),
-                        "macos" => "(missing zero-sail-*-macos-aarch64.tar.gz)".to_string(),
-                        _ => "(missing zero-sail-*-windows-x86_64.zip)".to_string(),
+                        "linux" => {
+                            "(missing zerosail-* or zero-sail-*-linux-x86_64.tar.gz)".to_string()
+                        }
+                        "macos" => {
+                            "(missing zerosail-* or zero-sail-*-macos-aarch64.tar.gz)".to_string()
+                        }
+                        _ => "(missing zerosail-* or zero-sail-*-windows-x86_64.zip)".to_string(),
                     });
                 let sums = sums_asset(&report.release)
                     .map(|a| a.name.clone())
@@ -1607,6 +1629,84 @@ mod tests {
         assert!(platform_asset(&empty, "windows").is_none());
         assert!(platform_asset(&empty, "linux").is_none());
         assert!(platform_asset(&empty, "macos").is_none());
+    }
+
+    #[test]
+    fn dual_name_asset_selection_is_deterministic_and_accepts_new_names() {
+        // During the rename transition a release carries both the legacy
+        // `zero-sail-*` and the canonical `zerosail-*` assets. Selection
+        // must prefer the canonical name regardless of the order the API
+        // lists them in, so the updater never depends on asset ordering.
+        let both = release(
+            "v0.2.0",
+            false,
+            &[
+                "SHA256SUMS.txt",
+                "zero-sail-0.2.0-windows-x86_64.zip",
+                "zerosail-0.2.0-windows-x86_64.zip",
+                "zero-sail-0.2.0-linux-x86_64.tar.gz",
+                "zerosail-0.2.0-linux-x86_64.tar.gz",
+                "zero-sail-0.2.0-macos-aarch64.tar.gz",
+                "zerosail-0.2.0-macos-aarch64.tar.gz",
+            ],
+        );
+        assert_eq!(
+            windows_zip_asset(&both).unwrap().name,
+            "zerosail-0.2.0-windows-x86_64.zip"
+        );
+        assert_eq!(
+            linux_tar_asset(&both).unwrap().name,
+            "zerosail-0.2.0-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            macos_tar_asset(&both).unwrap().name,
+            "zerosail-0.2.0-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            platform_asset(&both, "windows").unwrap().name,
+            "zerosail-0.2.0-windows-x86_64.zip"
+        );
+
+        // New-name-only releases work for every platform (legacy-only
+        // releases stay covered by the tests above).
+        let new_only = release(
+            "v0.2.0",
+            false,
+            &[
+                "zerosail-0.2.0-windows-x86_64.zip",
+                "zerosail-0.2.0-linux-x86_64.tar.gz",
+                "zerosail-0.2.0-macos-aarch64.tar.gz",
+                "SHA256SUMS.txt",
+            ],
+        );
+        assert_eq!(
+            windows_zip_asset(&new_only).unwrap().name,
+            "zerosail-0.2.0-windows-x86_64.zip"
+        );
+        assert_eq!(
+            linux_tar_asset(&new_only).unwrap().name,
+            "zerosail-0.2.0-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            macos_tar_asset(&new_only).unwrap().name,
+            "zerosail-0.2.0-macos-aarch64.tar.gz"
+        );
+
+        // SHA256SUMS.txt lists both namespaces; either selected asset must
+        // resolve its expected hash by exact asset name.
+        let abc = sha256_hex(b"abc");
+        let sums = format!(
+            "{abc}  zero-sail-0.2.0-windows-x86_64.zip\n\
+             {abc}  zerosail-0.2.0-windows-x86_64.zip\n"
+        );
+        assert_eq!(
+            expected_sha256(&sums, "zero-sail-0.2.0-windows-x86_64.zip").unwrap(),
+            abc
+        );
+        assert_eq!(
+            expected_sha256(&sums, "zerosail-0.2.0-windows-x86_64.zip").unwrap(),
+            abc
+        );
     }
 
     #[test]
