@@ -20,7 +20,7 @@ codegen-units = 16
 [dependencies]
 # Interactive launcher (`zero-sail play`); pinned pair known-compatible:
 # ratatui 0.29 uses crossterm 0.28 as its default terminal backend.
-crossterm = "=0.28.1"
+crossterm = "=0.29.0"
 ratatui = "=0.29.0"
 
 # Additive graphical launcher (`zero-sail gui`): egui widgets on eframe's
