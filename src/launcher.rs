@@ -35,6 +35,7 @@ use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::disk::DiskLease;
 use crate::guest_profile;
 use crate::prep;
 use crate::supervisor;
@@ -924,20 +925,24 @@ fn qemu_img_check(img: &Path, file: &Path) -> Result<String, String> {
     }
 }
 
-/// Refuse to touch a disk a running guest could be writing: try to
-/// open it for writing (no truncate) — a QEMU holding its drive makes
-/// the open fail on Windows with a sharing violation (error 32).
-/// Deliberately per-disk, not a global qemu-system process scan: the
-/// repo runs parallel guests on different ports, and an unrelated
-/// instance must not block this checkpoint. A copy that raced a live
-/// writer is still caught by hashing the source before the copy and
-/// comparing it with the copy's hash + `qemu-img check`, so a torn copy
-/// cannot pass silently. The repo convention (the 2026-12-11
-/// checkpoint-disk.ps1 records) additionally requires the operator to
-/// keep the guest off for the duration.
-fn disk_free_for_use(disk: &Path) -> Result<(), String> {
-    match std::fs::OpenOptions::new().write(true).open(disk) {
-        Ok(_) => Ok(()),
+/// Refuse to touch a disk a running guest could be writing, and return
+/// the lease that keeps it excluded: opening the disk for write (no
+/// truncate) fails on Windows with a sharing violation (error 32) when
+/// QEMU holds its drive. On Unix the lease takes a best-effort advisory
+/// flock (see [`DiskLease`]). The caller MUST keep the returned lease
+/// alive for the whole save/restore — dropping it immediately (the old
+/// F-07 behavior) provided no lock at all. Deliberately per-disk, not a
+/// global qemu-system process scan: the repo runs parallel guests on
+/// different ports, and an unrelated instance must not block this
+/// checkpoint. A copy that raced a non-cooperative writer is still
+/// caught by hashing the source before the copy and comparing it with
+/// the copy's hash + `qemu-img check`, so a torn copy cannot pass
+/// silently. The repo convention (the 2026-12-11 checkpoint-disk.ps1
+/// records) additionally requires the operator to keep the guest off
+/// for the duration.
+fn disk_free_for_use(disk: &Path) -> Result<DiskLease, String> {
+    match DiskLease::acquire(disk) {
+        Ok(lease) => Ok(lease),
         Err(e) => {
             #[cfg(windows)]
             if e.raw_os_error() == Some(32) {
@@ -1024,7 +1029,10 @@ pub(crate) fn save_checkpoint(
             disk.display()
         ));
     }
-    disk_free_for_use(disk)?;
+    // F-07: keep the lease alive until this function returns — through
+    // the source hash, copy, verification and final rename. A guest
+    // cannot open/write the disk while we hold it.
+    let _disk_lease = disk_free_for_use(disk)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let dest = checkpoint_qcow2_path(dir, name);
     if dest.exists() || sha_record_path(&dest).exists() || txt_record_path(&dest).exists() {
@@ -1340,9 +1348,16 @@ where
     let recorded = std::fs::read_to_string(sha_record_path(cp))
         .ok()
         .and_then(|s| s.split_whitespace().next().map(str::to_string));
-    if disk.exists() {
-        disk_free_for_use(disk)?;
-    }
+    // F-07: hold the lease across the staging copy and verification.
+    // Declared outside the `if` so it is not dropped at the end of that
+    // block (an absent disk needs no lease; the restore creates it).
+    // On Unix it is kept through the swap and check; on Windows it must
+    // be released just before the swap (see below).
+    let _disk_lease = if disk.exists() {
+        Some(disk_free_for_use(disk)?)
+    } else {
+        None
+    };
     let part = restore_part_path(disk);
     if let Err(e) = std::fs::copy(cp, &part) {
         let _ = std::fs::remove_file(&part);
@@ -1381,6 +1396,12 @@ where
         let _ = std::fs::remove_file(&part);
         return Err(format!("cannot flush {}: {e}", part.display()));
     }
+    // Windows: the swap renames `disk` to `.bak` and needs DELETE access
+    // that our own deny-write share mask refuses. Release the lease
+    // immediately before the swap (the staging copy is already verified
+    // under it); on Unix flock does not block rename, so keep it.
+    #[cfg(windows)]
+    drop(_disk_lease);
     let backup = swap_restored_disk(&part, disk)?;
     let check = match check(disk) {
         Ok(s) => s,
@@ -2107,6 +2128,34 @@ mod tests {
         std::fs::write(info.checkpoint.with_extension("qcow2.sha256"), "0000\n").unwrap();
         let err = restore_checkpoint(&info.checkpoint, &disk).unwrap_err();
         assert!(err.contains("sha256 mismatch"), "{err}");
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn checkpoint_refuses_while_disk_is_leased() {
+        // F-07: a disk already under an exclusive lease (e.g. a guest is
+        // writing it) must be refused by both save and restore. The
+        // existing error wording is preserved. Cross-platform: the
+        // lease uses Windows share modes / Unix advisory flock.
+        let root = scratch_dir("leased-disk");
+        let dir = root.join("checkpoints");
+        let disk = root.join("leased-data.qcow2");
+        std::fs::write(&disk, b"disk contents").unwrap();
+        let held = DiskLease::acquire(&disk).unwrap();
+
+        let err = save_checkpoint(&disk, "bliss", "leased", &dir).unwrap_err();
+        assert!(err.contains("for writing"), "{err}");
+        assert!(!dir.join("leased.qcow2").exists(), "nothing checkpointed");
+
+        // The checkpoint contents are irrelevant: restore checks the
+        // disk lease before it stages or swaps anything.
+        let cp = root.join("snapshot.qcow2");
+        std::fs::write(&cp, b"checkpoint").unwrap();
+        let err = restore_checkpoint(&cp, &disk).unwrap_err();
+        assert!(err.contains("for writing"), "{err}");
+
+        drop(held);
+        assert_eq!(std::fs::read(&disk).unwrap(), b"disk contents");
         remove_scratch(&root);
     }
 
