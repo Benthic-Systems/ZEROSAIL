@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#15181D"/>
+      <stop offset="1" stop-color="#101216"/>
+    </linearGradient>
+    <style>
+      .wm { font-family: 'Chakra Petch', 'Segoe UI', sans-serif; font-weight: 600; font-size: 150px; fill: #E2E8F0; }
+      .sub { font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif; font-size: 40px; fill: #E2E8F0; }
+      .mono { font-family: 'IBM Plex Mono', monospace; font-size: 23px; fill: #8B96A5; }
+      .kick { font-family: 'IBM Plex Mono', monospace; font-size: 22px; fill: #5EC5D6; letter-spacing: 1px; }
+    </style>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <g stroke="#2D333D" stroke-opacity="0.35" stroke-width="1">
+    <path d="M0 48H1200M0 96H1200M0 144H1200M0 192H1200M0 240H1200M0 288H1200M0 336H1200M0 384H1200M0 432H1200M0 480H1200M0 528H1200M0 576H1200"/>
+    <path d="M48 0V630M96 0V630M144 0V630M192 0V630M240 0V630M288 0V630M336 0V630M384 0V630M432 0V630M480 0V630M528 0V630M576 0V630M624 0V630M672 0V630M720 0V630M768 0V630M816 0V630M864 0V630M912 0V630M960 0V630M1008 0V630M1056 0V630M1104 0V630M1152 0V630"/>
+  </g>
+  <g fill="none" stroke="#5EC5D6">
+    <circle cx="1030" cy="300" r="90" stroke-opacity="0.28" stroke-width="2"/>
+    <circle cx="1030" cy="300" r="140" stroke-opacity="0.19" stroke-width="2"/>
+    <circle cx="1030" cy="300" r="190" stroke-opacity="0.12" stroke-width="2"/>
+    <path d="M1030 300 L1215 240" stroke="#6FE3EF" stroke-opacity="0.28" stroke-width="2"/>
+  </g>
+  <g fill="none" stroke-width="2">
+    <path d="M0 478 Q 300 455 600 478 T 1200 478" stroke="#14B8CC" stroke-opacity="0.18"/>
+    <path d="M0 516 Q 300 540 600 516 T 1200 516" stroke="#6FE3EF" stroke-opacity="0.12"/>
+  </g>
+  <rect x="64" y="60" width="10" height="16" fill="#5EC5D6"/>
+  <text x="88" y="80" class="kick">PROJECT OVERVIEW // DIVE CONTROL</text>
+  <text x="62" y="290" class="wm">ZEROSAIL</text>
+  <rect x="64" y="306" width="132" height="7" fill="#5EC5D6"/>
+  <rect x="204" y="309" width="436" height="1" fill="#2D333D"/>
+  <text x="64" y="404" class="sub">FGO on PC, all servers. JP first.</text>
+  <text x="64" y="462" class="mono">A small Android VM // Dive schedule // zerosail</text>
+</svg>

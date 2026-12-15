@@ -1,0 +1,83 @@
+name: Landing page
+
+# Static landing page under site/: tests, public leak scan, and GitHub Pages
+# deploy from main. No job boots a guest or needs QEMU, WHPX, images/ or FGO
+# files. Local font files and assets are bundled; no CDN is used.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# Least privilege by default; only the deploy job gets Pages and OIDC rights.
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  site-checks:
+    name: site checks (tests, build, leak scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate landing page
+        working-directory: site
+        run: python3 -B validate_site.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+      - name: Run landing page Node tests
+        working-directory: site
+        run: node test_app.js
+      - name: Build hosted artifact
+        working-directory: site
+        run: >-
+          python3 -B build_public.py
+          --out _site
+          --public-url https://benthic-systems.github.io/ZEROSAIL/
+      - name: Scan hosted artifact for leaks
+        working-directory: site
+        run: python3 -B scan_public.py _site --strict
+
+  deploy:
+    name: deploy GitHub Pages
+    needs: site-checks
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Build hosted site
+        working-directory: site
+        run: >-
+          python3 -B build_public.py
+          --out _site
+          --public-url https://benthic-systems.github.io/ZEROSAIL/
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/_site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
