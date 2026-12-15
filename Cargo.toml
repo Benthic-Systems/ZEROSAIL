@@ -55,7 +55,7 @@ sysinfo = "0.30"
 # capture. Windows-only; every other host compiles the platform-independent
 # gesture/wheel/mapping math and the CLI stubs.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.52", features = [
+windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
