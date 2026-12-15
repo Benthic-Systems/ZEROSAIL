@@ -169,9 +169,10 @@ USAGE:
   zero-sail update [--check] [--skip-prerelease]
                              Self-update from the project's GitHub
                              releases (Windows): download the newest
-                             zero-sail-<ver>-windows-x86_64.zip, verify
+                             zerosail-<ver>-windows-x86_64.zip (or legacy
+                             zero-sail-<ver>-windows-x86_64.zip), verify
                              it against SHA256SUMS.txt, and swap
-                             zero-sail.exe in place (relaunch after).
+                             zerosail.exe in place (relaunch after).
                              --check prints current/latest + assets and
                              exits 0 when up to date, 1 when an update
                              is available. Pre-releases are included

@@ -15,8 +15,9 @@ name: Release
 #     created the release or was explicitly allowed to overwrite, so
 #     --clobber here matches the overwrite_existing flag.
 #   sums (ubuntu-latest, needs: [release, build-unix]): downloads every
-#     zero-sail-* asset back and (re)generates SHA256SUMS.txt — the only
-#     job that writes that file, so there are no per-job checksum races.
+#     zero* asset (both the legacy zero-sail-* and the new zerosail-*
+#     names) back and (re)generates SHA256SUMS.txt covering both - the
+#     only job that writes that file, so there are no per-job checksum races.
 #
 # Linux/macOS assets are EXPERIMENTAL: runtime is untested off-Windows
 # (see docs/platforms.md); CI only proves they compile and unit tests pass.
@@ -237,9 +238,10 @@ jobs:
     steps:
       # Sole writer of SHA256SUMS.txt. Downloads the assets actually on
       # the release (so the sums always describe what shipped), checks
-      # all three platform assets are present, then regenerates the
-      # manifest deterministically: assets sorted by name (LC_ALL=C),
-      # lowercase hex (sha256sum default), "<hash>  <name>" lines — the
+      # both names of every platform asset (legacy zero-sail-* and new
+      # zerosail-*) are present, then regenerates the manifest over all
+      # of them deterministically: assets sorted by name (LC_ALL=C),
+      # lowercase hex (sha256sum default), "<hash>  <name>" lines - the
       # same format the former Windows-only job wrote.
       - name: Download assets, regenerate SHA256SUMS.txt, upload it
         shell: bash
@@ -259,13 +261,16 @@ jobs:
           for expected in \
             "zero-sail-$version-windows-x86_64.zip" \
             "zero-sail-$version-linux-x86_64.tar.gz" \
-            "zero-sail-$version-macos-aarch64.tar.gz"; do
+            "zero-sail-$version-macos-aarch64.tar.gz" \
+            "zerosail-$version-windows-x86_64.zip" \
+            "zerosail-$version-linux-x86_64.tar.gz" \
+            "zerosail-$version-macos-aarch64.tar.gz"; do
             if [[ ! -f $expected ]]; then
               echo "Expected release asset $expected was not downloaded; refusing to write a partial SHA256SUMS.txt." >&2
               exit 1
             fi
           done
-          for f in zero-sail-*; do sha256sum "$f"; done | LC_ALL=C sort -k2 > ../SHA256SUMS.txt
+          for f in zero-sail-* zerosail-*; do sha256sum "$f"; done | LC_ALL=C sort -k2 > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
           cd ..
           # --clobber creates the sums file on first publish and replaces

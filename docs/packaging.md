@@ -387,11 +387,13 @@ without re-downloading by hand:
 - `zero-sail update --check` prints the current and latest versions
   plus the asset names. Exit code 0 means up to date, **1 means an
   update is available** (documented; it is not an error).
-- `zero-sail update` downloads `zero-sail-<ver>-windows-x86_64.zip` or
-  `zerosail-<ver>-windows-x86_64.zip` and
-  `SHA256SUMS.txt`, verifies the zip's SHA-256 against the sums file,
-  extracts `zero-sail.exe`, and swaps it in: the running exe is renamed
-  to `zero-sail.exe.old`, the new exe takes its place.
+- `zero-sail update` downloads `zerosail-<ver>-windows-x86_64.zip` (or
+  the legacy `zero-sail-<ver>-windows-x86_64.zip`; the canonical name is
+  preferred when a release publishes both, and `SHA256SUMS.txt` lists
+  both) plus `SHA256SUMS.txt`, verifies the zip's SHA-256 against the
+  sums file, extracts `zerosail.exe` (or the legacy `zero-sail.exe`),
+  and swaps it in: the running exe is renamed to `<name>.old`, the new
+  exe takes its place.
 - Pre-releases are included by default (the project has no stable
   release yet); `--skip-prerelease` ignores them.
 - **Relaunch choice:** the command never spawns the new exe itself. It
