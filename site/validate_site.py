@@ -35,8 +35,10 @@ IDS = ("brief-title tracks-title gauges-title countdown-title evidence-title "
        "feed-hint flight-list ticker schedule-data hero-status hero-baseline "
        "hero-target hero-current").split()
 CLASSES = ("brand masthead track-card gauge countdown-section flight-board "
-           "site-footer status-pill site-nav hero-status card-details feed-info").split()
+           "site-footer status-pill site-nav hero-status card-details feed-info "
+           "org-endorsement org-endorsement-link org-endorsement-mark").split()
 REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
+ORG_URL = "https://github.com/Benthic-Systems"
 CREDITS = ("niizam github.com/niizam/serein digitalisx64 "
            "github.com/DigitalisX64/digitalis aosp berberis google").split()
 ALLOW = ("Serein/Digitalis AOSP LDPlayer github.com").split()
@@ -292,10 +294,11 @@ def main():
         for pat in patterns:
             need(not re.search(pat, html, re.I), "external link in index.html: " + pat)
             need(not re.search(pat, other, re.I), "external CDN in style.css/app.js: " + pat)
-        # Anchors may link only to this project's own repository.
+        # Anchors may link only to the project repo or the org page (the
+        # footer Benthic Systems endorsement).
         for href in re.findall(r'<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\']', html, re.I):
             need(not (href.lower().startswith(("http://", "https://"))
-                      and href.rstrip("/") != REPO_URL),
+                      and href.rstrip("/") not in (REPO_URL, ORG_URL)),
                  "external anchor other than the project repo: " + href)
 
     def readme():
@@ -856,7 +859,8 @@ def main():
     def assets_present():
         adir = BASE / "assets"
         need(adir.is_dir(), "missing assets directory")
-        for name in ("og-card.png", "icon-180.png", "icon-512.png", "favicon.svg"):
+        for name in ("og-card.png", "icon-180.png", "icon-512.png", "favicon.svg",
+                     "benthic-systems-mark.png"):
             p = adir / name
             need(p.is_file(), "missing asset: " + name)
             need(p.stat().st_size > 0, "empty asset: " + name)
@@ -873,6 +877,7 @@ def main():
         png_size(adir / "og-card.png", (1200, 630))
         png_size(adir / "icon-180.png", (180, 180))
         png_size(adir / "icon-512.png", (512, 512))
+        png_size(adir / "benthic-systems-mark.png", (48, 48))
         need("<svg" in (adir / "favicon.svg").read_text(
             encoding="utf-8", errors="replace").lower(), "favicon.svg has no <svg>")
 
@@ -911,6 +916,29 @@ def main():
         need("sil ofl 1.1" in low or "sil ofl" in low, "footer missing SIL OFL notice")
         need("no game files" in low or "apks" in low, "footer missing no game files / APKs notice")
         need("readme.md" not in low, "footer still points to README.md")
+
+    def org_endorsement():
+        h = no_html_comments(text("index.html"))
+        m = re.search(r"<footer\b[^>]*>(.*?)</footer>", h, re.S | re.I)
+        need(m, "no <footer> element")
+        link = re.search(r'<a\b[^>]*\bhref\s*=\s*["\']' + re.escape(ORG_URL)
+                         + r'["\'][^>]*>(.*?)</a>', m.group(1), re.S | re.I)
+        need(link, "footer has no Benthic Systems org link")
+        img = re.search(r"<img\b[^>]*>", link.group(1), re.I)
+        need(img, "org link contains no mark image")
+        tag = img.group(0)
+        need(re.search(r'\bsrc\s*=\s*["\']\./assets/benthic-systems-mark\.png["\']', tag, re.I),
+             "org mark src is not ./assets/benthic-systems-mark.png")
+        need(re.search(r'\balt\s*=\s*["\']Benthic Systems["\']', tag, re.I),
+             "org mark alt is not Benthic Systems")
+        need(re.search(r'\bwidth\s*=\s*["\']32["\']', tag, re.I)
+             and re.search(r'\bheight\s*=\s*["\']32["\']', tag, re.I),
+             "org mark lacks 32x32 width and height")
+        need("Benthic Systems" in bare(link.group(1)),
+             "org link text is not Benthic Systems")
+        css = no_c_comments(text("style.css"))
+        need(re.search(r"\.org-endorsement-mark\s*\{[^}]*width\s*:\s*32px", css, re.I),
+             "no 32px .org-endorsement-mark rule in style.css")
 
     def masthead_state():
         h = no_html_comments(text("index.html"))
@@ -1002,7 +1030,8 @@ def main():
     def build_public_features():
         src = (BASE / "build_public.py").read_text(encoding="utf-8", errors="replace")
         for token in ("--public-url", "LICENSE", "assets/og-card.png",
-                      "favicon.svg", "icon-180.png", "icon-512.png"):
+                      "favicon.svg", "icon-180.png", "icon-512.png",
+                      "benthic-systems-mark.png"):
             need(token in src, "build_public.py missing: " + token)
 
     def scan_public_tool():
@@ -1067,6 +1096,7 @@ def main():
     qa.check("public brand assets present and valid", assets_present)
     qa.check("public head metadata (Benthic / OG / Twitter)", public_head_metadata)
     qa.check("public footer disclaimer and license", public_footer_disclaimer)
+    qa.check("Benthic Systems org endorsement in footer", org_endorsement)
     qa.check("dynamic masthead state", masthead_state)
     qa.check("corrected public copy and schedule notes", corrected_copy)
     qa.check("public How to Help copy", public_help_copy)

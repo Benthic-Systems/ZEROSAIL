@@ -20,10 +20,11 @@ Modes and exit codes:
 
 Absolute http(s) URLs are allowed only in <link rel="canonical">, in social
 card meta tags (og:url, og:image, twitter:image), and in a plain anchor that
-points to the project repository itself (https://github.com/Benthic-Systems/ZEROSAIL);
-canonical and social tags are injected by the public build. Other external
-anchors, scripts, stylesheets, images and CSS url() or @import references are
-still flagged.
+points to the project repository itself (https://github.com/Benthic-Systems/ZEROSAIL)
+or to the Benthic Systems organization (https://github.com/Benthic-Systems) for
+the footer endorsement; canonical and social tags are injected by the public
+build. Other external anchors, scripts, stylesheets, images and CSS url() or
+@import references are still flagged.
 
 --json prints a machine readable report instead of the text report.
 """
@@ -123,6 +124,7 @@ EXT_RES = (
 )
 EXT_ALLOW = ("www.w3.org/2000/svg",)
 PROJECT_REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
+ORG_URL = "https://github.com/Benthic-Systems"
 SOCIAL_META_KEYS = frozenset((
     "og:url", "og:image", "og:image:width", "og:image:height",
     "twitter:image", "twitter:card",
@@ -222,7 +224,7 @@ def is_allowed_public_url(line, offset, url):
             return True
     if re.match(r"<a\b", tag, re.I):
         href = re.search(r"\bhref\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
-        if href and url == href.group(1) and url.rstrip("/") == PROJECT_REPO_URL:
+        if href and url == href.group(1) and url.rstrip("/") in (PROJECT_REPO_URL, ORG_URL):
             return True
     return False
 
@@ -388,8 +390,9 @@ def main(argv=None):
             "  python -B scan_public.py dist --strict   # fail on any finding, including copy\n"
             "  python -B scan_public.py dist --json     # machine readable output\n\n"
             "Allowed in built output: http(s) URLs in <link rel=\"canonical\">, in\n"
-            "og:url / og:image / twitter:image meta content (social cards), and an anchor\n"
-            "to the project repository https://github.com/Benthic-Systems/ZEROSAIL.\n"
+            "og:url / og:image / twitter:image meta content (social cards), an anchor\n"
+            "to the project repository https://github.com/Benthic-Systems/ZEROSAIL,\n"
+            "and the footer anchor to https://github.com/Benthic-Systems.\n"
             "All other external URLs are reported.\n\n"
             "Exit codes: 0 = no blocking findings, 1 = at least one blocking finding."
         ),
