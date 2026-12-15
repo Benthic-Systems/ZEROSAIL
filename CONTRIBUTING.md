@@ -130,9 +130,14 @@ Applies to every `*.md` file in the repo:
 
 ## CI checks
 
-CI runs the checks below on every pull request and on a weekly schedule.
-Each is runnable locally in one command; run them before opening a PR.
-Canonical commands stay in [docs/development.md](docs/development.md#build-test-run).
+CI runs the checks below. The Rust checks (`cargo fmt --check`,
+`cargo clippy`, `cargo test`) run on every pull request and on pushes
+to `main`. The Docs-quality checks run on every pull request and on a
+weekly schedule; the schedule is authoritative for external links,
+which are warnings on PRs and errors on schedule. Each check is
+runnable locally in one command; run the relevant ones before opening
+a PR. Canonical commands stay in
+[docs/development.md](docs/development.md#build-test-run).
 
 - **Markdown lint:** `npx markdownlint-cli2 "**/*.md"` (config
   `.markdownlint-cli2.yaml`) enforces one H1 per file, no skipped heading

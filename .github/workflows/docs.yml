@@ -10,6 +10,10 @@ on:
   schedule:
     - cron: "17 6 * * 1" # Mondays 06:17 UTC
   push:
+    # Pushes to main only need docs checks when documentation-related files
+    # change. Required contexts on pull requests are evaluated on the PR head
+    # via the pull_request trigger below, so this path filter does not affect
+    # PR gating.
     branches: [main]
     paths:
       - "**/*.md"
@@ -22,16 +26,10 @@ on:
       - "styles/config/vocabularies/zero-sail/accept.txt"
       - "scripts/check-docs.py"
   pull_request:
-    paths:
-      - "**/*.md"
-      - "*.md"
-      - "docs/**"
-      - ".github/workflows/docs.yml"
-      - ".markdownlint-cli2.yaml"
-      - "lychee.toml"
-      - ".vale.ini"
-      - "styles/config/vocabularies/zero-sail/accept.txt"
-      - "scripts/check-docs.py"
+    # No path filter: branch protection requires all five Docs-quality
+    # contexts on every PR. A path filter here left source-only PRs with only
+    # six of eleven required checks, so they stayed BLOCKED (strict +
+    # enforce_admins). Run on every pull request so the contexts always report.
 
 # Least privilege: all these checks are read-only.
 permissions:
