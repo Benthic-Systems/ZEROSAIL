@@ -12,9 +12,14 @@
 //!   convert only carries the active layer (snapshots are dropped);
 //! - re-scans for qemu-system immediately before the atomic replace and
 //!   aborts (temp removed, original untouched) if one started during
-//!   the ≤6 h convert — Phase A TOCTOU mitigation; the residual race
-//!   between that re-scan and the replace awaits a deny-write handle
-//!   (Phase B, decision D5);
+//!   the ≤6 h convert — Phase A TOCTOU mitigation. A deny-write handle
+//!   on the image is held across that re-scan (Phase B, decision D5), so
+//!   a guest that starts mid-scan cannot open the image for writing and
+//!   write to the old inode; on Unix it stays held through the replace,
+//!   while on Windows it must be dropped just before the atomic swap
+//!   because the same share restriction blocks the swap, leaving only a
+//!   few instructions of residual exposure. If the handle cannot be
+//!   acquired, a guest may already have it open and we refuse to replace;
 //! - on any error removes only the temp file it generated, never the
 //!   original image.
 //!
@@ -366,6 +371,56 @@ fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 // ---------------------------------------------------------------------
+// Exclusive image lease (F-05 compaction / F-07 checkpoint)
+// ---------------------------------------------------------------------
+
+/// A live deny-write handle on an image. The field is deliberately never
+/// read: the handle's lifetime *is* the lock — dropping the lease closes
+/// the handle (which also releases the flock on Unix).
+pub(crate) struct DiskLease {
+    _file: std::fs::File,
+}
+
+impl DiskLease {
+    /// Acquire exclusive access to `path`, kept for as long as the lease
+    /// is alive. Used by compaction across its final rescan (and the
+    /// replace where the OS permits), and by checkpoint save/restore
+    /// across the copy (and swap on Unix).
+    ///
+    /// Windows: the file is opened write-only with
+    /// `FILE_SHARE_READ | FILE_SHARE_DELETE` (no `FILE_SHARE_WRITE`).
+    /// That denies *write* access to every other handle — including a
+    /// guest that starts while we rescan — while still allowing our own
+    /// reads (`fs::copy`, `qemu-img check`) and the atomic
+    /// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` / `rename` of that path.
+    /// A literal `share_mode(0)` would also deny our own reads and the
+    /// rename/replace, so it cannot guard an operation that still has
+    /// to touch the file. A guest already holding the image open makes
+    /// this open fail with Windows error 32.
+    ///
+    /// Unix: std offers no mandatory share modes, so use the stable
+    /// `File::try_lock` (an advisory `flock`) as a best-effort guard.
+    /// Caveat: it only excludes other flock users; a QEMU that uses
+    /// fcntl record locks (a different Linux lock namespace) is not
+    /// excluded, so the checkpoint hash checks remain the backstop.
+    pub(crate) fn acquire(path: &Path) -> std::io::Result<Self> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            const FILE_SHARE_DELETE: u32 = 4;
+            opts.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+        }
+        let file = opts.open(path)?;
+        #[cfg(unix)]
+        file.try_lock()?;
+        Ok(Self { _file: file })
+    }
+}
+
+// ---------------------------------------------------------------------
 // Compaction
 // ---------------------------------------------------------------------
 
@@ -416,7 +471,13 @@ fn remove_own_temp(temp: &Path) {
 /// unit-testable without spawning QEMU or touching the real images dir.
 /// `rescan` (Phase A, P2-08) re-checks for running QEMU immediately
 /// before the replace — a guest started during the long convert must
-/// not be clobbered; dry runs return before it is ever called.
+/// not be clobbered; dry runs return before it is ever called. The
+/// re-scan runs under a [`DiskLease`] on the image (Phase B, F-05): a
+/// guest starting in that window cannot open it for writing. The lease
+/// stays through the replace on Unix; on Windows it is released right
+/// before the swap (MoveFileExW cannot replace a file our own share
+/// mask denies DELETE access to). If the lease cannot be acquired,
+/// compaction refuses.
 pub(crate) fn compact_image(
     img: &Path,
     runner: &dyn QemuImgRunner,
@@ -494,9 +555,24 @@ pub(crate) fn compact_image(
     // to CONVERT_TIMEOUT, so the entry scan alone is stale by now.
     // Re-scan immediately before replacing; abort with the original
     // untouched (and our temp removed) if a guest started meanwhile.
-    // Dry runs returned earlier, so this never rescans for them. The
-    // residual window between this scan and the replace is Phase B
-    // (deny-write handle, decision D5) — deliberately not closed here.
+    // Dry runs returned earlier, so this never rescans for them.
+    //
+    // Phase B (F-05): hold a deny-write lease across this re-scan (and
+    // the replace on Unix). A guest that starts during the scan cannot
+    // open the image for writing, so no writer can be stranded on the
+    // old inode by the swap. If the lease cannot be acquired, a guest
+    // may already have the image open — refuse instead of replacing.
+    let _lease = match DiskLease::acquire(img) {
+        Ok(lease) => lease,
+        Err(e) => {
+            remove_own_temp(&temp);
+            return Err(format!(
+                "cannot acquire exclusive handle on {} ({e}); a guest may have it open — \
+                 shut every guest down before compacting; image untouched",
+                img.display()
+            ));
+        }
+    };
     let now_running = rescan();
     if !now_running.is_empty() {
         remove_own_temp(&temp);
@@ -507,6 +583,15 @@ pub(crate) fn compact_image(
             now_running.join(", ")
         ));
     }
+    // Windows: MoveFileExW(MOVEFILE_REPLACE_EXISTING) needs DELETE/WRITE
+    // access to the destination, which our own deny-write share mask
+    // refuses (even to ourselves). Release immediately before the swap:
+    // the rescan ran under the lease, so no guest could open the image
+    // for writing during it, and the residual exposure is only the few
+    // instructions between here and the OS replace. On Unix flock does
+    // not block rename, so the lease stays held through the replace.
+    #[cfg(windows)]
+    drop(_lease);
     if let Err(e) = replace_file(&temp, img) {
         remove_own_temp(&temp);
         return Err(format!(
@@ -1202,6 +1287,57 @@ disk size: 128 MiB
             "temp cleaned up: {:?}",
             temp_leftovers(img.parent().unwrap())
         );
+        remove_scratch(&root);
+    }
+
+    #[test]
+    fn compact_refuses_when_image_is_exclusively_leased() {
+        // F-05: if another holder already owns the deny-write lease
+        // (a guest that got there first), compaction must refuse and
+        // leave the original image untouched. Works on both platforms:
+        // the lease uses Windows share modes / Unix flock respectively.
+        let (root, img) = scratch_image("leased", "disk.qcow2", b"original");
+        let held = DiskLease::acquire(&img).unwrap();
+        let fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
+        let err = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap_err();
+        drop(held);
+        assert!(err.contains("exclusive handle"), "{err}");
+        assert_eq!(std::fs::read(&img).unwrap(), b"original");
+        assert!(temp_leftovers(img.parent().unwrap()).is_empty());
+        remove_scratch(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compact_refuses_when_plain_write_handle_is_held() {
+        // A normal Rust write handle carries FILE_SHARE_READ|WRITE|DELETE;
+        // our FILE_SHARE_DELETE lease cannot coexist with it on Windows
+        // (error 32), so a guest holding the image is detected directly.
+        let (root, img) = scratch_image("write-held", "disk.qcow2", b"original");
+        let held = std::fs::OpenOptions::new().write(true).open(&img).unwrap();
+        let fake = FakeQemuImg::new(&[INFO_FIXTURE], "");
+        let err = compact_image(
+            &img,
+            &fake,
+            &root.join("images"),
+            false,
+            &[],
+            &|| vec![],
+            false,
+        )
+        .unwrap_err();
+        drop(held);
+        assert!(err.contains("exclusive handle"), "{err}");
+        assert_eq!(std::fs::read(&img).unwrap(), b"original");
         remove_scratch(&root);
     }
 
