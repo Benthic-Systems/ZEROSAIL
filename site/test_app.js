@@ -27,7 +27,7 @@ function ev(id, state, targetMs) {
 check('module exports the pure helpers', function () {
   ['esc', 'num', 'formatClock', 'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
-    'pillClassFor', 'stateClass', 'buildSyntheticDoc'].forEach(function (key) {
+    'pillClassFor', 'stateClass', 'diveLogItemHtml', 'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
 });
@@ -147,10 +147,37 @@ check('fromCanonical schema and event normalization', function () {
   assert.strictEqual(api.fromCanonical(null), null);
 });
 
+check('normalizeEvent keeps dive log date and outcome', function () {
+  var full = api.normalizeEvent({
+    id: 'log-1', label: 'Log one', track: 'Part 1: ZEROSAIL', state: 'SURFACED',
+    date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6', note: 'note'
+  });
+  assert.strictEqual(full.date, '2026-12-14');
+  assert.strictEqual(full.outcome, 'SCREENING PROMOTE smp6');
+  var bare = api.normalizeEvent({ id: 'log-2', label: 'Log two', state: 'SURFACED' });
+  assert.strictEqual(bare.date, '');
+  assert.strictEqual(bare.outcome, '');
+});
+
+check('diveLogItemHtml renders date, outcome and escaped copy', function () {
+  var html = api.diveLogItemHtml({
+    track: 'Part 1 & ZEROSAIL', label: '<b>Dive</b>',
+    date: '2026-12-14', outcome: 'STOP at smp6', note: 'a & b'
+  });
+  assert.ok(html.indexOf('class="dive-log-item"') !== -1, 'no dive-log-item');
+  assert.ok(html.indexOf('class="dive-log-date">2026-12-14<') !== -1, 'date missing');
+  assert.ok(html.indexOf('class="dive-log-outcome">STOP at smp6<') !== -1, 'outcome missing');
+  assert.ok(html.indexOf('class="dive-log-note">a &amp; b<') !== -1, 'note not escaped');
+  assert.ok(html.indexOf('&lt;b&gt;Dive&lt;/b&gt;') !== -1, 'label not escaped');
+  assert.ok(html.indexOf('<b>') === -1, 'raw HTML leaked');
+  var plain = api.diveLogItemHtml({ track: 'none', label: 'Plain', note: '' });
+  assert.ok(plain.indexOf('dive-log-meta') === -1, 'empty meta should be omitted');
+});
+
 check('buildSyntheticDoc demo presets', function () {
   var counting = api.buildSyntheticDoc('counting');
   assert.strictEqual(counting.source, 'demo-preview');
-  assert.strictEqual(counting.events.length, 7);
+  assert.strictEqual(counting.events.length, 12);
   assert.strictEqual(counting.events[2].state, 'COUNTING');
   assert.ok(counting.events[2].target, 'counting target missing');
   assert.ok(!isNaN(Date.parse(counting.events[2].target)), 'counting target not ISO');
@@ -170,6 +197,11 @@ check('buildSyntheticDoc demo presets', function () {
   }
   assert.strictEqual(surfaced.events[5].state, 'SURFACED');
   assert.strictEqual(surfaced.events[6].state, 'SURFACED');
+  for (var j = 7; j < 12; j++) {
+    assert.strictEqual(surfaced.events[j].state, 'SURFACED', 'log ' + j);
+  }
+  assert.strictEqual(surfaced.events[5].date, '2026-12-14 to 2026-12-15');
+  assert.strictEqual(surfaced.events[6].outcome, 'GATE FAIL / NO-CLAIM');
 });
 
 console.log('-'.repeat(60));
