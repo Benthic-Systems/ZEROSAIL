@@ -99,6 +99,8 @@
       target: raw.target || raw.targetTime || null,
       durationSeconds: num(raw.durationSeconds != null ? raw.durationSeconds : raw.plannedDurationSeconds),
       stale: stale,
+      date: String(raw.date || raw.period || ''),
+      outcome: String(raw.outcome || raw.verdict || ''),
       note: String(raw.note || raw.why || '')
     };
   }
@@ -202,8 +204,13 @@
       { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', durationSeconds: 2700, state: 'QUEUED', note: 'Install FGO, open it, and get into a battle so frame times can be measured.' },
       { id: 'p2-frame-gate', label: 'Stage 4: measure battle frame times', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Measure battle animation frames against the baseline and the goal.' },
       { id: 'p25-reserved', label: 'Part 2.5: reserved (TBA)', track: 'Part 2.5', state: 'QUEUED', note: 'Reserved follow-on phase. No target set.' },
-      { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', note: 'Canonical numbers unchanged.' },
-      { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', note: 'No gain. Track closed.' }
+      { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14 to 2026-12-15', outcome: 'STOP at smp6, 6 CPUs kept', note: 'Canonical numbers unchanged.' },
+      { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-14', outcome: 'GATE FAIL / NO-CLAIM', note: 'No gain. Track closed.' },
+      { id: 'zs-smp6-abba', label: 'Part 1 core-count screen (4 vs 6 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6', note: 'Screening promoted smp6 as the daily default.' },
+      { id: 'zs-smp6-matched', label: 'Part 1 matched frame-time screen (6 vs 4 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'INCONCLUSIVE / HOLD', note: 'Matched window was inconclusive. Canonical numbers held.' },
+      { id: 'serein-win-whpx-screen', label: 'Serein native-Windows screening', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-13', outcome: 'SCREENING FAIL, rendering blocker', note: 'Rendering blocker stopped the screen before any frame-time window.' },
+      { id: 'serein-base-scout', label: 'Serein Android 11 baseline scout', track: 'Part 1.5: Serein', state: 'SURFACED', outcome: 'SCOUT ONLY, below repetition floors', note: 'One animation, below the repetition floors.' },
+      { id: 'zs-baseline-scorecard', label: 'Part 1 baseline measurement', track: 'Part 1: ZEROSAIL', state: 'SURFACED', outcome: 'BASELINE RECORDED', note: 'Baseline recorded for later screens.' }
     ];
     var announcement = 'Demo preview only. No live feed was fetched. The selected state is shown for layout review.';
     if (kind === 'counting') {
@@ -433,6 +440,27 @@
     }
   }
 
+  /* Pure markup helper for one surfaced dive. Kept separate from the DOM
+   * renderer so node tests can check the richer dive-log fields directly. */
+  function diveLogItemHtml(e) {
+    var meta = '';
+    if (e.date || e.outcome) {
+      meta = '<p class="dive-log-meta">' +
+        (e.date ? '<span class="dive-log-date">' + esc(e.date) + '</span>' : '') +
+        (e.outcome ? '<span class="dive-log-outcome">' + esc(e.outcome) + '</span>' : '') +
+        '</p>';
+    }
+    return '<li class="dive-log-item" data-state="SURFACED">' +
+      '<div class="dive-log-head">' +
+        '<span class="dive-log-track">' + esc(e.track || 'none') + '</span>' +
+        '<span class="status-pill st-landed">SURFACED</span>' +
+      '</div>' +
+      '<p class="dive-log-label">' + esc(e.label) + '</p>' +
+      meta +
+      '<p class="dive-log-note">' + esc(e.note || '') + '</p>' +
+      '</li>';
+  }
+
   function renderDiveLog() {
     var container = document.getElementById('dive-log-list');
     if (!container) return;
@@ -441,16 +469,7 @@
       container.innerHTML = '<li class="dive-log-item"><p class="dive-log-note">No dives have surfaced yet.</p></li>';
       return;
     }
-    container.innerHTML = surfaced.map(function (e) {
-      return '<li class="dive-log-item" data-state="SURFACED">' +
-        '<div class="dive-log-head">' +
-          '<span class="dive-log-track">' + esc(e.track || 'none') + '</span>' +
-          '<span class="status-pill st-landed">SURFACED</span>' +
-        '</div>' +
-        '<p class="dive-log-label">' + esc(e.label) + '</p>' +
-        '<p class="dive-log-note">' + esc(e.note || '') + '</p>' +
-        '</li>';
-    }).join('');
+    container.innerHTML = surfaced.map(diveLogItemHtml).join('');
   }
 
   function announce(key, message) {
@@ -727,6 +746,7 @@
       safeFeed: safeFeed,
       pillClassFor: pillClassFor,
       stateClass: stateClass,
+      diveLogItemHtml: diveLogItemHtml,
       buildSyntheticDoc: buildSyntheticDoc
     };
   }

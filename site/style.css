@@ -428,6 +428,13 @@ section { margin: 0 0 46px; }
   text-transform: uppercase; color: var(--accent);
 }
 .dive-log-label { margin: 0 0 4px; font-size: 13px; color: var(--text); font-weight: 600; }
+.dive-log-meta {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  margin: 0 0 6px; font-family: var(--mono); font-size: 10.5px;
+}
+.dive-log-date { color: var(--dim); }
+.dive-log-outcome { color: var(--log-text); }
+.dive-log-outcome::before { content: "\2192 "; color: var(--dim); }
 .dive-log-note { margin: 0; color: var(--muted); font-size: 11.5px; }
 
 /* ---------- Plain-language glossary ---------- */

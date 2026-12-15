@@ -91,8 +91,12 @@ Event fields:
 - `state`: `QUEUED | COUNTING | DIVING | SURFACED | STALE`. Older state names from other feeds are mapped onto these five when the page reads the file.
 - `stale`: a boolean that forces the STALE styling.
 - `note`: a short description shown for the current dive.
+- `date`: optional human-readable date or period, shown only in the surfaced dive log.
+- `outcome`: optional short verdict, shown next to the date in the surfaced dive log.
 
 The hero picks DIVING first, then COUNTING, then the nearest target, then the first event.
+
+The Surfaced Dive Log lists the earlier completed dives alongside the original two surfaced entries: the Part 1 baseline measurement, the 4 versus 6 CPU screening and its matched follow-up, and the Serein baseline scout and native-Windows screening. Each card shows the track, a date or period when one is recorded, an outcome and a short factual note. Screening-only and below-floor results are labeled as such; none of them changes a gauge number.
 
 ## How to schedule a dive
 

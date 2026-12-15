@@ -48,6 +48,8 @@
       "label": "Part 1 A3: core-count screening",
       "track": "Part 1: ZEROSAIL",
       "state": "SURFACED",
+      "date": "2026-12-14 to 2026-12-15",
+      "outcome": "STOP at smp6, 6 CPUs kept",
       "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms."
     },
     {
@@ -55,7 +57,52 @@
       "label": "Serein Android 11 comparison",
       "track": "Part 1.5: Serein",
       "state": "SURFACED",
+      "date": "2026-12-14",
+      "outcome": "GATE FAIL / NO-CLAIM",
       "note": "The controlled A/B failed: battle-animation p90 was about 50 ms, above the 33.3 ms target. The final fixed source did not run a new A/B, so the stable-30 gate stays unmet and we make no performance claim. The earlier DC ZVA correctness issue was fixed in source. Track closed."
+    },
+    {
+      "id": "zs-smp6-abba",
+      "label": "Part 1 core-count screen (4 vs 6 CPUs)",
+      "track": "Part 1: ZEROSAIL",
+      "state": "SURFACED",
+      "date": "2026-12-14",
+      "outcome": "SCREENING PROMOTE smp6",
+      "note": "Four cold-boot ABBA runs compared 4 and 6 virtual CPUs on the daily setup. Selection-window p90 fell at 6 CPUs and returned toward the 4-CPU level at the end. This was a gauge-neutral screening only, so no score or frame-time record changed; 6 CPUs was promoted as the daily default."
+    },
+    {
+      "id": "zs-smp6-matched",
+      "label": "Part 1 matched frame-time screen (6 vs 4 CPUs)",
+      "track": "Part 1: ZEROSAIL",
+      "state": "SURFACED",
+      "date": "2026-12-14",
+      "outcome": "INCONCLUSIVE / HOLD",
+      "note": "Ten alternating counted runs compared 6 and 4 virtual CPUs under a scored matched-window rule. The 6-CPU setting trended lower, but confidence ranges overlapped and the shift was smaller than the run spread, so the promotion legs were not met. Score, confidence and the 60.2 ms baseline were held."
+    },
+    {
+      "id": "serein-win-whpx-screen",
+      "label": "Serein native-Windows screening",
+      "track": "Part 1.5: Serein",
+      "state": "SURFACED",
+      "date": "2026-12-13",
+      "outcome": "SCREENING FAIL, rendering blocker",
+      "note": "A bounded screening of the Serein overlay on a Windows-native virtual device hosted by the platform hypervisor. The device booted and FGO was installed, but the Unity engine could not initialize its graphics API before any battle, so no frame-time windows were captured. No stable-30 result either way; the trial stopped at the rendering blocker."
+    },
+    {
+      "id": "serein-base-scout",
+      "label": "Serein Android 11 baseline scout",
+      "track": "Part 1.5: Serein",
+      "state": "SURFACED",
+      "outcome": "SCOUT ONLY, below repetition floors",
+      "note": "An early check on the unmodified Android 11 Serein build reached a tutorial battle. One animation window was collected, but it sat below the formal repetition floors, so this only showed that the setup reached battle and was not a stable-30 verdict."
+    },
+    {
+      "id": "zs-baseline-scorecard",
+      "label": "Part 1 baseline measurement",
+      "track": "Part 1: ZEROSAIL",
+      "state": "SURFACED",
+      "outcome": "BASELINE RECORDED",
+      "note": "A clean run of the daily Bliss Android 12 with Houdini setup under QEMU with WHPX set the baseline: whole-window median about 34.24 ms, battle-animation p90 60.2 ms, score 45/100. Later screens measure against these figures; no stable-30 claim follows from this run."
     }
   ]
 }
