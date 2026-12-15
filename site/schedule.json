@@ -1,8 +1,8 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T07:56:32Z",
+  "generatedAt": "2026-12-15T08:52:01Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Part 2 Stage 1 surfaced with a blocker: FGO opens on the clean Android 17 test device but stays black because the guest loader rejected a bundled ARM64 library, reporting 4 KB alignment against a 16 KB system page size. No frame-time or gauge claim.",
+  "announcement": "Part 2 Stage 2 surfaced GO: the Digitalis overlay was switched on over the clean Android 17 test device, the seeded save loaded without a re-download, and a battle rendered. Frame times are not measured yet, so no gauge claim. A preregistered measurement protocol is being drafted next.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -20,16 +20,22 @@
       "label": "Stage 2: switch on Digitalis",
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
-      "state": "QUEUED",
-      "note": "Turn on the open-source Digitalis translator (runs apps built for a different processor) and confirm it is active."
+      "state": "SURFACED",
+      "note": "Digitalis translator switched on over the stock Android 17 image: all bring-up gates passed, the translator initialized with 51 executable translation mappings in the game process, and the seeded save resumed a free-quest battle with a rendered attack. No frame-time or gauge claim: measurement is a later, separately approved stage.",
+      "date": "2026-12-15",
+      "outcome": "GO: all bring-up gates passed",
+      "summary": "Digitalis on, battle rendered"
     },
     {
       "id": "p2-fgo-dive",
       "label": "Stage 3: install FGO, reach battle",
       "track": "Part 2: Digitalis",
       "durationSeconds": 2700,
-      "state": "QUEUED",
-      "note": "Install FGO, open it, and get into a battle so frame times can be measured."
+      "state": "SURFACED",
+      "note": "Pinned FGO installed and reached battle twice over: first on the stock translator (tutorial battle on the 4 KB image), then on the Digitalis overlay (resumed free quest). Reaching battle is not a frame-time result; no timing claim.",
+      "date": "2026-12-15",
+      "outcome": "Battle reached on stock and overlay",
+      "summary": "FGO installed, battle reached"
     },
     {
       "id": "p2-frame-gate",
@@ -37,7 +43,7 @@
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
       "state": "QUEUED",
-      "note": "Measure battle animation frames against the 60.2 ms baseline and the ≤ 33.3 ms goal (9 out of 10 frames)."
+      "note": "Measure battle animation frame times with the frozen sampler (500+ valid intervals per window) against the 60.2 ms baseline and the 33.3 ms goal. A preregistered protocol is being drafted first; this stage starts only after that protocol is approved and the host is quiet. No countdown is shown while queued."
     },
     {
       "id": "p25-reserved",
