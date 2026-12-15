@@ -1,16 +1,17 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T09:00:00Z",
+  "generatedAt": "2026-12-15T07:11:33Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Dock quiet. No dive scheduled. Next up: try Android 17 with FGO as a baseline.",
+  "announcement": "Part 2 Stage 1 is counting: preparing a clean Android 17 test device.",
   "events": [
     {
       "id": "p2-a37-image-audit",
       "label": "Stage 1: try Android 17 with FGO",
       "track": "Part 2: Digitalis",
       "durationSeconds": 5400,
-      "state": "QUEUED",
-      "note": "Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything."
+      "state": "COUNTING",
+      "note": "Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.",
+      "tMinusSeconds": 900
     },
     {
       "id": "p2-digitalis-overlay",
