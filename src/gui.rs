@@ -736,11 +736,63 @@ mod palette {
     pub const RED: Color32 = Color32::from_rgb(248, 113, 113);
 }
 
+const DISPLAY_FONT: &str = "chakra";
+
+fn display_family() -> egui::FontFamily {
+    egui::FontFamily::Name(DISPLAY_FONT.into())
+}
+
+/// Brand fonts: Chakra Petch SemiBold for titles, IBM Plex Sans for body
+/// text and IBM Plex Mono for telemetry and the serial log. egui's bundled
+/// fonts stay behind each family as glyph fallbacks. All three are SIL OFL
+/// 1.1; the license texts live next to the files in `assets/fonts/`.
+fn brand_font_definitions() -> egui::FontDefinitions {
+    use egui::{FontData, FontDefinitions, FontFamily};
+
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "chakra".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/ChakraPetch-SemiBold.ttf")),
+    );
+    fonts.font_data.insert(
+        "plex_sans".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")),
+    );
+    fonts.font_data.insert(
+        "plex_mono".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")),
+    );
+
+    let defaults = fonts.families.clone();
+    let proportional = defaults
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut heading = Vec::with_capacity(proportional.len() + 2);
+    heading.push("chakra".to_owned());
+    heading.push("plex_sans".to_owned());
+    heading.extend(proportional.iter().cloned());
+    fonts.families.insert(display_family(), heading);
+
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "plex_sans".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "plex_mono".to_owned());
+    fonts
+}
+
 /// Install the launcher theme once at window creation: dark visuals,
 /// the palette above, tighter spacing and a five-step type scale.
 fn install_style(ctx: &egui::Context) {
     use egui::{FontFamily, FontId, TextStyle};
 
+    ctx.set_fonts(brand_font_definitions());
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
@@ -752,10 +804,7 @@ fn install_style(ctx: &egui::Context) {
     style.spacing.slider_width = 180.0;
     style.spacing.combo_width = 170.0;
     style.text_styles = [
-        (
-            TextStyle::Heading,
-            FontId::new(20.0, FontFamily::Proportional),
-        ),
+        (TextStyle::Heading, FontId::new(20.0, display_family())),
         (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
         (
             TextStyle::Button,
@@ -838,6 +887,7 @@ fn visuals() -> egui::Visuals {
 
 fn title_text(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text)
+        .family(display_family())
         .size(21.0)
         .strong()
         .color(palette::TEXT)
@@ -1903,6 +1953,38 @@ pub fn run_gui(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brand_fonts_are_registered_with_fallbacks() {
+        let fonts = brand_font_definitions();
+        let defaults = egui::FontDefinitions::default();
+        for name in ["chakra", "plex_sans", "plex_mono"] {
+            assert!(fonts.font_data.contains_key(name), "missing font {name}");
+        }
+
+        let default_prop = defaults
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        let body = &fonts.families[&egui::FontFamily::Proportional];
+        assert_eq!(body.first().map(String::as_str), Some("plex_sans"));
+        assert_eq!(&body[1..], default_prop.as_slice());
+
+        let heading = &fonts.families[&display_family()];
+        assert_eq!(heading.first().map(String::as_str), Some("chakra"));
+        assert_eq!(heading.get(1).map(String::as_str), Some("plex_sans"));
+        assert_eq!(&heading[2..], default_prop.as_slice());
+
+        let default_mono = defaults
+            .families
+            .get(&egui::FontFamily::Monospace)
+            .cloned()
+            .unwrap_or_default();
+        let mono = &fonts.families[&egui::FontFamily::Monospace];
+        assert_eq!(mono.first().map(String::as_str), Some("plex_mono"));
+        assert_eq!(&mono[1..], default_mono.as_slice());
+    }
 
     fn test_settings() -> ProfileSettings {
         ProfileSettings {
