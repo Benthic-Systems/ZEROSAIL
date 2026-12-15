@@ -207,7 +207,8 @@
       date: String(raw.date || raw.period || ''),
       outcome: String(raw.outcome || raw.verdict || ''),
       summary: String(raw.summary || ''),
-      note: String(raw.note || raw.why || '')
+      note: String(raw.note || raw.why || ''),
+      featured: raw.featured === true
     };
   }
 
@@ -271,6 +272,9 @@
     if (withTime.length) {
       return withTime.sort(function (a, b) { return remainingOf(a) - remainingOf(b); })[0];
     }
+    /* Quiet dock fallback: a curated featured item (if any) beats document order. */
+    var featured = events.filter(function (e) { return e.featured === true; });
+    if (featured.length) return featured[0];
     return events[0];
   }
 

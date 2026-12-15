@@ -144,6 +144,12 @@ check('pickHero priority: DIVING, then nearest COUNTING, then nearest target, th
   var idle1 = ev('first', 'QUEUED', null);
   var idle2 = ev('second', 'QUEUED', null);
   assert.strictEqual(api.pickHero([idle1, idle2]).id, 'first');
+
+  var quietA = ev('old-surfaced', 'SURFACED', null);
+  var quietB = Object.assign(ev('featured-surfaced', 'SURFACED', null), { featured: true });
+  var quietC = ev('queued', 'QUEUED', null);
+  assert.strictEqual(api.pickHero([quietA, quietC, quietB]).id, 'featured-surfaced');
+  assert.strictEqual(api.pickHero([quietA, quietB, b]).id, 'diving');
 });
 
 check('dockQuiet for queued plus surfaced, false for active states or live target', function () {
