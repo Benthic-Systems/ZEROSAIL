@@ -50,6 +50,10 @@ zero-sail gui  [--guest NAME] [--config PATH]
   and checks for a newer release in the background on startup
   (an "Update available" banner with an Update button; see
   [packaging.md](packaging.md#6-self-update-mvp-implemented-2026-12-12)).
+- `gui` embeds the ZEROSAIL brand fonts from `assets/fonts/`: Chakra Petch
+  SemiBold for titles, IBM Plex Sans for body text and IBM Plex Mono for
+  telemetry and the serial log. egui's bundled fonts stay as glyph
+  fallbacks, and the SIL OFL license texts sit beside the font files.
 
 Requires the guest's kernel/initrd/ISO under `images/` (run
 `zero-sail setup` first) and, for FGO, your own splits under `images/fgo/`.
