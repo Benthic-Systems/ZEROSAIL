@@ -47,7 +47,7 @@ transplant sub-variants is not verifiable from the source beyond the dated
   ~16.6 ms; `/proc/io` `read_bytes` is unchanged between snapshots while
   `files/data` is empty. Retest with enriched SSE gave an identical stall, so
   SSE-only CPUID gating is ruled out (the `+AVX` variant was never run (work
-  paused 2026-12-13).). Conclusion: a local wait, most consistent with an
+  paused 2026-12-13). Conclusion: a local wait, most consistent with an
   async-load completion signal lost under Houdini 9 vs Unity 6000.0.68f1: a
   translator incompatibility, not a network problem. The Houdini 12 transplant
   along the way was root-caused to a mangled zip-archive symbol cluster (a fix

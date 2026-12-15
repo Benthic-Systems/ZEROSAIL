@@ -47,7 +47,7 @@ way without a test run.
 |---|---|---|---|---|
 | *(default)* | Android-x86 9.0-r2 | 9 | Houdini 9 (fetched sfs) | `zero-sail prep --guest android-x86` |
 | `bliss` | BlissOS 15.9.2 | 12 | Houdini (in-system) | `zero-sail prep --guest bliss` |
-| `bliss16` | BlissOS 16.9.7 | Android 13 | `ndk_translation` | `zero-sail prep --guest bliss16` |
+| `bliss16` | BlissOS 16.9.7 | 13 | `ndk_translation` | `zero-sail prep --guest bliss16` |
 
 Per-guest kernel append lines, paths, and accel/CPU constraints:
 [guests.md](guests.md). Game under test: **FGO v2.141.1 (code 506)**,

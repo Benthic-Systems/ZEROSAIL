@@ -4,6 +4,8 @@
 moved out of the older narrative docs. The canonical [score is **45/100**](score-and-gauge.md), the
 [gauge is **12% (6–25)**](score-and-gauge.md), and the canonical animation p90 is **60.2 ms** against
 the **33.3 ms** scored target. No experiment below moved those numbers.
+A 2026-12-14 same-stack matched run (target/ artifacts) was INCONCLUSIVE / HOLD;
+these numbers remain unchanged.
 
 This is an index only. Results, numbers and evidence live in the linked files.
 

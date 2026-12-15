@@ -57,7 +57,7 @@ USAGE:
                              [--screendump P] [--serial-port N] [--append S] [--adb-port N] [--qmp-port N]
                              [--net-device D] [--accel A] [--memory MB]
                              [--smp N] [--cpu C] [--machine M] [--window] [--vga-device D] [--virgl]
-                             [--no-grab]
+                             [--audio-device D] [--audio-backend B] [--usb-tablet] [--no-grab]
                              [--loadvm TAG] [--snapshot-after-boot TAG] [--snapshot-before-shutdown TAG]
                              Boot Android-x86 9 live image headlessly;
                              PASS iff adb reports sys.boot_completed=1
@@ -79,6 +79,7 @@ USAGE:
                              [--serial-log P] [--serial-port N] [--append S]
                              [--adb-port N] [--qmp-port N] [--net-device D] [--accel A]
                              [--memory MB] [--smp N] [--cpu C] [--machine M] [--window] [--vga-device D] [--no-grab]
+                             [--audio-device D] [--audio-backend B] [--usb-tablet]
                              [--loadvm TAG] [--snapshot-after-boot TAG] [--snapshot-before-shutdown TAG]
                              [--skip-install] [--no-reinstall] [--setprop KEY=VALUE]...
                              [--launch-unity-extra ARGS] [--no-drive-taps] [--hold-open]
@@ -205,10 +206,11 @@ USAGE:
                              <name>.qcow2, verify with qemu-img check +
                              sha256, and record the sha256 + metadata
                              beside it.
-  zero-sail checkpoint list [--no-verify]
+  zero-sail checkpoint list [--verify]
                              Table of checkpoints (name, profile, size,
-                             created, sha256 ok?); --no-verify skips the
-                             sha256 re-hash.
+                             created, sha256 ok?); --verify re-hashes each
+                             disk (slow for multi-GB); default is record-only;
+                             --no-verify is an accepted no-op.
   zero-sail checkpoint restore --profile P --name N [--yes]
                              Stage a checkpoint beside the profile's data
                              disk, verify it, then swap it in atomically
