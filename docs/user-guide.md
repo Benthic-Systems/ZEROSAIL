@@ -217,12 +217,18 @@ works for FGO is a host-side mouse bridge, now implemented in Rust
 (`src/bridge.rs`). Windowed `zero-sail`
 runs (`--window`) auto-spawn it alongside QEMU; it waits for the
 window and guest, so gestures work as soon as the game is up
-(`--no-bridge` suppresses, `--bridge` forces even headless). To
-attach one manually to an already-running VM:
+(`--no-bridge` suppresses, `--bridge` forces even headless). The
+auto-spawned bridge targets the host's LAN IPv4 plus the adb hostfwd
+port (falling back to `127.0.0.1` when no host address is available),
+so it works with a WSL-relayed adb server as well as a native Windows
+one. To attach one manually to an already-running VM:
 
 ```powershell
 cargo run -- bridge --title-pattern qemu --adb-serial 127.0.0.1:5555
 ```
+
+Use your Windows host's LAN IPv4 instead of `127.0.0.1` in that
+manual command if your adb server runs inside WSL.
 
 A `WH_MOUSE_LL` hook swallows mouse button and wheel events inside
 the QEMU window; QEMU never grabs, the cursor never warps; passes

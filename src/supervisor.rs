@@ -2449,6 +2449,8 @@ pub struct AndroidSession {
     last_diag_sent: Option<Instant>,
     diag_announced: bool,
     adb: Option<PathBuf>,
+    /// adb serial shared with the auto-spawned bridge: host IPv4 +
+    /// hostfwd port, or `127.0.0.1:<port>` when no host IP is available.
     adb_addr: String,
     steps: Vec<String>,
     serial_log: PathBuf,
@@ -2604,7 +2606,15 @@ impl AndroidSession {
         // guest-size retry, pump re-finds the QEMU window), so spawning it
         // here means it goes live the moment the window/guest appear —
         // no manual launch, no waiting on the supervisor.
-        let adb_addr = format!("127.0.0.1:{}", cfg.adb_hostfwd_port.unwrap_or(5555));
+        // QEMU's user-mode hostfwd binds on the Windows host; an adb
+        // server hosted in WSL resolves 127.0.0.1 inside WSL's loopback
+        // and cannot reach that listener. Prefer the host's outbound IPv4
+        // (falling back to loopback when no route exists) so both the
+        // supervisor's adb commands and the auto-spawned bridge use a
+        // serial a WSL- or Windows-hosted adb server can connect to.
+        let port = cfg.adb_hostfwd_port.unwrap_or(5555);
+        let candidates: Vec<_> = crate::platform::outbound_ipv4().into_iter().collect();
+        let adb_addr = crate::platform::adb_serial(&candidates, port);
         let bridge = if bridge_wanted(&cfg) {
             spawn_mouse_bridge(&adb_addr, &mut steps)
         } else {
