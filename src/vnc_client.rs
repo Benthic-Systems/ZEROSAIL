@@ -29,6 +29,29 @@ const ENCODING_RAW: i32 = 0;
 /// (we never request it, but accept it as a terminator if present).
 const ENCODING_LAST_RECT: i32 = -224;
 
+/// Max pixels we will allocate for one captured frame (8 Mi = 8,388,608).
+/// Guest scanouts in use are far smaller (Bliss 1024x768 ~0.8 M,
+/// 1920x1080 ~2.1 M, even 4K 3840x2160 ~8.3 M all fit). A server-declared
+/// geometry above this is rejected before any framebuffer/scratch
+/// allocation, bounding both the RGB8 framebuffer (`*3`) and the per-rect
+/// wire buffer (`*4`) to a diagnostic-safe budget (F-09).
+const MAX_FRAME_PIXELS: usize = 8 * 1024 * 1024;
+
+/// Validated pixel count for a server-declared geometry. Bounds checked
+/// before allocation so a loopback peer (or guest-controlled server)
+/// cannot force a large framebuffer allocation.
+fn checked_frame_pixels(width: u16, height: u16) -> Result<usize, String> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .filter(|n| *n <= MAX_FRAME_PIXELS)
+        .ok_or_else(|| {
+            format!(
+                "implausible VNC framebuffer size {}x{} (max {MAX_FRAME_PIXELS} pixels)",
+                width, height
+            )
+        })
+}
+
 /// ServerInitialisation fields the capture depends on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerInit {
@@ -218,6 +241,14 @@ pub fn assemble_update<R: Read>(
     nrects: u16,
     deadline: Instant,
 ) -> Result<(), String> {
+    // Bound the frame once, before any per-rectangle allocation.
+    let frame_bytes = checked_frame_pixels(width, height)?
+        .checked_mul(4)
+        .ok_or("VNC rectangle size overflow")?;
+    // One scratch buffer reused across every Raw rectangle: it grows at
+    // most to `frame_bytes` and is not reallocated for smaller rects,
+    // instead of allocating `width*height*4` per rectangle (F-09).
+    let mut scratch: Vec<u8> = Vec::new();
     for _ in 0..nrects {
         if Instant::now() >= deadline {
             return Err("VNC frame deadline exceeded".to_string());
@@ -237,10 +268,6 @@ pub fn assemble_update<R: Read>(
                 // peer claiming a huge rect must get this clean error,
                 // not a ~17 GiB allocation attempt. Same error shape
                 // as `apply_raw_rect` (kept as defense-in-depth).
-                let frame_bytes = (width as usize)
-                    .checked_mul(height as usize)
-                    .and_then(|n| n.checked_mul(4))
-                    .ok_or("VNC rectangle size overflow")?;
                 let x_end = (rect.x as usize).checked_add(rect.w as usize);
                 let y_end = (rect.y as usize).checked_add(rect.h as usize);
                 if nbytes > frame_bytes
@@ -252,11 +279,13 @@ pub fn assemble_update<R: Read>(
                         rect.x, rect.y, rect.w, rect.h, width, height
                     ));
                 }
-                let mut pixels = vec![0u8; nbytes];
+                if scratch.len() < nbytes {
+                    scratch.resize(nbytes, 0);
+                }
                 reader
-                    .read_exact(&mut pixels)
+                    .read_exact(&mut scratch[..nbytes])
                     .map_err(|e| format!("reading VNC Raw pixels: {e}"))?;
-                apply_raw_rect(fb, width, height, &rect, &pixels)?;
+                apply_raw_rect(fb, width, height, &rect, &scratch[..nbytes])?;
             }
             ENCODING_LAST_RECT => break,
             other => {
@@ -445,10 +474,7 @@ pub fn capture_frame(port: u16) -> Result<Frame, String> {
     read_exact(&mut stream, &mut name, "reading VNC server name")?;
     init_bytes.extend_from_slice(&name);
     let init = parse_server_initialisation(&init_bytes)?;
-    let npix = (init.width as usize)
-        .checked_mul(init.height as usize)
-        .filter(|n| *n <= 64_000_000)
-        .ok_or("implausible VNC framebuffer size")?;
+    let npix = checked_frame_pixels(init.width, init.height)?;
     let mut fb = vec![0u8; npix * 3];
 
     stream
@@ -542,6 +568,57 @@ mod tests {
         assert_eq!(init.name, "QEMU");
         assert!(parse_server_initialisation(&bytes[..10]).is_err());
         assert!(parse_server_initialisation(&bytes[..26]).is_err());
+    }
+
+    #[test]
+    fn frame_pixel_cap_rejects_oversized_geometry() {
+        // Real guest scanouts fit well under the 8 Mi pixel cap.
+        for (w, h) in [(1024u16, 768u16), (1920, 1080), (3840, 2160)] {
+            assert!(checked_frame_pixels(w, h).is_ok(), "{w}x{h}");
+        }
+        // A server-declared giant frame is rejected before allocation.
+        assert!(checked_frame_pixels(10_000, 10_000).is_err());
+        assert!(checked_frame_pixels(u16::MAX, u16::MAX).is_err());
+        // assemble_update applies the same cap directly, not just via
+        // capture_frame: an oversized geometry fails before reading data.
+        let mut stream = Cursor::new(Vec::new());
+        let mut fb = Vec::new();
+        let err = assemble_update(
+            &mut stream,
+            &mut fb,
+            10_000,
+            10_000,
+            1,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("implausible VNC framebuffer size"),
+            "err: {err}"
+        );
+    }
+
+    #[test]
+    fn multiple_raw_rects_reuse_scratch_buffer() {
+        // Two 1x1 rects in a 2x1 frame: the second reuses the scratch
+        // allocation from the first and both land in the right place.
+        let mut stream = Cursor::new(vec![
+            0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, // rect (0,0) 1x1 Raw
+            10, 20, 30, 255, // [B,G,R,X]
+            0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, // rect (1,0) 1x1 Raw
+            40, 50, 60, 255, // [B,G,R,X]
+        ]);
+        let mut fb = vec![0u8; 2 * 3];
+        assemble_update(
+            &mut stream,
+            &mut fb,
+            2,
+            1,
+            2,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(fb, vec![30, 20, 10, 60, 50, 40]);
     }
 
     #[test]
