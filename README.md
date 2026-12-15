@@ -46,7 +46,8 @@ uses Tier 1/2/3 for its stages — see docs/experiments/vincios.md).
 
 Audio works and the mouse-to-touch bridge accepts real taps, but neither moves
 the gauge. The gauge and score move only on a scored, matched animation-only
-window, which was not completed. Full per-run evidence:
+window that has not yet produced a qualifying gauge move (a 2026-12-14
+same-stack matched run was INCONCLUSIVE / HOLD). Full per-run evidence:
 [results](docs/results.md) and [experiments index](docs/experiments/README.md).
 
 ## Quick start

@@ -334,7 +334,8 @@ but undecided; see [README Packaging](docs/packaging.md).
     files, not internal snapshots). `save` copies the profile data
     disk (per-disk in-use probe; source hashed before AND after the
     copy; `qemu-img check`), `list` tabulates with sha256
-    re-verification (`--no-verify` skips), `restore` re-verifies
+    re-verification (record-only by default; `--verify` re-hashes — see
+    Changed below), `restore` re-verifies
     sha256, keeps a `.bak` of the current disk, copies back, and
     re-checks (interactive confirmation unless `--yes`). Verified
     live 2026-12-12: both existing checkpoints listed with sha256

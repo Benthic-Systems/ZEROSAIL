@@ -13,8 +13,6 @@
 - P7 (Houdini 13 into Bliss16) was never executed; it was corrected as
   SUPERSEDED/CLOSED on 2026-12-13. No Houdini 13 action was ever pending.
 
-date is given.
-
 ### E2: Translator build identity (X6)
 
 - **Question:** Is LD's Houdini build different and faster?
@@ -60,7 +58,6 @@ date is given.
   **CLOSED**. Corrected as of 2026-12-13 in `optimization.md`,
   `ld-tail/replication-candidate-plan.md` and `fps-scorecard.md`. **No Houdini 13
   action was ever pending; no translator files missing.**
-  .
 - **Conclusion:** ruled out / CLOSED; history only.
 
 ### Net reading (optimization.md )

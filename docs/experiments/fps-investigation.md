@@ -2,6 +2,12 @@
 
 Work paused 2026-12-13.
 
+**Addendum (2026-12-14):** a scored, adapted same-stack matched anim-only run
+and follow-up screenings were completed; records are in
+`target/swarm-research/ld-tail/`. The matched run was INCONCLUSIVE / HOLD (gauge
+and score unchanged); screenings were triage-only, and the A3 screen stopped
+incomplete at 2/4.
+
 ## Setup and methodology
 
 Note: the "Ours" column in the systems table is the Bliss 15 arm64 stack
@@ -19,9 +25,10 @@ just-in-time code the tail was attributed to.
 QEMU/WHPX and to replicate LDPlayer's advantage. Over-budget frames are
 CPU-bound on one Houdini-translated UnityMain thread; translator build/version,
 AES, fill rate, frame pacing, kernel/ASLR and graphics path were closed. A
-matched LD-vs-ours anim-only run was INCONCLUSIVE (protocol bars unmet; user
-declined more runs). Canonical anim p90 **60.2 ms** (n=724); the scored target
-(≤ 33.3 ms) is unmet.
+matched LD-vs-ours anim-only run was INCONCLUSIVE (protocol bars unmet). A
+scored, adapted same-stack matched anim-only run was completed 2026-12-14 and
+was INCONCLUSIVE / HOLD (gauge and score unchanged). Canonical anim p90
+**60.2 ms** (n=724); the scored target (≤ 33.3 ms) is unmet.
 
 ### Systems compared
 
@@ -166,7 +173,8 @@ Bench results, stall traces and single windows are not gauge movers.
   [comparators/ldplayer.md](comparators/ldplayer.md#e10-matched-anim-only-protocol).
 - **Conclusion:** > [!WARNING] **INCONCLUSIVE / gauge held.** Only 2 counted
   reps/arm (≥5 needed) and 44–138 frames/window (<300) were delivered. Spread
-  exceeded the shift. User declined further runs.
+  exceeded the shift. A scored, adapted same-stack matched run was completed
+  2026-12-14 (target/ artifacts): INCONCLUSIVE / HOLD, gauge and score unchanged.
 
 ## Limitations and caveats
 
@@ -181,7 +189,9 @@ Bench results, stall traces and single windows are not gauge movers.
   No gauge move regardless of the ~9× absolute gap.
 - **Instrument semantics:** H14TRANSLATE cannot answer the L1 question;
   translator-JIT is an inference, not a certified attribution.
-- **No more user participation:** scored protocol is frozen.
+- **Later activity (2026-12-14):** an adapted same-stack matched run
+  (INCONCLUSIVE / HOLD) and triage-only screenings are recorded in target/
+  artifacts; gauge and score unchanged.
 
 **Conclusion (experiments.md §5):** Stable 30 FPS and the unlock were not
 achieved. The effort localized the tail to single-thread Houdini-translated

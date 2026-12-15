@@ -4,18 +4,22 @@
 
 - LDPlayer is the performance comparator: VirtualBox 6.1.50 + fastpipe host GL,
   A14/SDK34, 6 vCPU / 6144 MB, 144 Hz, VSync off. Ours is Bliss 15 arm64/WHPX
-  (experiments.md line 33).
+  (experiments.md line 33). LD runs Android 14/SDK34 while ours is Bliss 15
+  (Android 12); the OS-version mismatch is a documented confound, not an
+  isolated variable.
 - E9 directional tail: 5,755 frames, p90 7.89 ms, p99 35.02 ms, 0.2% >50 ms,
   against ours ~78 ms pooled; UNMATCHED-SCENE and the 144 Hz cadence floor is
   not production time.
 - E10 matched anim-only attempt: ours 8 animations, 77.82 ms (CI 55.06–96.35),
   LD 18 animations, 8.41 ms (CI 7.81–11.46); 0/8 vs 17/18 under 33.3 ms.
 - INCONCLUSIVE / gauge held: only 2 counted reps/arm (≥5 needed), 44–138
-  frames/window (<300), spread exceeded the shift. User declined further runs.
+  frames/window (<300), spread exceeded the shift. A 2026-12-14 same-stack
+  matched run is in target/ artifacts (INCONCLUSIVE / HOLD; gauge held).
 
 Entries are in experiments.md catalogue order; neither E9 nor E10 carries a date
 in the source, so the order is not a verified chronology. Work was paused
-2026-12-13 with the scored protocol frozen.
+2026-12-13. A 2026-12-14 same-stack matched run (target/ artifacts) was
+INCONCLUSIVE / HOLD; gauge held.
 
 ### Setup and instruments (experiments.md §1)
 
@@ -71,8 +75,8 @@ in the source, so the order is not a verified chronology. Work was paused
   (ours 110%, LD 209–325%) exceeded the shift.
   > [!WARNING]
   > **INCONCLUSIVE / gauge held.** Only 2 counted reps/arm (≥5 needed) and 44–138
-  > frames/window (<300) were delivered. Spread exceeded the shift. User declined
-  > further runs.
+  > frames/window (<300) were delivered. Spread exceeded the shift. 2026-12-14
+  > same-stack matched run: INCONCLUSIVE / HOLD (target/ artifacts; gauge held).
 - **Conclusion:** **INCONCLUSIVE / gauge held**; ~9× absolute gap does not qualify
   as a gauge move (see limitations below).
 
@@ -91,5 +95,6 @@ in the source, so the order is not a verified chronology. Work was paused
     No gauge move regardless of the ~9× absolute gap.
   - **Instrument semantics:** H14TRANSLATE cannot answer the L1 question;
     translator-JIT is an inference, not a certified attribution.
-  - **No more user participation:** scored protocol is frozen.
+  - **Later activity (2026-12-14):** an adapted same-stack matched run
+    (INCONCLUSIVE / HOLD) is in target/ artifacts; gauge held.
 - **Conclusion:** ruled out as gauge evidence; inconclusive as an A/B.
