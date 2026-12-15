@@ -56,6 +56,7 @@ EXTERNAL_RES_RE = re.compile(
     r'|@import\b[^;]*https?://'
     r'|<a\b[^>]*\bhref\s*=\s*["\']https?://',
     re.I)
+PROJECT_REPO_URL = "https://github.com/Benthic-Systems/ZEROSAIL"
 META_TAG_RE = re.compile(
     r'<(?:meta|link)\b[^>]*\b(?:property|name|rel)\s*=\s*["\']'
     r'(?:canonical|og:url|og:image:width|og:image:height|og:image|twitter:card|twitter:image)'
@@ -159,11 +160,18 @@ def external_findings(text):
     findings = []
     for match in EXTERNAL_RES_RE.finditer(text):
         tag = match.group(0)
-        if re.search(r'rel\s*=\s*["\']canonical["\']', tag, re.I):
+        end = text.find(">", match.start())
+        full_tag = text[match.start():end + 1] if end != -1 else tag
+        if re.search(r'rel\s*=\s*["\']canonical["\']', full_tag, re.I):
             continue
-        if re.search(r'property\s*=\s*["\']og:url["\']', tag, re.I):
+        if re.search(r'property\s*=\s*["\']og:url["\']', full_tag, re.I):
             continue
-        findings.append(tag[:140])
+        # One external anchor is intentional: the project's own GitHub repo.
+        if re.match(r"<a\b", full_tag, re.I):
+            href = re.search(r'\bhref\s*=\s*["\']([^"\']+)["\']', full_tag, re.I)
+            if href and href.group(1).rstrip("/") == PROJECT_REPO_URL:
+                continue
+        findings.append(full_tag[:140])
     return findings
 
 

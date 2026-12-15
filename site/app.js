@@ -1,9 +1,9 @@
 /* ZEROSAIL: Dive Schedule / Countdown widget
  *
  * Reads a "dive-schedule/v1" document over HTTP (schedule.json by default,
- * polled every 5 s so edits to the schedule appear live) and falls back to the
- * embedded <script id="schedule-data"> JSON when opened via file:// or if the
- * fetch fails.
+ * polled every 5 s while a dive is active and every 30 s when nothing is
+ * scheduled) and falls back to the embedded <script id="schedule-data"> JSON
+ * when opened via file:// or if the fetch fails.
  *
  * Feed can be overridden with ?feed=<url> or data-feed="..." on #countdown,
  * but only same-origin relative ./... paths are accepted.
@@ -30,7 +30,8 @@
   'use strict';
 
   var DEFAULT_FEED = './schedule.json';
-  var POLL_MS = 5000;   // feed refresh
+  var POLL_MS = 5000;   // feed refresh while a dive is active
+  var POLL_IDLE_MS = 30000; // slower refresh when the dock is quiet
   var TICK_MS = 1000;   // local clock redraw
   var FETCH_TIMEOUT_MS = 4000; // abort a stalled poll before the next one starts
   var MAX_POLL_SECONDS = 3600;
@@ -72,6 +73,110 @@
       pad(hours) + ':' + pad(mins) + ':' + pad(secs);
   }
 
+  /* Friendly compact form of a time budget, e.g. 5400 -> "1 h 30 min". */
+  function formatDuration(seconds) {
+    var n = num(seconds);
+    if (n === null || n < 0) return null;
+    var total = Math.floor(n);
+    var days = Math.floor(total / 86400); total -= days * 86400;
+    var hours = Math.floor(total / 3600); total -= hours * 3600;
+    var mins = Math.floor(total / 60);
+    var secs = total % 60;
+    var parts = [];
+    if (days) parts.push(days + ' d');
+    if (hours) parts.push(hours + ' h');
+    if (mins) parts.push(mins + ' min');
+    if (secs) parts.push(secs + ' s');
+    return parts.length ? parts.join(' ') : '0 s';
+  }
+
+  /* Honest time display for one Part 2 stage. A live clock is shown only for
+   * an active stage that carries a real target; every other state shows its
+   * budget. Conditional stages are described in the shared stage rail note. */
+  function stageTimeParts(e, state, nowMs) {
+    var active = state === 'COUNTING' || state === 'DIVING';
+    var hasTarget = !!e && e._targetMs !== null && e._targetMs !== undefined;
+    if (active && hasTarget) {
+      var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+      var label = state === 'COUNTING' ? 'starts in' : 'time box left';
+      var value = formatClock(e._targetMs - now);
+      return { live: true, state: state, label: label, value: value, text: label + ' ' + value };
+    }
+    var budget = formatDuration(e && e.durationSeconds);
+    var budgetValue = budget === null ? 'no time box' : budget;
+    return {
+      live: false, state: state, label: 'Budget',
+      value: budgetValue, text: 'Budget ' + budgetValue
+    };
+  }
+
+  function stageTimeHtml(e, state, nowMs) {
+    var p = stageTimeParts(e, state, nowMs);
+    var cls = 'stage-time' + (p.live ? ' stage-countdown is-' + p.state.toLowerCase() : '');
+    var value = p.live
+      ? '<span class="stage-time-value stage-clock" data-stage-clock="' +
+        esc(e.id) + '">' + esc(p.value) + '</span>'
+      : '<span class="stage-time-value">' + esc(p.value) + '</span>';
+    return '<span class="' + cls + '" data-stage-time>' +
+      '<span class="stage-time-label">' + esc(p.label) + '</span> ' + value + '</span>';
+  }
+
+  /* Part order for the public dive log: Part 1, then Part 1.5, then Part 2,
+   * then Part 2.5, with unknown tracks last. Sorting is stable within a part. */
+  function partRank(track) {
+    var t = String(track || '');
+    if (/Part\s*1\.5\b/i.test(t)) return 1;
+    if (/Part\s*1\b/i.test(t)) return 0;
+    if (/Part\s*2\.5\b/i.test(t)) return 3;
+    if (/Part\s*2\b/i.test(t)) return 2;
+    return 4;
+  }
+
+  function sortDiveLog(events) {
+    return events
+      .filter(function (e) { return e.state === 'SURFACED'; })
+      .map(function (e, i) { return { e: e, i: i, rank: partRank(e.track) }; })
+      .sort(function (a, b) { return a.rank - b.rank || a.i - b.i; })
+      .map(function (x) { return x.e; });
+  }
+
+  /* Text for the large hero clock. An active dive with no timer is never shown
+   * as STANDBY: it reads DIVING (or COUNTING) until a target exists. */
+  function heroClockText(quiet, hero, remainingMs) {
+    if (quiet) return 'DOCK QUIET';
+    if (!hero) return 'T\u2212--:--:--';
+    if (hero.state === 'STALE') return 'STALE';
+    if (hero.state === 'SURFACED') return 'SURFACED';
+    if (hero._targetMs === null || hero._targetMs === undefined) {
+      if (hero.state === 'DIVING') return 'DIVING';
+      if (hero.state === 'COUNTING') return 'COUNTING';
+      return 'STANDBY';
+    }
+    return formatClock(remainingMs);
+  }
+
+  /* Current Part 2 stage for the headline strip: active stage first, then the
+   * latest surfaced one, then the first queued stage. */
+  function currentStageText(events) {
+    var p2 = (events || []).filter(function (e) {
+      return String(e.id || '').indexOf('p2-') === 0;
+    });
+    if (!p2.length) return 'Part 2, Stage 1';
+    var diving = p2.filter(function (e) { return e.state === 'DIVING'; });
+    var counting = p2.filter(function (e) { return e.state === 'COUNTING'; });
+    var surfaced = p2.filter(function (e) { return e.state === 'SURFACED'; });
+    var pick = diving[0] || counting[0] || surfaced[surfaced.length - 1] || p2[0];
+    var m = /^Stage\s+(\d+)/i.exec(pick.label || '');
+    return 'Part 2, Stage ' + (m ? m[1] : '1');
+  }
+
+  /* Delay before the next schedule poll. An explicit ?poll= value wins; a quiet
+   * dock backs off, while an active dive or live target keeps the fast rate. */
+  function nextPollDelay(events, config) {
+    if (config && config.pollOverride) return config.pollMs;
+    return dockQuiet(events || []) ? POLL_IDLE_MS : POLL_MS;
+  }
+
   var STATE_ALIASES = {
     'QUEUED': 'QUEUED', 'PENDING': 'QUEUED', 'PREPARED': 'QUEUED',
     'PARKED': 'QUEUED', 'GROUNDED': 'QUEUED', 'STRIKER': 'QUEUED',
@@ -101,6 +206,7 @@
       stale: stale,
       date: String(raw.date || raw.period || ''),
       outcome: String(raw.outcome || raw.verdict || ''),
+      summary: String(raw.summary || ''),
       note: String(raw.note || raw.why || '')
     };
   }
@@ -204,13 +310,13 @@
       { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', durationSeconds: 2700, state: 'QUEUED', note: 'Install FGO, open it, and get into a battle so frame times can be measured.' },
       { id: 'p2-frame-gate', label: 'Stage 4: measure battle frame times', track: 'Part 2: Digitalis', durationSeconds: 7200, state: 'QUEUED', note: 'Measure battle animation frames against the baseline and the goal.' },
       { id: 'p25-reserved', label: 'Part 2.5: reserved (TBA)', track: 'Part 2.5', state: 'QUEUED', note: 'Reserved follow-on phase. No target set.' },
-      { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14 to 2026-12-15', outcome: 'STOP at smp6, 6 CPUs kept', note: 'Canonical numbers unchanged.' },
-      { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-14', outcome: 'GATE FAIL / NO-CLAIM', note: 'No gain. Track closed.' },
-      { id: 'zs-smp6-abba', label: 'Part 1 core-count screen (4 vs 6 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6', note: 'Screening promoted smp6 as the daily default.' },
-      { id: 'zs-smp6-matched', label: 'Part 1 matched frame-time screen (6 vs 4 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'INCONCLUSIVE / HOLD', note: 'Matched window was inconclusive. Canonical numbers held.' },
-      { id: 'serein-win-whpx-screen', label: 'Serein native-Windows screening', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-13', outcome: 'SCREENING FAIL, rendering blocker', note: 'Rendering blocker stopped the screen before any frame-time window.' },
-      { id: 'serein-base-scout', label: 'Serein Android 11 baseline scout', track: 'Part 1.5: Serein', state: 'SURFACED', outcome: 'SCOUT ONLY, below repetition floors', note: 'One animation, below the repetition floors.' },
-      { id: 'zs-baseline-scorecard', label: 'Part 1 baseline measurement', track: 'Part 1: ZEROSAIL', state: 'SURFACED', outcome: 'BASELINE RECORDED', note: 'Baseline recorded for later screens.' }
+      { id: 'a3-smp8-smp6', label: 'Part 1 A3: core-count screening', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14 to 2026-12-15', outcome: 'STOP at smp6, 6 CPUs kept', summary: '8 vs 6 CPUs: 6 stayed', note: 'Canonical numbers unchanged.' },
+      { id: 'serein-a11-ab', label: 'Serein Android 11 comparison', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-14', outcome: 'GATE FAIL / NO-CLAIM', summary: 'Gate fail, p90 about 50 ms', note: 'No gain. Track closed.' },
+      { id: 'zs-smp6-abba', label: 'Part 1 core-count screen (4 vs 6 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6', summary: '4 vs 6 CPUs: 6 promoted', note: 'Screening promoted smp6 as the daily default.' },
+      { id: 'zs-smp6-matched', label: 'Part 1 matched frame-time screen (6 vs 4 CPUs)', track: 'Part 1: ZEROSAIL', state: 'SURFACED', date: '2026-12-14', outcome: 'INCONCLUSIVE / HOLD', summary: '6 vs 4 CPUs: held for more data', note: 'Matched window was inconclusive. Canonical numbers held.' },
+      { id: 'serein-win-whpx-screen', label: 'Serein native-Windows screening', track: 'Part 1.5: Serein', state: 'SURFACED', date: '2026-12-13', outcome: 'SCREENING FAIL, rendering blocker', summary: 'Rendering blocker before battle', note: 'Rendering blocker stopped the screen before any frame-time window.' },
+      { id: 'serein-base-scout', label: 'Serein Android 11 baseline scout', track: 'Part 1.5: Serein', state: 'SURFACED', outcome: 'SCOUT ONLY, below repetition floors', summary: 'Tutorial battle only, below sample floor', note: 'One animation, below the repetition floors.' },
+      { id: 'zs-baseline-scorecard', label: 'Part 1 baseline measurement', track: 'Part 1: ZEROSAIL', state: 'SURFACED', outcome: 'BASELINE RECORDED', summary: 'Baseline: p90 60.2 ms, score 45/100', note: 'Baseline recorded for later screens.' }
     ];
     var announcement = 'Demo preview only. No live feed was fetched. The selected state is shown for layout review.';
     if (kind === 'counting') {
@@ -255,7 +361,8 @@
     var feed = feedParamOk || dataFeedOk || DEFAULT_FEED;
 
     var pollSec = parseInt(params.get('poll'), 10);
-    if (!isFinite(pollSec) || pollSec <= 0) pollSec = POLL_MS / 1000;
+    var pollOverride = isFinite(pollSec) && pollSec > 0;
+    if (!pollOverride) pollSec = POLL_MS / 1000;
     if (pollSec > MAX_POLL_SECONDS) pollSec = MAX_POLL_SECONDS;
 
     var demoRaw = String(params.get('demo') || '').toLowerCase();
@@ -264,6 +371,7 @@
     return {
       feed: feed,
       pollMs: pollSec * 1000,
+      pollOverride: pollOverride,
       synthetic: demoKind !== null,
       demoKind: demoKind,
       demo: demoKind !== null || demoRaw === '1' || window.location.protocol === 'file:'
@@ -409,14 +517,20 @@
   }
 
   function rowFor(e, idx) {
-    var tClass = 'flight-tminus';
-    if (e.state === 'STALE') tClass += ' tminus-stale';
-    if (e._targetMs === null || e._targetMs === undefined) tClass += ' tminus-idle';
+    var hasTarget = !(e._targetMs === null || e._targetMs === undefined);
+    var live = hasTarget && (e.state === 'COUNTING' || e.state === 'DIVING');
+    var time = '';
+    if (live) {
+      var tClass = 'flight-tminus';
+      if (e.state === 'STALE') tClass += ' tminus-stale';
+      time = '<span class="' + tClass + '" data-idx="' + idx + '"><span>' +
+        esc(remainingText(e)) + '</span></span>';
+    }
     return '<li class="flight-row" role="row">' +
-      '<span class="flight-label" role="cell" title="' + esc(e.label) + '">' + esc(e.label) + '</span>' +
-      '<span class="flight-track" role="cell" title="' + esc(e.track) + '">' + esc(e.track || 'none') + '</span>' +
-      '<span class="flight-state" role="cell"><span class="status-pill ' + pillClassFor(e.state) + '">' + esc(e.state) + '</span></span>' +
-      '<span class="' + tClass + '" role="cell" data-idx="' + idx + '"><span>' + esc(remainingText(e)) + '</span></span>' +
+      '<span class="flight-label" role="cell">' + esc(e.label) + '</span>' +
+      '<span class="flight-track" role="cell">' + esc(e.track || 'none') + '</span>' +
+      '<span class="flight-state" role="cell"><span class="status-pill ' + pillClassFor(e.state) + '">' +
+      esc(e.state) + '</span>' + time + '</span>' +
       '</li>';
   }
 
@@ -435,7 +549,8 @@
       }
       var slot = node.querySelector('.stage-state');
       if (slot) {
-        slot.innerHTML = '<span class="status-pill ' + pill + '">' + esc(state) + '</span>';
+        slot.innerHTML = '<span class="status-pill ' + pill + '">' + esc(state) + '</span>' +
+          stageTimeHtml(ev, state);
       }
     }
   }
@@ -443,6 +558,9 @@
   /* Pure markup helper for one surfaced dive. Kept separate from the DOM
    * renderer so node tests can check the richer dive-log fields directly. */
   function diveLogItemHtml(e) {
+    var summary = e.summary
+      ? '<p class="dive-log-summary">' + esc(e.summary) + '</p>'
+      : '';
     var meta = '';
     if (e.date || e.outcome) {
       meta = '<p class="dive-log-meta">' +
@@ -455,6 +573,7 @@
         '<span class="dive-log-track">' + esc(e.track || 'none') + '</span>' +
         '<span class="status-pill st-landed">SURFACED</span>' +
       '</div>' +
+      summary +
       '<p class="dive-log-label">' + esc(e.label) + '</p>' +
       meta +
       '<p class="dive-log-note">' + esc(e.note || '') + '</p>' +
@@ -464,7 +583,7 @@
   function renderDiveLog() {
     var container = document.getElementById('dive-log-list');
     if (!container) return;
-    var surfaced = current.events.filter(function (e) { return e.state === 'SURFACED'; });
+    var surfaced = sortDiveLog(current.events);
     if (!surfaced.length) {
       container.innerHTML = '<li class="dive-log-item"><p class="dive-log-note">No dives have surfaced yet.</p></li>';
       return;
@@ -507,39 +626,59 @@
     if (mode === 'demo') return 'demo preview only, no feed was fetched, gauge values are unchanged';
     if (mode === 'demo-embedded') return 'schedule feed unavailable - using embedded fallback';
     if (mode === 'error') return 'schedule feed unavailable, retrying automatically';
-    return 'schedule feed - checked every ' + (cfg.pollMs / 1000) +
-      ' s while this tab is visible; hosted copies may lag';
+    if (cfg.pollOverride) {
+      return 'schedule feed - checked every ' + (cfg.pollMs / 1000) +
+        ' s while this tab is visible; hosted copies may lag';
+    }
+    return 'schedule feed - checked every ' + (POLL_MS / 1000) +
+      ' s while a dive is active and every ' + (POLL_IDLE_MS / 1000) +
+      ' s when idle; paused when this tab is hidden; hosted copies may lag';
   }
 
   function renderFeed() {
     if (!current) return;
 
-    if (el.mode) { el.mode.textContent = modeText(); el.mode.setAttribute('data-mode', mode); }
-    if (el.endpoint) el.endpoint.textContent = (mode === 'demo') ? 'demo mode (no feed fetched)' : cfg.feed;
-    if (el.hint) el.hint.textContent = hintText();
+    if (el.mode) {
+      var modeLabel = modeText();
+      if (el.mode.textContent !== modeLabel) el.mode.textContent = modeLabel;
+      if (el.mode.getAttribute('data-mode') !== mode) el.mode.setAttribute('data-mode', mode);
+    }
+    if (el.endpoint) {
+      var endpoint = (mode === 'demo') ? 'demo mode (no feed fetched)' : cfg.feed;
+      if (el.endpoint.textContent !== endpoint) el.endpoint.textContent = endpoint;
+    }
+    if (el.hint) {
+      var hint = hintText();
+      if (el.hint.textContent !== hint) el.hint.textContent = hint;
+    }
     renderUpdated();
 
     var quiet = dockQuiet(current.events);
     var hero = pickHero(current.events);
-    if (el.mastheadState) el.mastheadState.textContent = mastheadLabel(quiet, hero.state);
+    if (el.mastheadState) setNodeText(el.mastheadState, mastheadLabel(quiet, hero.state));
     if (el.kicker) {
-      el.kicker.textContent = quiet ? 'DOCK QUIET'
-        : hero.state === 'DIVING' ? 'DIVE IN PROGRESS' : 'NEXT DIVE';
+      setNodeText(el.kicker, quiet ? 'DOCK QUIET'
+        : hero.state === 'DIVING' ? 'DIVE IN PROGRESS' : 'NEXT DIVE');
     }
-    if (el.label) el.label.textContent = hero.label;
-    if (el.track) el.track.textContent = hero.track || 'none';
-    if (el.state) { el.state.textContent = hero.state; el.state.className = stateClass(hero.state); }
-    if (el.note) el.note.textContent = hero.note || 'No note supplied.';
+    if (el.label) setNodeText(el.label, hero.label);
+    if (el.track) setNodeText(el.track, hero.track || 'none');
+    if (el.state) {
+      setNodeText(el.state, hero.state);
+      var nextClass = stateClass(hero.state);
+      if (el.state.className !== nextClass) el.state.className = nextClass;
+    }
+    if (el.note) setNodeText(el.note, hero.note || 'No note supplied.');
 
     if (el.list) el.list.innerHTML = current.events.map(rowFor).join('');
 
     var ticker = current.announcement || (quiet
       ? 'Dock quiet. No dive scheduled. Countdown climbs to the dive number.'
       : 'Standing by for dive telemetry.');
-    if (el.ticker) el.ticker.textContent = ticker;
+    if (el.ticker) setNodeText(el.ticker, ticker);
 
     updateStageRail();
     renderDiveLog();
+    syncHeadline();
     announceState();
     tickClocks(); // populate clock and row countdowns once after a full render
   }
@@ -574,11 +713,10 @@
     var quiet = dockQuiet(current.events);
     var hero = pickHero(current.events);
     if (el.clock) {
-      if (quiet) el.clock.textContent = 'DOCK QUIET';
-      else if (hero.state === 'STALE') el.clock.textContent = 'STALE';
-      else if (hero.state === 'SURFACED') el.clock.textContent = 'SURFACED';
-      else if (hero._targetMs === null || hero._targetMs === undefined) el.clock.textContent = 'STANDBY';
-      else el.clock.textContent = formatClock(hero._targetMs - Date.now());
+      var remaining = (hero && hero._targetMs !== null && hero._targetMs !== undefined)
+        ? hero._targetMs - Date.now() : null;
+      var clockText = heroClockText(quiet, hero, remaining);
+      if (el.clock.textContent !== clockText) el.clock.textContent = clockText;
     }
     if (el.list) {
       var rows = el.list.querySelectorAll('.flight-tminus[data-idx]');
@@ -591,6 +729,16 @@
           var txt = remainingText(e);
           if (inner.textContent !== txt) inner.textContent = txt;
         }
+      }
+    }
+    if (el.stageList) {
+      var stageClocks = el.stageList.querySelectorAll('[data-stage-clock]');
+      for (var j = 0; j < stageClocks.length; j++) {
+        var cnode = stageClocks[j];
+        var cev = findEvent(cnode.getAttribute('data-stage-clock'));
+        if (!cev) continue;
+        var ctxt = formatClock(remainingOf(cev));
+        if (cnode.textContent !== ctxt) cnode.textContent = ctxt;
       }
     }
     renderUpdated();
@@ -625,13 +773,31 @@
       }
       var t = num(p90.targetMs);
       if (t !== null) {
-        setText('g-target-val', '≤' + t + ' ms');
+        setText('g-target-val', '\u2264 ' + t + ' ms');
         var tb = document.getElementById('g-target-bar');
         if (tb) tb.style.width = Math.max(0, Math.min(100, t / 70 * 100)) + '%';
       }
     }
+    syncHeadline();
   }
-  function setText(id, value) { var n = document.getElementById(id); if (n) n.textContent = value; }
+  function setText(id, value) {
+    var n = document.getElementById(id);
+    if (n && n.textContent !== String(value)) n.textContent = String(value);
+  }
+  function setNodeText(node, value) {
+    var text = String(value == null ? '' : value);
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+  /* The headline strip reads the same gauge nodes that updateGauges writes, so
+   * baseline and target cannot drift from the gauges. The current stage comes
+   * from the same schedule used by the stage rail. */
+  function syncHeadline() {
+    var base = document.getElementById('g-p90-val');
+    var target = document.getElementById('g-target-val');
+    setText('hero-baseline', base ? base.textContent : '60.2 ms');
+    setText('hero-target', target ? target.textContent : '\u2264 33.3 ms');
+    if (current) setText('hero-current', currentStageText(current.events));
+  }
 
   /* ------------------------------------------------------------------ */
   /* Copy path buttons (delegated)                                       */
@@ -686,14 +852,26 @@
   /* Timer control                                                       */
   /* ------------------------------------------------------------------ */
   function stopTimers() {
-    if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
     if (tickTimer !== null) { clearInterval(tickTimer); tickTimer = null; }
+  }
+
+  function scheduleNextPoll() {
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+    if (document.hidden) return;
+    var delay = nextPollDelay(current ? current.events : [], cfg);
+    pollTimer = setTimeout(function () {
+      pollTimer = null;
+      load().catch(function () {}).then(function () {
+        if (!document.hidden) scheduleNextPoll();
+      });
+    }, delay);
   }
 
   function startTimers() {
     stopTimers(); // guard against duplicate timers on every visibility change
     if (document.hidden) return;
-    pollTimer = setInterval(function () { load().catch(function () {}); }, cfg.pollMs);
+    scheduleNextPoll();
     tickTimer = setInterval(function () { try { tickClocks(); } catch (e) {} }, TICK_MS);
   }
 
@@ -711,6 +889,7 @@
       endpoint: document.getElementById('feed-endpoint'),
       hint: document.getElementById('feed-hint'),
       list: document.getElementById('flight-list'),
+      stageList: document.getElementById('stage-list'),
       ticker: document.getElementById('ticker'),
       srAnnounce: document.getElementById('sr-announce'),
       mastheadState: document.getElementById('masthead-state')
@@ -736,6 +915,9 @@
       esc: esc,
       num: num,
       formatClock: formatClock,
+      formatDuration: formatDuration,
+      stageTimeParts: stageTimeParts,
+      stageTimeHtml: stageTimeHtml,
       normState: normState,
       normalizeEvent: normalizeEvent,
       fromCanonical: fromCanonical,
@@ -746,7 +928,13 @@
       safeFeed: safeFeed,
       pillClassFor: pillClassFor,
       stateClass: stateClass,
+      partRank: partRank,
+      sortDiveLog: sortDiveLog,
       diveLogItemHtml: diveLogItemHtml,
+      rowFor: rowFor,
+      heroClockText: heroClockText,
+      currentStageText: currentStageText,
+      nextPollDelay: nextPollDelay,
       buildSyntheticDoc: buildSyntheticDoc
     };
   }

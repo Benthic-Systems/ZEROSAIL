@@ -4,24 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>ZEROSAIL, FGO on PC clearly explained</title>
-  <meta name="description" content="ZEROSAIL aims to run FGO on PC: JP first today, with all servers as the goal, in a small Android virtual machine. See the Parts, the frame-time goals, and the dive schedule.">
+  <title>ZEROSAIL, FGO on PC</title>
+  <meta name="description" content="ZEROSAIL aims to run FGO on PC in a small Android virtual machine, starting with the JP server and with all servers as the goal. See the Parts, the frame-time goals, and the dive schedule.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23091C20'/%3E%3Cpath d='M14 18h36v7L25 46h25v7H14v-7L39 25H14z' fill='%235EC5D6'/%3E%3C/svg%3E">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
   <meta name="theme-color" content="#101216">
   <meta name="robots" content="index,follow">
   <meta property="og:title" content="ZEROSAIL, FGO on PC">
-  <meta property="og:description" content="FGO on PC starting with JP first, with all servers as the goal, in a small Android virtual machine. Follow the Parts, the goals, and the dive schedule.">
+  <meta property="og:description" content="FGO on PC starting with the JP server, with all servers as the goal, in a small Android virtual machine. Follow the Parts, the goals, and the dive schedule.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Benthic Systems">
   <meta property="og:image" content="./assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="ZEROSAIL: FGO on PC, JP first, all servers as the goal.">
+  <meta property="og:image:alt" content="ZEROSAIL: FGO on PC, starting with the JP server, all servers as the goal.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ZEROSAIL, FGO on PC">
-  <meta name="twitter:description" content="FGO on PC starting with JP first, with all servers as the goal, in a small Android virtual machine. Follow the Parts, the goals, and the dive schedule.">
+  <meta name="twitter:description" content="FGO on PC starting with the JP server, with all servers as the goal, in a small Android virtual machine. Follow the Parts, the goals, and the dive schedule.">
   <meta name="twitter:image" content="./assets/og-card.png">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -35,7 +35,7 @@
         <div class="brand-text">
           <p class="kicker">PROJECT OVERVIEW <span class="sep">//</span> DIVE CONTROL</p>
           <h1>ZEROSAIL</h1>
-          <p class="subtitle">FGO (Fate/Grand Order) on PC: starting with JP first because it gets updates first, with all servers as the goal. Runs in a small Android virtual machine, not a bulky commercial emulator.</p>
+          <p class="subtitle">Run Fate/Grand Order on PC in a small Android virtual machine, starting with the JP server.</p>
         </div>
       </div>
       <div class="masthead-meta">
@@ -44,22 +44,33 @@
         <span class="tag tag-quiet" id="masthead-state">DOCK QUIET</span>
       </div>
     </div>
+    <div class="wrap site-nav-wrap">
+      <nav class="site-nav" aria-label="Page sections">
+        <a href="#tracks">Parts</a>
+        <a href="#gauges">Gauges</a>
+        <a href="#countdown">Schedule</a>
+        <a href="#help">Help</a>
+        <a class="site-nav-github" href="https://github.com/Benthic-Systems/ZEROSAIL">GitHub</a>
+      </nav>
+    </div>
   </header>
 
   <main id="main" class="wrap">
+    <p class="hero-status" id="hero-status" aria-label="Current status summary">
+      <span>Baseline <strong id="hero-baseline">60.2 ms</strong></span>
+      <span class="hero-status-arrow" aria-hidden="true">&rarr;</span>
+      <span>goal <strong id="hero-target">&le; 33.3 ms</strong></span>
+      <span class="hero-status-sep" aria-hidden="true">&middot;</span>
+      <span>Current: <strong id="hero-current">Part 2, Stage 1</strong></span>
+    </p>
+
     <!-- Mission brief -->
     <section class="brief" aria-labelledby="brief-title">
       <h2 id="brief-title" class="sr-only">Mission brief</h2>
       <p class="lead">
-        <strong>Our goal:</strong> run FGO smoothly on a PC. We start with JP first because it is
-        the updated server, with all servers as the goal. It needs working sound and controls, and
-        should run in a small Android virtual machine (QEMU with WHPX, Windows' built-in
-        virtualization) instead of a heavy commercial emulator.
-      </p>
-      <p class="lead-sub">
-        Success means a steady <strong>30 FPS (frames per second)</strong> in battle. We time every
-        battle animation frame from its start until it is ready to draw, then look at the
-        <strong>p90</strong>: the time that 9 out of 10 frames beat. That time must be
+        <strong>Success:</strong> a steady <strong>30 FPS (frames per second)</strong> in battle.
+        We time every battle animation frame from its start until it is ready to draw, then look
+        at the <strong>p90</strong>: the time that 9 out of 10 frames beat. That time must be
         <strong>&le; 33.3 ms</strong>. This is a target for our setup, not a change to the game.
         Each Part below is one step toward it.
       </p>
@@ -71,7 +82,7 @@
         <div>
           <h2 id="tracks-title">Main Quest</h2>
         </div>
-        <p class="section-note">The Parts follow FGO's story chapters. Each one tests a different approach.</p>
+        <p class="section-note">The Parts follow FGO's story chapters. Each one tests a different approach. We start with the JP server because it gets updates first, with all servers as the goal.</p>
       </div>
 
       <div class="track-grid">
@@ -85,13 +96,13 @@
           <p class="card-body">
             The setup we use every day: Bliss Android 12 with Houdini (a tool that runs apps built
             for another processor) inside our QEMU/WHPX virtual machine. This is the baseline we
-            measure against. Performance research is paused at the user's request, not abandoned.
+            measure against. Performance research is paused for now, not abandoned.
           </p>
           <dl class="card-stats">
             <div><dt>Scorecard</dt><dd>45 / 100</dd></div>
             <div><dt>9-in-10 frame time</dt><dd>60.2 ms</dd></div>
           </dl>
-          <p class="card-next"><span>NEXT</span> Resume performance research as soon as the user gives the go-ahead.</p>
+          <p class="card-next"><span>NEXT</span> Resume performance research when work restarts.</p>
         </article>
 
         <article class="track-card is-closed">
@@ -102,17 +113,18 @@
           <h3>Serein</h3>
           <p class="codename">Epic of Remnant</p>
           <p class="card-body">
-            An Android 11 build from the Serein/Digitalis fork (Digitalis's heavy optimizer ported
-            into Serein), compared with a known-good Serein build in a matched A/B test, separate
-            from the 60.2 ms ZEROSAIL baseline. It did not reach the goal: battle-animation p90 was
-            about 50 ms, above the 33.3 ms target, so we mark it a gate fail and make no
-            performance claim. The earlier DC ZVA correctness issue was fixed in source. This is
-            separate from the Digitalis translator used in Part 2.
+            An Android 11 build from the Serein/Digitalis fork, tested against a known-good Serein
+            build in a matched A/B test. It did not reach the goal, so the track is closed with no
+            performance claim.
           </p>
           <dl class="card-stats">
             <div><dt>Verdict</dt><dd>GATE FAIL</dd></div>
             <div><dt>Claim</dt><dd>NO-CLAIM</dd></div>
           </dl>
+          <details class="card-details">
+            <summary>More details</summary>
+            <p>The A/B test measured battle-animation p90 at about 50 ms, above the 33.3 ms target, so it was a gate fail with no performance claim. An earlier correctness issue was fixed in source, but the final fixed source did not run a new A/B, so the stable-30 gate stays unmet. This is separate from the Digitalis translator used in Part 2.</p>
+          </details>
           <p class="card-credit">Credit: <strong>niizam</strong> (<code>github.com/niizam/serein</code>, GPL-3.0)</p>
           <p class="card-next"><span>STATUS</span> Closed. Supporting research only, not part of the current plan.</p>
         </article>
@@ -162,7 +174,7 @@
         <div class="stage-rail-head">
           <p class="eyebrow">PART 2 // DIGITALIS</p>
           <h3 id="p2-stage-title">Part 2 preparation stages</h3>
-          <p class="stage-rail-note">These follow the live dive schedule. A stage is only complete after its dive has surfaced.</p>
+          <p class="stage-rail-note">Time shown is a budget, not a start time. Stages 2 to 4 are conditional. Each starts only if the stage before it passes. A stage is only complete after its dive has surfaced.</p>
         </div>
         <ol class="stage-list" id="stage-list">
           <li class="stage-item" data-stage-id="p2-a37-image-audit" data-state="QUEUED">
@@ -171,7 +183,7 @@
               <p class="stage-label">Stage 1: try Android 17 with FGO</p>
               <p class="stage-note">Create a clean, separate Android 17 (API level 37) test device (AVD) and check that FGO runs before changing anything.</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span></span>
+            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">1 h 30 min</span></span></span>
           </li>
           <li class="stage-item" data-stage-id="p2-digitalis-overlay" data-state="QUEUED">
             <span class="stage-num" aria-hidden="true">02</span>
@@ -179,7 +191,7 @@
               <p class="stage-label">Stage 2: switch on Digitalis</p>
               <p class="stage-note">Turn on the open-source Digitalis translator (runs apps built for a different processor) and confirm it is active.</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span></span>
+            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
           <li class="stage-item" data-stage-id="p2-fgo-dive" data-state="QUEUED">
             <span class="stage-num" aria-hidden="true">03</span>
@@ -187,7 +199,7 @@
               <p class="stage-label">Stage 3: install FGO, reach battle</p>
               <p class="stage-note">Install FGO, open it, and get into a battle so frame times can be measured.</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span></span>
+            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">45 min</span></span></span>
           </li>
           <li class="stage-item" data-stage-id="p2-frame-gate" data-state="QUEUED">
             <span class="stage-num" aria-hidden="true">04</span>
@@ -195,7 +207,7 @@
               <p class="stage-label">Stage 4: measure battle frame times</p>
               <p class="stage-note">Measure battle animation frames against the 60.2 ms baseline and the ≤ 33.3 ms goal (9 out of 10 frames).</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span></span>
+            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
         </ol>
       </div>
@@ -218,7 +230,7 @@
             <div class="bar-fill" id="g-confidence-bar" style="width:12%"></div>
             <div class="bar-range" style="left:6%;width:19%" aria-hidden="true"></div>
           </div>
-          <p class="gauge-foot">Our estimate is <span id="g-confidence-range">6–25%</span>. The matching test was inconclusive, so we are holding that range.</p>
+          <p class="gauge-foot">This is our estimate of the chance of a steady 30 FPS, with a likely range of <span id="g-confidence-range">6–25%</span>, based on our own measurements. Our follow-up matching test did not settle the range, so we are holding it for now. <a href="#evidence">See the method</a>.</p>
         </article>
 
         <article class="gauge">
@@ -226,7 +238,7 @@
           <div class="bar" role="img" aria-label="Score 45 out of 100">
             <div class="bar-fill bar-gold" id="g-score-bar" style="width:45%"></div>
           </div>
-          <p class="gauge-foot">From a clean run of the current setup (Bliss Android 12 with Houdini).</p>
+          <p class="gauge-foot">This 45 / 100 is our overall scorecard for a clean run of the current setup (Bliss Android 12 with Houdini), based on our own battle-frame measurements. <a href="#evidence">See the method</a>.</p>
         </article>
 
         <article class="gauge gauge-wide">
@@ -243,7 +255,7 @@
               <span class="p90-val" id="g-target-val">&le;33.3 ms</span>
             </div>
           </div>
-          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. For a scored window we require at least 500 valid frameReady intervals (ANIM and WHOLE dedup each at least 500).</p>
+          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. The full method and sample floor are in <a href="#evidence">Latest Evidence</a>.</p>
         </article>
       </div>
       <p class="trend-note" id="gauge-trend-note">Trend: no trend recorded yet. A trend line appears only after several real measurements.</p>
@@ -271,23 +283,19 @@
       <!-- Legacy identifiers (hero-flight / flight-board / flight-list) are retained for style.css and app.js; visible copy uses dive wording. -->
       <div class="countdown-layout">
         <article class="hero-flight">
-          <p class="hero-kicker" id="hero-kicker">NEXT DIVE</p>
+          <p class="hero-kicker" id="hero-kicker">DIVE SCHEDULE</p>
           <p class="hero-clock" id="hero-clock">T−--:--:--</p>
-          <h3 id="hero-label">Nothing scheduled right now</h3>
-          <p class="hero-track" id="hero-track">(none)</p>
+          <h3 id="hero-label">Reading the latest dive schedule…</h3>
+          <p class="hero-track" id="hero-track">(loading)</p>
           <div class="hero-state-row">
-            <span class="status-pill" id="hero-state">QUEUED</span>
-            <span class="hero-note" id="hero-note">Reading the latest dive schedule…</span>
-          </div>
-          <div class="feed-line">
-            <code id="feed-endpoint">./schedule.json</code>
-            <span id="feed-hint">live schedule, checks for changes every 5 s</span>
+            <span class="status-pill" id="hero-state">LOADING</span>
+            <span class="hero-note" id="hero-note">Checking the schedule feed.</span>
           </div>
         </article>
 
         <div class="flight-board" role="table" aria-label="Dive schedule">
           <div class="board-head" role="row">
-            <span role="columnheader">DIVE</span><span role="columnheader">TRACK</span><span role="columnheader">STATUS</span><span role="columnheader">COUNTDOWN</span>
+            <span role="columnheader">DIVE</span><span role="columnheader">TRACK</span><span role="columnheader">STATUS</span>
           </div>
           <ul class="flight-list" id="flight-list" role="rowgroup">
             <li class="flight-row" role="row"><span class="flight-label" role="cell">Dive schedule loads with JavaScript. If this message stays, scripts are blocked.</span></li>
@@ -295,6 +303,13 @@
           <p class="ticker" id="ticker" aria-live="polite">Standing by, no dive running.</p>
         </div>
       </div>
+      <details class="feed-info">
+        <summary>Schedule feed details</summary>
+        <div class="feed-line">
+          <code id="feed-endpoint">./schedule.json</code>
+          <span id="feed-hint">Live schedule, checked every 5 s while a dive is active and every 30 s when idle; paused when this tab is hidden. Hosted copies may lag.</span>
+        </div>
+      </details>
       <noscript><p class="noscript">Dive schedule needs JavaScript. The rest of this page is static.</p></noscript>
     </section>
 
@@ -325,7 +340,7 @@
       <div class="faq-list">
         <details class="faq-item">
           <summary>What is FGO and what is ZEROSAIL trying to do?</summary>
-          <p>FGO is Fate/Grand Order, a phone game. ZEROSAIL is an open-source project trying to run it on a PC. We start with JP first because it is updated first, with all servers as the goal. The plan is a small Android virtual machine, not a bulky commercial emulator, with working sound and controls.</p>
+          <p>FGO is Fate/Grand Order, a phone game. ZEROSAIL is an open-source project trying to run it on a PC. We start with the JP server because it gets updates first, and want all servers to work eventually. The plan is a small Android virtual machine, not a bulky commercial emulator, with working sound and controls.</p>
         </details>
         <details class="faq-item">
           <summary>What is a translator such as Houdini or Digitalis?</summary>
@@ -353,7 +368,7 @@
         </details>
         <details class="faq-item">
           <summary>How live is the dive schedule?</summary>
-          <p>This page checks schedule.json every 5 seconds while it is open and pauses when the tab is hidden. A hosted copy can lag because static hosts cache files, so an older copy does not mean a dive is running. Refresh to check again.</p>
+          <p>The page reads <code>schedule.json</code> about every 5 seconds while a dive is active and every 30 seconds when nothing is scheduled, and pauses when the tab is hidden. A hosted copy can lag because static hosts cache files, so an older copy does not mean a dive is running. Refresh to check again.</p>
         </details>
       </div>
     </section>
@@ -369,7 +384,7 @@
       </div>
       <div class="help-card">
         <ul class="help-list">
-          <li>Run the same battle-animation measurement on your own PC and compare it with the public evidence summary. For a scored window we require at least 500 valid frameReady intervals (ANIM and WHOLE dedup each at least 500). Describe your method, window counts, hardware, and settings, and share the results in the public repository's issue tracker once it is linked here.</li>
+          <li>Run the same battle-animation measurement on your own PC and compare it with the public evidence summary, which explains the method and sample floor. Describe your method, window counts, hardware, and settings, and <a href="https://github.com/Benthic-Systems/ZEROSAIL">share the results in the ZEROSAIL repository</a>.</li>
           <li>Never accept FGO data or update prompts during tests. Decline any update prompt; do not update the client or game data mid-test. Keep your guest, account, and game data safe throughout, use your own account, follow the game's terms, and never share credentials or game files.</li>
           <li>Try the open projects yourself. The code lives at <code>github.com/niizam/serein</code> and <code>github.com/DigitalisX64/digitalis</code>. Both are external projects by their own authors; we only credit them. These are plain text references, not links on this page.</li>
           <li>Use the public evidence summary above for sharing numbers. Do not publish local evidence paths, account details, or virtual-machine details in public posts.</li>
@@ -394,7 +409,7 @@
           <li>Sample floor: each scored window needs at least 500 valid frameReady intervals (ANIM and WHOLE dedup each at least 500).</li>
           <li>Canonical numbers: 12% confidence (range 6–25%), score 45/100, p90 baseline 60.2 ms, target ≤ 33.3 ms, gap 44.7%.</li>
           <li>Part 1 A3: four counted runs comparing 8 and 6 virtual CPUs; the 8-core setting did not beat the 6-core default, so 6 cores stayed. Canonical numbers unchanged.</li>
-          <li>Part 1.5 Serein: closed Android 11 A/B test, GATE FAIL / NO-CLAIM, no performance claim.</li>
+          <li>Part 1.5 Serein: closed Android 11 A/B test, GATE FAIL / NO-CLAIM, no performance claim. Battle-animation p90 was about 50 ms, above the 33.3 ms target. The earlier DC ZVA correctness issue was fixed in source, but the final fixed source did not run a new A/B, so the stable-30 gate stays unmet.</li>
         </ul>
       </div>
     </section>
@@ -411,7 +426,7 @@
   <script type="application/json" id="schedule-data">
   {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T07:42:57Z",
+  "generatedAt": "2026-12-15T07:56:32Z",
   "source": "embedded-fallback",
   "announcement": "Part 2 Stage 1 surfaced with a blocker: FGO opens on the clean Android 17 test device but stays black because the guest loader rejected a bundled ARM64 library, reporting 4 KB alignment against a 16 KB system page size. No frame-time or gauge claim.",
   "events": [
@@ -423,7 +438,8 @@
       "state": "SURFACED",
       "note": "Clean Android 17 (API 37, 16 KB page size) test device booted, and the pinned FGO 2.141.1 splits installed and opened. FGO stayed on a black screen because the guest ELF loader rejected its bundled ARM64 library libcri_ware_unity.so, reporting 4 KB alignment against the 16 KB system page size under the stock translator. No frame-time or gauge claim.",
       "date": "2026-12-15",
-      "outcome": "BLOCKED: page-size loader mismatch"
+      "outcome": "BLOCKED: page-size loader mismatch",
+      "summary": "Android 17 try: blocked before title"
     },
     {
       "id": "p2-digitalis-overlay",
@@ -463,7 +479,8 @@
       "state": "SURFACED",
       "date": "2026-12-14 to 2026-12-15",
       "outcome": "STOP at smp6, 6 CPUs kept",
-      "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms."
+      "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms.",
+      "summary": "8 vs 6 CPUs: 6 stayed"
     },
     {
       "id": "serein-a11-ab",
@@ -472,7 +489,8 @@
       "state": "SURFACED",
       "date": "2026-12-14",
       "outcome": "GATE FAIL / NO-CLAIM",
-      "note": "The controlled A/B failed: battle-animation p90 was about 50 ms, above the 33.3 ms target. The final fixed source did not run a new A/B, so the stable-30 gate stays unmet and we make no performance claim. The earlier DC ZVA correctness issue was fixed in source. Track closed."
+      "note": "The controlled A/B failed: battle-animation p90 was about 50 ms, above the 33.3 ms target. The final fixed source did not run a new A/B, so the stable-30 gate stays unmet and we make no performance claim. An earlier correctness issue was fixed in source. Track closed.",
+      "summary": "Gate fail, p90 about 50 ms"
     },
     {
       "id": "zs-smp6-abba",
@@ -481,7 +499,8 @@
       "state": "SURFACED",
       "date": "2026-12-14",
       "outcome": "SCREENING PROMOTE smp6",
-      "note": "Four cold-boot ABBA runs compared 4 and 6 virtual CPUs on the daily setup. Selection-window p90 fell at 6 CPUs and returned toward the 4-CPU level at the end. This was a gauge-neutral screening only, so no score or frame-time record changed; 6 CPUs was promoted as the daily default."
+      "note": "Four cold-boot ABBA runs compared 4 and 6 virtual CPUs on the daily setup. Selection-window p90 fell at 6 CPUs and returned toward the 4-CPU level at the end. This was a gauge-neutral screening only, so no score or frame-time record changed; 6 CPUs was promoted as the daily default.",
+      "summary": "4 vs 6 CPUs: 6 promoted"
     },
     {
       "id": "zs-smp6-matched",
@@ -490,7 +509,8 @@
       "state": "SURFACED",
       "date": "2026-12-14",
       "outcome": "INCONCLUSIVE / HOLD",
-      "note": "Ten alternating counted runs compared 6 and 4 virtual CPUs under a scored matched-window rule. The 6-CPU setting trended lower, but confidence ranges overlapped and the shift was smaller than the run spread, so the promotion legs were not met. Score, confidence and the 60.2 ms baseline were held."
+      "note": "Ten alternating counted runs compared 6 and 4 virtual CPUs under a scored matched-window rule. The 6-CPU setting trended lower, but confidence ranges overlapped and the shift was smaller than the run spread, so the promotion legs were not met. Score, confidence and the 60.2 ms baseline were held.",
+      "summary": "6 vs 4 CPUs: held for more data"
     },
     {
       "id": "serein-win-whpx-screen",
@@ -499,7 +519,8 @@
       "state": "SURFACED",
       "date": "2026-12-13",
       "outcome": "SCREENING FAIL, rendering blocker",
-      "note": "A bounded screening of the Serein overlay on a Windows-native virtual device hosted by the platform hypervisor. The device booted and FGO was installed, but the Unity engine could not initialize its graphics API before any battle, so no frame-time windows were captured. No stable-30 result either way; the trial stopped at the rendering blocker."
+      "note": "A bounded screening of the Serein overlay on a Windows-native virtual device hosted by the platform hypervisor. The device booted and FGO was installed, but the Unity engine could not initialize its graphics API before any battle, so no frame-time windows were captured. No stable-30 result either way; the trial stopped at the rendering blocker.",
+      "summary": "Rendering blocker before battle"
     },
     {
       "id": "serein-base-scout",
@@ -507,7 +528,8 @@
       "track": "Part 1.5: Serein",
       "state": "SURFACED",
       "outcome": "SCOUT ONLY, below repetition floors",
-      "note": "An early check on the unmodified Android 11 Serein build reached a tutorial battle. One animation window was collected, but it sat below the formal repetition floors, so this only showed that the setup reached battle and was not a stable-30 verdict."
+      "note": "An early check on the unmodified Android 11 Serein build reached a tutorial battle. One animation window was collected, but it sat below the formal repetition floors, so this only showed that the setup reached battle and was not a stable-30 verdict.",
+      "summary": "Tutorial battle only, below sample floor"
     },
     {
       "id": "zs-baseline-scorecard",
@@ -515,7 +537,8 @@
       "track": "Part 1: ZEROSAIL",
       "state": "SURFACED",
       "outcome": "BASELINE RECORDED",
-      "note": "A clean run of the daily Bliss Android 12 with Houdini setup under QEMU with WHPX set the baseline: whole-window median about 34.24 ms, battle-animation p90 60.2 ms, score 45/100. Later screens measure against these figures; no stable-30 claim follows from this run."
+      "note": "A clean run of the daily Bliss Android 12 with Houdini setup under QEMU with WHPX set the baseline: whole-window median about 34.24 ms, battle-animation p90 60.2 ms, score 45/100. Later screens measure against these figures; no stable-30 claim follows from this run.",
+      "summary": "Baseline: p90 60.2 ms, score 45/100"
     }
   ]
 }

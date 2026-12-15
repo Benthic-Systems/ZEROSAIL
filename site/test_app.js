@@ -25,9 +25,12 @@ function ev(id, state, targetMs) {
 }
 
 check('module exports the pure helpers', function () {
-  ['esc', 'num', 'formatClock', 'normState', 'normalizeEvent', 'fromCanonical',
+  ['esc', 'num', 'formatClock', 'formatDuration', 'stageTimeParts', 'stageTimeHtml',
+    'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
-    'pillClassFor', 'stateClass', 'diveLogItemHtml', 'buildSyntheticDoc'].forEach(function (key) {
+    'pillClassFor', 'stateClass', 'partRank', 'sortDiveLog', 'diveLogItemHtml',
+    'rowFor', 'heroClockText', 'currentStageText', 'nextPollDelay',
+    'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
 });
@@ -51,6 +54,75 @@ check('formatClock positive, negative, null and days', function () {
   assert.strictEqual(api.formatClock(-1000), 'T+00:00:01');
   assert.strictEqual(api.formatClock(null), 'T\u2212--:--:--');
   assert.strictEqual(api.formatClock(90061000), 'T\u22121d 01:01:01');
+});
+
+check('formatDuration compact budgets', function () {
+  assert.strictEqual(api.formatDuration(5400), '1 h 30 min');
+  assert.strictEqual(api.formatDuration(7200), '2 h');
+  assert.strictEqual(api.formatDuration(2700), '45 min');
+  assert.strictEqual(api.formatDuration(90), '1 min 30 s');
+  assert.strictEqual(api.formatDuration(0), '0 s');
+  assert.strictEqual(api.formatDuration(null), null);
+  assert.strictEqual(api.formatDuration(-5), null);
+});
+
+check('stageTimeParts shows budget for queued, conditional and surfaced stages', function () {
+  var queued = { id: 'p2-digitalis-overlay', durationSeconds: 7200, state: 'QUEUED', _targetMs: null };
+  var q = api.stageTimeParts(queued, 'QUEUED');
+  assert.strictEqual(q.live, false);
+  assert.strictEqual(q.label, 'Budget');
+  assert.strictEqual(q.value, '2 h');
+  assert.strictEqual(q.text, 'Budget 2 h');
+
+  // A target on a queued conditional stage must never become a countdown.
+  var withTarget = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'QUEUED', _targetMs: Date.now() + 60000 };
+  var wt = api.stageTimeParts(withTarget, 'QUEUED');
+  assert.strictEqual(wt.live, false);
+  assert.strictEqual(wt.value, '45 min');
+
+  var surfaced = { id: 'p2-a37-image-audit', durationSeconds: 5400, state: 'SURFACED', _targetMs: Date.now() + 60000 };
+  var s = api.stageTimeParts(surfaced, 'SURFACED');
+  assert.strictEqual(s.live, false);
+  assert.strictEqual(s.value, '1 h 30 min');
+});
+
+check('stageTimeParts live clock only for COUNTING/DIVING with a target', function () {
+  var now = 1000000;
+  var counting = { id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 };
+  var c = api.stageTimeParts(counting, 'COUNTING', now);
+  assert.strictEqual(c.live, true);
+  assert.strictEqual(c.label, 'starts in');
+  assert.strictEqual(c.value, 'T\u221200:01:30');
+
+  var diving = { id: 'p2-frame-gate', durationSeconds: 7200, state: 'DIVING', _targetMs: now + 120000 };
+  var d = api.stageTimeParts(diving, 'DIVING', now);
+  assert.strictEqual(d.live, true);
+  assert.strictEqual(d.label, 'time box left');
+  assert.strictEqual(d.value, 'T\u221200:02:00');
+
+  // Active without a target falls back to the budget, not a fake clock.
+  var noTarget = { id: 'p2-a37-image-audit', durationSeconds: 5400, state: 'DIVING', _targetMs: null };
+  var nt = api.stageTimeParts(noTarget, 'DIVING', now);
+  assert.strictEqual(nt.live, false);
+  assert.strictEqual(nt.value, '1 h 30 min');
+});
+
+check('stageTimeHtml renders budget text and a tickable live clock', function () {
+  var now = 1000000;
+  var budget = api.stageTimeHtml({ id: 'p2-digitalis-overlay', durationSeconds: 7200, state: 'QUEUED', _targetMs: null }, 'QUEUED', now);
+  assert.ok(budget.indexOf('class="stage-time"') !== -1, 'no stage-time');
+  assert.ok(budget.indexOf('Budget') !== -1, 'no budget label');
+  assert.ok(budget.indexOf('2 h') !== -1, 'no budget value');
+  assert.ok(budget.indexOf('data-stage-clock') === -1, 'queued stage must not have a live clock');
+
+  var live = api.stageTimeHtml({ id: 'p2-fgo-dive', durationSeconds: 2700, state: 'COUNTING', _targetMs: now + 90000 }, 'COUNTING', now);
+  assert.ok(live.indexOf('class="stage-time stage-countdown is-counting"') !== -1, 'no live class');
+  assert.ok(live.indexOf('data-stage-clock="p2-fgo-dive"') !== -1, 'no tick hook');
+  assert.ok(live.indexOf('starts in') !== -1, 'no live label');
+  assert.ok(live.indexOf('T\u221200:01:30') !== -1, 'no live clock');
+
+  var escaped = api.stageTimeHtml({ id: 'a"b', durationSeconds: 60, state: 'DIVING', _targetMs: now + 1000 }, 'DIVING', now);
+  assert.ok(escaped.indexOf('data-stage-clock="a&quot;b"') !== -1, 'id not escaped');
 });
 
 check('pickHero priority: DIVING, then nearest COUNTING, then nearest target, then first', function () {
@@ -147,24 +219,28 @@ check('fromCanonical schema and event normalization', function () {
   assert.strictEqual(api.fromCanonical(null), null);
 });
 
-check('normalizeEvent keeps dive log date and outcome', function () {
+check('normalizeEvent keeps dive log date, outcome and summary', function () {
   var full = api.normalizeEvent({
     id: 'log-1', label: 'Log one', track: 'Part 1: ZEROSAIL', state: 'SURFACED',
-    date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6', note: 'note'
+    date: '2026-12-14', outcome: 'SCREENING PROMOTE smp6',
+    summary: '8 vs 6 CPUs: 6 stayed', note: 'note'
   });
   assert.strictEqual(full.date, '2026-12-14');
   assert.strictEqual(full.outcome, 'SCREENING PROMOTE smp6');
+  assert.strictEqual(full.summary, '8 vs 6 CPUs: 6 stayed');
   var bare = api.normalizeEvent({ id: 'log-2', label: 'Log two', state: 'SURFACED' });
   assert.strictEqual(bare.date, '');
   assert.strictEqual(bare.outcome, '');
+  assert.strictEqual(bare.summary, '');
 });
 
-check('diveLogItemHtml renders date, outcome and escaped copy', function () {
+check('diveLogItemHtml renders summary, date, outcome and escaped copy', function () {
   var html = api.diveLogItemHtml({
     track: 'Part 1 & ZEROSAIL', label: '<b>Dive</b>',
-    date: '2026-12-14', outcome: 'STOP at smp6', note: 'a & b'
+    summary: 'Gate fail <50 ms', date: '2026-12-14', outcome: 'STOP at smp6', note: 'a & b'
   });
   assert.ok(html.indexOf('class="dive-log-item"') !== -1, 'no dive-log-item');
+  assert.ok(html.indexOf('class="dive-log-summary">Gate fail &lt;50 ms<') !== -1, 'summary missing/unescaped');
   assert.ok(html.indexOf('class="dive-log-date">2026-12-14<') !== -1, 'date missing');
   assert.ok(html.indexOf('class="dive-log-outcome">STOP at smp6<') !== -1, 'outcome missing');
   assert.ok(html.indexOf('class="dive-log-note">a &amp; b<') !== -1, 'note not escaped');
@@ -172,6 +248,80 @@ check('diveLogItemHtml renders date, outcome and escaped copy', function () {
   assert.ok(html.indexOf('<b>') === -1, 'raw HTML leaked');
   var plain = api.diveLogItemHtml({ track: 'none', label: 'Plain', note: '' });
   assert.ok(plain.indexOf('dive-log-meta') === -1, 'empty meta should be omitted');
+  assert.ok(plain.indexOf('dive-log-summary') === -1, 'empty summary should be omitted');
+});
+
+check('sortDiveLog filters surfaced and sorts by Part order', function () {
+  assert.strictEqual(api.partRank('Part 1: ZEROSAIL'), 0);
+  assert.strictEqual(api.partRank('Part 1.5: Serein'), 1);
+  assert.strictEqual(api.partRank('Part 2: Digitalis'), 2);
+  assert.strictEqual(api.partRank('Part 2.5'), 3);
+  assert.strictEqual(api.partRank('Other'), 4);
+  var events = [
+    { id: 'p2', track: 'Part 2: Digitalis', state: 'SURFACED' },
+    { id: 'queued', track: 'Part 1: ZEROSAIL', state: 'QUEUED' },
+    { id: 'p15a', track: 'Part 1.5: Serein', state: 'SURFACED' },
+    { id: 'p1a', track: 'Part 1: ZEROSAIL', state: 'SURFACED' },
+    { id: 'p1b', track: 'Part 1: ZEROSAIL', state: 'SURFACED' },
+    { id: 'p15b', track: 'Part 1.5: Serein', state: 'SURFACED' }
+  ];
+  var got = api.sortDiveLog(events).map(function (e) { return e.id; });
+  assert.deepStrictEqual(got, ['p1a', 'p1b', 'p15a', 'p15b', 'p2']);
+});
+
+check('rowFor only renders a countdown for active rows with a real target', function () {
+  var now = Date.now();
+  var queued = api.rowFor({ label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', state: 'QUEUED', _targetMs: null }, 1);
+  assert.ok(queued.indexOf('role="row"') !== -1, 'no row role');
+  assert.ok(queued.indexOf('role="cell"') !== -1, 'no cell role');
+  assert.ok(queued.indexOf('flight-tminus') === -1, 'inactive row must not render a countdown');
+  assert.ok(queued.indexOf('STANDBY') === -1, 'inactive row must not render STANDBY');
+  assert.strictEqual((queued.match(/role="cell"/g) || []).length, 3, 'expected 3 cells');
+
+  var live = api.rowFor({ label: 'Dive', track: 'Part 2: Digitalis', state: 'DIVING', _targetMs: now + 90000 }, 2);
+  assert.ok(live.indexOf('class="flight-tminus"') !== -1, 'active row missing countdown');
+  assert.ok(live.indexOf('T\u2212') !== -1, 'active row countdown not formatted');
+  assert.ok(live.indexOf('DIVING') !== -1, 'active row missing state label');
+
+  var divingNoTarget = api.rowFor({ label: 'Dive', track: 'Part 2: Digitalis', state: 'DIVING', _targetMs: null }, 3);
+  assert.ok(divingNoTarget.indexOf('flight-tminus') === -1, 'no target must not render a timer');
+  assert.ok(divingNoTarget.indexOf('DIVING') !== -1, 'diving label missing');
+});
+
+check('heroClockText shows DIVING (not STANDBY) for an active dive without a timer', function () {
+  var now = 1000000;
+  assert.strictEqual(api.heroClockText(true, { state: 'DIVING', _targetMs: null }, null), 'DOCK QUIET');
+  assert.strictEqual(api.heroClockText(false, { state: 'DIVING', _targetMs: null }, null), 'DIVING');
+  assert.strictEqual(api.heroClockText(false, { state: 'COUNTING', _targetMs: null }, null), 'COUNTING');
+  assert.strictEqual(api.heroClockText(false, { state: 'DIVING', _targetMs: now + 90000 }, 90000), 'T\u221200:01:30');
+  assert.strictEqual(api.heroClockText(false, { state: 'SURFACED', _targetMs: null }, null), 'SURFACED');
+  assert.strictEqual(api.heroClockText(false, { state: 'STALE', _targetMs: null }, null), 'STALE');
+  assert.strictEqual(api.heroClockText(false, { state: 'QUEUED', _targetMs: null }, null), 'STANDBY');
+});
+
+check('currentStageText picks active, then latest surfaced, then first queued', function () {
+  var p2 = [
+    { id: 'p2-a37-image-audit', label: 'Stage 1: try Android 17 with FGO', track: 'Part 2: Digitalis', state: 'SURFACED' },
+    { id: 'p2-digitalis-overlay', label: 'Stage 2: switch on Digitalis', track: 'Part 2: Digitalis', state: 'QUEUED' },
+    { id: 'p2-fgo-dive', label: 'Stage 3: install FGO, reach battle', track: 'Part 2: Digitalis', state: 'QUEUED' }
+  ];
+  assert.strictEqual(api.currentStageText(p2), 'Part 2, Stage 1');
+  var diving = p2.map(function (e) { return Object.assign({}, e); });
+  diving[1].state = 'DIVING';
+  assert.strictEqual(api.currentStageText(diving), 'Part 2, Stage 2');
+  var queued = p2.map(function (e) { return Object.assign({}, e); });
+  queued[0].state = 'QUEUED';
+  assert.strictEqual(api.currentStageText(queued), 'Part 2, Stage 1');
+  assert.strictEqual(api.currentStageText([]), 'Part 2, Stage 1');
+});
+
+check('nextPollDelay backs off when quiet and keeps fast rate when active', function () {
+  var now = Date.now();
+  var quiet = [{ id: 'q', label: 'q', state: 'QUEUED', _targetMs: null }, { id: 's', label: 's', state: 'SURFACED', _targetMs: null }];
+  var active = [{ id: 'd', label: 'd', state: 'DIVING', _targetMs: now + 60000 }];
+  assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: false, pollMs: 5000 }), 30000);
+  assert.strictEqual(api.nextPollDelay(active, { pollOverride: false, pollMs: 5000 }), 5000);
+  assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: true, pollMs: 7000 }), 7000);
 });
 
 check('buildSyntheticDoc demo presets', function () {
