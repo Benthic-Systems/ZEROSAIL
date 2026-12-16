@@ -48,7 +48,7 @@ use crate::hashing::sha256_hex;
 use crate::signing::{self, SignatureOutcome};
 
 /// GitHub repository the launcher updates from.
-pub const DEFAULT_REPO: &str = "redivonaut/zero-sail";
+pub const DEFAULT_REPO: &str = "Benthic-Systems/ZEROSAIL";
 
 /// The legacy shipped exe name.
 pub const LEGACY_EXE_NAME: &str = "zero-sail.exe";
@@ -1678,7 +1678,7 @@ mod tests {
     #[test]
     fn validate_asset_url_allows_github_and_cdn_hosts() {
         validate_asset_url(
-            "https://github.com/redivonaut/zero-sail/releases/download/v0.1.0/z.zip",
+            "https://github.com/Benthic-Systems/ZEROSAIL/releases/download/v0.1.0/z.zip",
         )
         .unwrap();
         validate_asset_url(
