@@ -1,6 +1,6 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-16T02:43:20Z",
+  "generatedAt": "2026-12-16T03:12:07Z",
   "source": "zerosail-live-schedule",
   "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. Counted ZEROSAIL display/rate-target isolation Legs A/B complete (separate from the pilot): Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window (at most 35 per second band), against an A control at 29 to 30 per second; a verified 144 Hz mode alone was insufficient on this stack, with no translator cause claimed. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
   "events": [
@@ -32,7 +32,7 @@
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
       "state": "SURFACED",
-      "note": "Counted measurement complete at 2340x1080 with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window. Frozen verdict FAIL: median_B >= median_A. Arm A (stock) median 36.715 ms; Arm B (Digitalis) median 37.585 ms. Both sit above the 33.3 ms target, so the target was not met. The 60.2 ms baseline and gauge numbers are unchanged; no FPS or stable-30 claim.",
+      "note": "Counted measurement complete at 2340x1080 with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window. Frozen verdict FAIL: median_B >= median_A. Arm A (stock) median 36.715 ms; Arm B (Digitalis) median 37.585 ms. Both sit above the 33.3 ms target, so the target was not met. Score 45/100, the 60.2 ms [P1] baseline and the <=33.3 ms target are unchanged; confidence was separately amended 2026-12-16 from 12% to 10% (range 6-25 unchanged); no FPS or stable-30 claim.",
       "date": "2026-12-15",
       "outcome": "FAIL: median_B >= median_A (target not met)",
       "summary": "Counted FAIL at 2340x1080; target not met",
@@ -43,7 +43,7 @@
       "label": "Part 2 matched 1024x768 counted study",
       "track": "Part 2: Digitalis",
       "state": "SURFACED",
-      "note": "Counted matched study at 1024x768, a separate study from Stage 3 above, with the same frozen sampler. Frozen verdict FAIL: median_B >= median_A. Arm A median 37.335 ms; Arm B median 37.905 ms. Both sit above the 33.3 ms target, so the target was not met. Gauge numbers unchanged: 12% (6-25%), 45/100, 60.2 ms baseline. No FPS or stable-30 claim.",
+      "note": "Counted matched study at 1024x768, a separate study from Stage 3 above, with the same frozen sampler. Frozen verdict FAIL: median_B >= median_A. Arm A median 37.335 ms; Arm B median 37.905 ms. Both sit above the 33.3 ms target, so the target was not met. At the time of this study the gauge stood at 12% (6-25%), 45/100, 60.2 ms baseline; confidence was separately amended 2026-12-16 to 10% (range unchanged). No FPS or stable-30 claim.",
       "date": "2026-12-15",
       "outcome": "FAIL: median_B >= median_A (target not met)",
       "summary": "Matched 1024x768 FAIL; target not met"
@@ -82,7 +82,7 @@
       "state": "SURFACED",
       "date": "2026-12-14 to 2026-12-15",
       "outcome": "STOP at smp6, 6 CPUs kept",
-      "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers unchanged: 12% (6–25%), 45/100, 60.2 ms.",
+      "note": "Screening completed four counted runs comparing 8 and 6 virtual CPUs. The 8-core setting did not beat the 6-core default, so the trial stopped and 6 cores stayed the daily default. Canonical numbers at the time: 12% (6–25%), 45/100, 60.2 ms (confidence since amended to 10% on 2026-12-16; range, score and baseline unchanged).",
       "summary": "8 vs 6 CPUs: 6 stayed"
     },
     {
