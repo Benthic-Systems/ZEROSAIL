@@ -4,7 +4,7 @@ ZEROSAIL is an open-source fan project by Benthic Systems (github.com/Benthic-Sy
 
 This is a fan project, not affiliated with or endorsed by TYPE-MOON, Lasengle, Aniplex, the FGO Project or Google. No game files, APKs, account data or FGO data updates are included. Contact route: open an issue on `github.com/Benthic-Systems/ZEROSAIL` once issues are enabled.
 
-Success means a steady 30 FPS (frames per second) in battle. For a scored window we require at least 500 valid `frameReady` intervals (ANIM and WHOLE dedup each >=500); the p90 is the time 9 out of 10 frames beat. The target is <= 33.3 ms. These are our own measurements, not figures from other tools: 12% (6-25%) confidence, 45/100 score, a 60.2 ms baseline, and a derived 44.7% reduction to close.
+Success means a steady 30 FPS (frames per second) in battle. For a scored window we require at least 500 valid `frameReady` intervals (ANIM and WHOLE dedup each >=500); the p90 is the time 9 out of 10 frames beat. The target is <= 33.3 ms. These are our own measurements, not figures from other tools: 10% (range 6-25) confidence, updated 2026-12-16 from prev 12% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved), 45/100 score, a 60.2 ms baseline, and a derived 44.7% reduction to close.
 
 When nothing is scheduled the hero reads DOCK QUIET; the five feed states are QUEUED, COUNTING, DIVING, SURFACED and STALE.
 
@@ -82,7 +82,7 @@ Preview locally from the `site` folder with a static server, for example `python
 }
 ```
 
-Optional document fields: `goalProbability: {point, low, high}` and `bestValidP90: {valueMs, targetMs}` update the gauges only when each also has `source` and `evidence`. Otherwise the canonical numbers stand (12% / 6-25%, 45/100, 60.2 ms to <=33.3 ms).
+Optional document fields: `goalProbability: {point, low, high}` and `bestValidP90: {valueMs, targetMs}` update the gauges only when each also has `source` and `evidence`. Otherwise the canonical numbers stand (10% / range 6-25, 45/100, 60.2 ms to <=33.3 ms). Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved).
 
 Event fields:
 
