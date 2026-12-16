@@ -397,14 +397,17 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .p90-label { color: var(--muted); font-size: 12px; }
 .p90-val { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--text); }
 #g-target-val, .gauge-goal-val { color: var(--green); }
-.p90-bar-cell { position: relative; }
-.p90-overlay-labels { display: block; }
-.p90-overlay-label-row { display: block; position: relative; height: 15px; }
-.p90-overlay-label-row span {
-  position: absolute; top: 0;
-  font-size: 11px; color: var(--muted); white-space: nowrap;
+.p90-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+  margin: 8px 0 10px; color: var(--muted); font-size: 12px; line-height: 1.4;
 }
-.p90-overlay-label-pos { transform: translateX(-50%); }
+.p90-legend-item { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.p90-chip { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.p90-chip-baseline { background: var(--red); }
+.p90-chip-serein { background: #d29922; }
+.p90-chip-digitalis { background: #a371f7; }
+.p90-note { margin-top: 6px; }
+.p90-note strong { color: var(--text); }
 .p90-overlay-serein {
   position: absolute; left: 0; top: 50%; height: 68%;
   transform: translateY(-50%); border-radius: 5px; background: #d29922;
