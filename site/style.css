@@ -360,7 +360,7 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
   font-size: 13px; color: var(--muted);
 }
 .gauge-value { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
-.gauge-delta { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.gauge-delta { color: #ff7b72; font-family: var(--mono); font-size: 12px; }
 .gauge-head strong { font-family: var(--mono); color: var(--text); font-size: 18px; }
 .gauge-head .arrow { color: var(--dim); }
 .bar {
@@ -370,11 +370,19 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .bar-fill { height: 100%; border-radius: 5px; background: var(--accent); transition: width 0.4s ease; }
 .bar-gold { background: var(--amber); }
 .bar-danger { background: var(--red); }
-.bar-target { background: var(--accent); }
+.bar-target { background: var(--green); }
 .gauge-prev-tick {
   position: absolute; top: 0; bottom: 0; width: 0;
-  border-left: 2px dashed var(--muted); pointer-events: none;
+  border-left: 3px dashed #ff7b72; pointer-events: none;
 }
+.gauge-window-band { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.08); }
+.gauge-scale { position: relative; height: 14px; margin: 0 0 6px; }
+.gauge-scale span {
+  position: absolute; top: 0; font-family: var(--mono); font-size: 10px;
+  color: var(--muted); white-space: nowrap;
+}
+.gauge-scale-1 { left: 0; }
+.gauge-scale-100 { right: 0; }
 .gauge-change-text { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .gauge-change-text a { color: var(--accent); }
 .gauge-foot { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
@@ -388,6 +396,7 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .p90-row .bar { margin: 0; }
 .p90-label { color: var(--muted); font-size: 12px; }
 .p90-val { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--text); }
+#g-target-val, .gauge-goal-val { color: var(--green); }
 
 /* ---------- Countdown ---------- */
 .countdown-section {

@@ -222,9 +222,16 @@
       <div class="gauge-grid">
         <article class="gauge">
           <div class="gauge-head"><span>Chance of a steady 30 FPS</span><span class="gauge-value"><strong id="g-confidence-val" aria-label="10 percent, down 2 percentage points from previous 12 percent">10%</strong><span class="gauge-delta" aria-hidden="true">-2 pts</span></span></div>
-          <div class="bar" role="img" aria-label="Chance of success: 10 percent, likely range 6 to 25 percent. Confidence bar scaled 0 to 25 percent: filled to 10 percent current, dashed tick at 12 percent previous">
-            <div class="bar-fill" id="g-confidence-bar" style="width:40%"></div>
-            <span class="gauge-prev-tick" style="left:48%" aria-hidden="true"></span>
+          <div class="bar" role="img" aria-label="Chance of success: 10 percent, likely range 6 to 25 percent. Confidence bar scaled 1 to 100 percent, range window 6 to 25 percent shaded: filled to 10 percent current, dashed red tick at 12 percent previous">
+            <span class="gauge-window-band" style="left:5.05%;width:19.19%" aria-hidden="true"></span>
+            <div class="bar-fill" id="g-confidence-bar" style="width:9.09%"></div>
+            <span class="gauge-prev-tick" style="left:11.11%" aria-hidden="true"></span>
+          </div>
+          <div class="gauge-scale" aria-hidden="true">
+            <span class="gauge-scale-1">1%</span>
+            <span class="gauge-scale-6" style="left:5.05%">6%</span>
+            <span class="gauge-scale-25" style="left:24.24%">25%</span>
+            <span class="gauge-scale-100">100%</span>
           </div>
           <p class="gauge-change-text">Confidence updated 2026-12-16: 12% -> 10% (-2 pts). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target &le;33.3 ms unchanged. Separate approved amendment 2026-12-16 (Option 1, Conflict A/B resolved); see the <a href="https://github.com/Benthic-Systems/ZEROSAIL/blob/main/docs/experiments/zerosail-rate-isolation-counted.md">rate-isolation counted report</a>.</p>
           <p class="gauge-foot">This is our estimate of the chance of a steady 30 FPS, with a likely range of <span id="g-confidence-range">6–25%</span>, based on our own measurements. Our follow-up matching test did not settle the range, so we are holding it for now. <a href="#evidence">See the method</a>.</p>
@@ -239,7 +246,7 @@
         </article>
 
         <article class="gauge gauge-wide">
-          <div class="gauge-head"><span>Battle animation smoothness</span><strong>60.2 <span class="arrow">→</span> &le;33.3 ms</strong></div>
+          <div class="gauge-head"><span>Battle animation smoothness</span><strong>60.2 <span class="arrow">→</span> <span class="gauge-goal-val">&le;33.3 ms</span></strong></div>
           <div class="p90-rows">
             <div class="p90-row">
               <span class="p90-label">Current baseline</span>
