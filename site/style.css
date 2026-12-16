@@ -374,6 +374,13 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
   border-left: 1px dashed var(--amber); border-right: 1px dashed var(--amber);
   background: var(--amber-soft); pointer-events: none;
 }
+.gauge-prev-tick {
+  position: absolute; top: 0; bottom: 0; width: 0;
+  border-left: 2px dashed var(--muted); pointer-events: none;
+}
+.gauge-change-bar { margin: 8px 0 4px; }
+.gauge-change-text { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.gauge-change-text a { color: var(--accent); }
 .gauge-foot { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
 .gauge-foot a { color: var(--accent); }
 .trend-note {

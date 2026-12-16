@@ -322,7 +322,7 @@ check('currentStageText picks active, then latest surfaced, then first queued', 
   assert.strictEqual(api.currentStageText([]), 'Part 2, Stage 1');
 });
 
-check('canonical schedule has 3 Part 2 stages and picks the running pilot as hero', function () {
+check('canonical schedule has 3 Part 2 stages and picks Stage 3 as hero', function () {
   var doc = require('./schedule.json');
   var parsed = api.fromCanonical(doc);
   var p2Ids = parsed.events.filter(function (e) {
@@ -336,9 +336,10 @@ check('canonical schedule has 3 Part 2 stages and picks the running pilot as her
   assert.strictEqual(stage3.state, 'SURFACED');
   assert.strictEqual(stage3.durationSeconds, 7200);
   var hero = api.pickHero(parsed.events);
-  assert.strictEqual(hero.id, 'zs-isolation-pilot');
-  assert.strictEqual(hero.label, 'ZEROSAIL display/rate-target isolation pilot');
-  assert.strictEqual(hero.state, 'DIVING');
+  assert.strictEqual(hero.id, 'p2-frame-gate');
+  assert.strictEqual(hero.label, 'Stage 3: measure battle frame times');
+  assert.strictEqual(hero.state, 'SURFACED');
+  assert.strictEqual(hero.featured, true);
   assert.strictEqual(api.currentStageText(parsed.events), 'Part 2, Stage 3');
 });
 

@@ -1,8 +1,8 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-16T00:40:21Z",
+  "generatedAt": "2026-12-16T02:43:20Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. A ZEROSAIL display/rate-target isolation pilot is now running (Step-0 baseline only, no results yet). Gauge unchanged: 12% (6-25%), 45/100, 60.2 ms, target <= 33.3 ms. No FPS or stable-30 claim.",
+  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. Counted ZEROSAIL display/rate-target isolation Legs A/B complete (separate from the pilot): Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window (at most 35 per second band), against an A control at 29 to 30 per second; a verified 144 Hz mode alone was insufficient on this stack, with no translator cause claimed. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -59,11 +59,14 @@
       "summary": "144 setting drew about 144/s; 60 setting about 30/s"
     },
     {
-      "id": "zs-isolation-pilot",
-      "label": "ZEROSAIL display/rate-target isolation pilot",
+      "id": "zs-isolation-counted",
+      "label": "ZEROSAIL display/rate-target isolation counted Legs A/B",
       "track": "Part 1: ZEROSAIL",
-      "state": "DIVING",
-      "note": "Approved pilot now running: Step-0 inventory and baseline only. No measurements or results yet, and no gauge or FPS claim. Host-thread affinity screening is parked and is not part of this pilot."
+      "state": "SURFACED",
+      "note": "Counted Legs A/B on the ZEROSAIL stack, separate from the earlier pilot (pilot numbers are not counted results): a verified 144.06984 Hz guest mode against a 60.00384 Hz control, with the virtual machine fully off for each flip. Every counted B window stayed at 27.5 to 28.5 steady-core unique frames per second, at most 35 per second, so the predeclared success band was not met; the A control stayed at 29 to 30 per second. Verified 144 Hz mode alone is insufficient on this stack, with no translator cause claimed. Public report: docs/experiments/zerosail-rate-isolation-counted.md in the project repository. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms baseline, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL (scoped): Leg B no meaningful response, at most 35 per second in every B window",
+      "summary": "144 Hz mode alone: B 27.5-28.5/s, A 29-30/s"
     },
     {
       "id": "p25-reserved",
