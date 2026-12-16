@@ -397,6 +397,16 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .p90-label { color: var(--muted); font-size: 12px; }
 .p90-val { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--text); }
 #g-target-val, .gauge-goal-val { color: var(--green); }
+.p90-bar-cell { position: relative; }
+.p90-overlay-label { display: block; position: relative; height: 15px; }
+.p90-overlay-label span {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-size: 11px; color: var(--muted); white-space: nowrap;
+}
+.p90-overlay {
+  position: absolute; left: 0; top: 50%; height: 50%;
+  transform: translateY(-50%); border-radius: 5px; background: #a371f7;
+}
 
 /* ---------- Countdown ---------- */
 .countdown-section {

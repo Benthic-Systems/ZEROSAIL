@@ -250,7 +250,13 @@
           <div class="p90-rows">
             <div class="p90-row">
               <span class="p90-label">Current baseline</span>
-              <div class="bar" aria-hidden="true"><div class="bar-fill bar-danger" id="g-p90-bar" style="width:86%"></div></div>
+              <div class="p90-bar-cell">
+                <span class="p90-overlay-label"><span style="left:54.15%">Digitalis* 37.9 ms</span></span>
+                <div class="bar" role="img" aria-label="Current baseline: 60.2 ms, with Part 2 Digitalis overlay segment at 37.9 ms (different method from canonical baseline; stock 37.3 ms)">
+                  <div class="bar-fill bar-danger" id="g-p90-bar" style="width:86%"></div>
+                  <span class="p90-overlay" style="width:54.15%" aria-hidden="true"></span>
+                </div>
+              </div>
               <span class="p90-val" id="g-p90-val">60.2 ms</span>
             </div>
             <div class="p90-row">
@@ -259,7 +265,7 @@
               <span class="p90-val" id="g-target-val">&le;33.3 ms</span>
             </div>
           </div>
-          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. The full method and sample floor are in <a href="#evidence">Latest Evidence</a>.</p>
+          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. The full method and sample floor are in <a href="#evidence">Latest Evidence</a>. *Part 2 matched 1024&times;768 pooled p90 - different measurement from canonical baseline above (not directly comparable): stock 37.3 ms, Digitalis 37.9 ms (did not beat stock).</p>
         </article>
       </div>
       <p class="trend-note" id="gauge-trend-note">Trend: no trend recorded yet. A trend line appears only after several real measurements.</p>
