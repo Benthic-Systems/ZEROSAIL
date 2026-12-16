@@ -224,8 +224,10 @@ def is_allowed_public_url(line, offset, url):
             return True
     if re.match(r"<a\b", tag, re.I):
         href = re.search(r"\bhref\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
-        if href and url == href.group(1) and url.rstrip("/") in (PROJECT_REPO_URL, ORG_URL):
-            return True
+        if href and url == href.group(1):
+            clean = url.rstrip("/")
+            if clean in (PROJECT_REPO_URL, ORG_URL) or clean.startswith(PROJECT_REPO_URL + "/"):
+                return True
     return False
 
 

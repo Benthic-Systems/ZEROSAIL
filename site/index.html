@@ -40,7 +40,7 @@
       </div>
       <div class="masthead-meta">
         <span class="tag">OPEN PROJECT</span>
-        <span class="tag">UPDATED 2026-12-15</span>
+        <span class="tag">UPDATED 2026-12-16</span>
         <span class="tag tag-quiet" id="masthead-state">DOCK QUIET</span>
       </div>
     </div>
@@ -61,7 +61,7 @@
       <span class="hero-status-arrow" aria-hidden="true">&rarr;</span>
       <span>goal <strong id="hero-target">&le; 33.3 ms</strong></span>
       <span class="hero-status-sep" aria-hidden="true">&middot;</span>
-      <span>Current: <strong id="hero-current">Part 2, Stage 2</strong></span>
+      <span>Current: <strong id="hero-current">Part 2, Stage 3</strong></span>
     </p>
 
     <!-- Mission brief -->
@@ -141,15 +141,17 @@
             (Android Virtual Device), with the Digitalis translator (software that runs apps built
             for a different processor) that can be switched on or off. Stage 1 tried Android 17
             with FGO, and Stage 2 switched on Digitalis with all bring-up gates passed and a
-            rendered battle from the Bliss-seeded save. It replaces Part 1 only if FGO reaches a
-            steady 30 FPS.
+            rendered battle from the Bliss-seeded save. Stage 3 then measured battle frame times:
+            the frozen verdict was FAIL (the Digitalis arm did not beat the stock arm), and a
+            separate matched 1024x768 counted study also came back FAIL. It replaces Part 1 only
+            if FGO reaches a steady 30 FPS.
           </p>
           <dl class="card-stats">
             <div><dt>Target</dt><dd>Android 17 / API 37</dd></div>
             <div><dt>Goal</dt><dd>&le; 33.3 ms</dd></div>
           </dl>
           <p class="card-credit">Credit: <strong>DigitalisX64</strong> (<code>github.com/DigitalisX64/digitalis</code>, Apache-2.0)<br>Built on AOSP Berberis (Google). Not endorsed by Google.</p>
-          <p class="card-next"><span>NEXT</span> Measure battle frame times in Stage 3 once the preregistered protocol is approved and the host is quiet.</p>
+          <p class="card-next"><span>NEXT</span> A display/rate-target isolation pilot is now running (baseline only, no results yet). No gauge or FPS claim.</p>
         </article>
 
         <article class="track-card is-reserved">
@@ -176,7 +178,7 @@
         <div class="stage-rail-head">
           <p class="eyebrow">PART 2 // DIGITALIS</p>
           <h3 id="p2-stage-title">Part 2 stages</h3>
-          <p class="stage-rail-note">Time shown is a budget, not a start time. Stages 2 and 3 are conditional. Each starts only if the stage before it passes. A stage is only complete after its dive has surfaced.</p>
+          <p class="stage-rail-note">Time shown is a budget, not a start time. Stages 2 and 3 were conditional: each started only if the stage before it passed. All three stages have now surfaced.</p>
         </div>
         <ol class="stage-list" id="stage-list">
           <li class="stage-item" data-stage-id="p2-a37-image-audit" data-state="SURFACED">
@@ -195,13 +197,13 @@
             </div>
             <span class="stage-state"><span class="status-pill st-landed">SURFACED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
-          <li class="stage-item" data-stage-id="p2-frame-gate" data-state="QUEUED">
+          <li class="stage-item" data-stage-id="p2-frame-gate" data-state="SURFACED">
             <span class="stage-num" aria-hidden="true">03</span>
             <div class="stage-body">
               <p class="stage-label">Stage 3: measure battle frame times</p>
-              <p class="stage-note">No measurement has been taken yet. Measure battle animation frames with the frozen SurfaceFlinger --latency sampler (at least 500 valid intervals per window) against the 60.2 ms baseline and the &le; 33.3 ms goal. A preregistered protocol is being drafted first; measurement starts only after user approval and a quiet host (WSL builds finished). No countdown while queued.</p>
+              <p class="stage-note">Counted measurement complete at 2340x1080 with the frozen SurfaceFlinger --latency sampler (at least 500 valid intervals per window). Frozen verdict FAIL: stock arm median 36.715 ms, Digitalis arm median 37.585 ms, both above the &le; 33.3 ms goal. Gauge numbers unchanged; no FPS or stable-30 claim. A separate matched 1024x768 counted study also FAILed (37.335 ms vs 37.905 ms).</p>
             </div>
-            <span class="stage-state"><span class="status-pill">QUEUED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
+            <span class="stage-state"><span class="status-pill st-landed">SURFACED</span><span class="stage-time"><span class="stage-time-label">Budget</span> <span class="stage-time-value">2 h</span></span></span>
           </li>
         </ol>
       </div>
@@ -404,6 +406,10 @@
           <li>Canonical numbers: 12% confidence (range 6–25%), score 45/100, p90 baseline 60.2 ms, target ≤ 33.3 ms, gap 44.7%.</li>
           <li>Part 1 A3: four counted runs comparing 8 and 6 virtual CPUs; the 8-core setting did not beat the 6-core default, so 6 cores stayed. Canonical numbers unchanged.</li>
           <li>Part 1.5 Serein: closed Android 11 A/B test, GATE FAIL / NO-CLAIM, no performance claim. Battle-animation p90 was about 50 ms, above the 33.3 ms target. The earlier DC ZVA correctness issue was fixed in source, but the final fixed source did not run a new A/B, so the stable-30 gate stays unmet.</li>
+          <li>Part 2 Stage 3 counted measurement (2340x1080): complete, frozen verdict FAIL (median_B &ge; median_A). Stock arm median 36.715 ms; Digitalis arm median 37.585 ms. Both above the 33.3 ms target, so the target was not met. Gauge numbers unchanged.</li>
+          <li>Part 2 matched counted study (1024x768): a separate study from Stage 3, also complete with frozen verdict FAIL (median_B &ge; median_A; 37.335 ms vs 37.905 ms). Gauge numbers unchanged; no FPS or stable-30 claim.</li>
+          <li>LDPlayer comparator check: on one seeded LDPlayer instance, flipping only the fps setting between 144 and 60 (ABBA order) moved steady frame production with it, about 144 per second at 144 and about 30 per second at 60. Scoped to that save, instance and scene. Public report: <a href="https://github.com/Benthic-Systems/ZEROSAIL/blob/main/docs/experiments/comparators/ldplayer-fps-flip.md">LDPlayer fps-flip report</a> in the project repository.</li>
+          <li>Now running: a ZEROSAIL display/rate-target isolation pilot at Step-0 baseline only. No results yet and no claims. Host-thread affinity screening is parked.</li>
         </ul>
       </div>
     </section>
@@ -421,9 +427,9 @@
   <script type="application/json" id="schedule-data">
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T09:16:11Z",
+  "generatedAt": "2026-12-16T00:40:21Z",
   "source": "embedded-fallback",
-  "announcement": "Part 2 Stage 2 surfaced GO: the Digitalis overlay was switched on over the clean Android 17 test device, the seeded save loaded without a re-download, and a battle rendered. Frame times are not measured yet, so no gauge claim. A preregistered measurement protocol is being drafted next.",
+  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. A ZEROSAIL display/rate-target isolation pilot is now running (Step-0 baseline only, no results yet). Gauge unchanged: 12% (6-25%), 45/100, 60.2 ms, target <= 33.3 ms. No FPS or stable-30 claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -445,16 +451,46 @@
       "note": "Digitalis translator switched on over the stock Android 17 (API 37, 4 KB pages) test device: all bring-up gates G0-G6 passed, the overlay bundle verified 74/74, remount and overlayfs applied with 74 artifacts/props/modes restored (avc 0), pinned FGO install and reach-battle were verified, and the translator initialized with 51 memfd:exec mappings in the game process. The Bliss-seeded save loaded with no re-download and resumed a free-quest battle with a rendered Overkill attack. No frame-time or gauge claim: measurement is a later, separately approved stage.",
       "date": "2026-12-15",
       "outcome": "GO: all bring-up gates passed",
-      "summary": "Digitalis on, battle rendered",
-      "featured": true
+      "summary": "Digitalis on, battle rendered"
     },
     {
       "id": "p2-frame-gate",
       "label": "Stage 3: measure battle frame times",
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
-      "state": "QUEUED",
-      "note": "No measurement has been taken yet. Measure battle animation frame times with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window, against the 60.2 ms reference baseline and the 33.3 ms target (9 out of 10 frames at or below). A preregistered protocol is being drafted first; this stage starts only after user approval and a quiet host (WSL builds finished). No countdown is shown while queued."
+      "state": "SURFACED",
+      "note": "Counted measurement complete at 2340x1080 with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window. Frozen verdict FAIL: median_B >= median_A. Arm A (stock) median 36.715 ms; Arm B (Digitalis) median 37.585 ms. Both sit above the 33.3 ms target, so the target was not met. The 60.2 ms baseline and gauge numbers are unchanged; no FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL: median_B >= median_A (target not met)",
+      "summary": "Counted FAIL at 2340x1080; target not met",
+      "featured": true
+    },
+    {
+      "id": "part2-matched-1024",
+      "label": "Part 2 matched 1024x768 counted study",
+      "track": "Part 2: Digitalis",
+      "state": "SURFACED",
+      "note": "Counted matched study at 1024x768, a separate study from Stage 3 above, with the same frozen sampler. Frozen verdict FAIL: median_B >= median_A. Arm A median 37.335 ms; Arm B median 37.905 ms. Both sit above the 33.3 ms target, so the target was not met. Gauge numbers unchanged: 12% (6-25%), 45/100, 60.2 ms baseline. No FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL: median_B >= median_A (target not met)",
+      "summary": "Matched 1024x768 FAIL; target not met"
+    },
+    {
+      "id": "ld-fps-flip",
+      "label": "LDPlayer fps-flip check (comparator)",
+      "track": "Comparator: LDPlayer",
+      "state": "SURFACED",
+      "note": "Seeded comparator check on one LDPlayer instance: only the fps setting flipped between 144 and 60 in ABBA order, and steady unique frame production followed it, about 144 per second at 144 and about 30 per second at 60. Scoped to that seeded save, instance and scene. Public report: docs/experiments/comparators/ldplayer-fps-flip.md in the project repository. No ZEROSAIL gauge or FPS claim follows from this comparator.",
+      "date": "2026-12-15",
+      "outcome": "CONFIRM (scoped): production follows the fps setting",
+      "summary": "144 setting drew about 144/s; 60 setting about 30/s"
+    },
+    {
+      "id": "zs-isolation-pilot",
+      "label": "ZEROSAIL display/rate-target isolation pilot",
+      "track": "Part 1: ZEROSAIL",
+      "state": "DIVING",
+      "note": "Approved pilot now running: Step-0 inventory and baseline only. No measurements or results yet, and no gauge or FPS claim. Host-thread affinity screening is parked and is not part of this pilot."
     },
     {
       "id": "p25-reserved",

@@ -322,7 +322,7 @@ check('currentStageText picks active, then latest surfaced, then first queued', 
   assert.strictEqual(api.currentStageText([]), 'Part 2, Stage 1');
 });
 
-check('canonical schedule has 3 Part 2 stages and picks Stage 2 GO as hero', function () {
+check('canonical schedule has 3 Part 2 stages and picks the running pilot as hero', function () {
   var doc = require('./schedule.json');
   var parsed = api.fromCanonical(doc);
   var p2Ids = parsed.events.filter(function (e) {
@@ -330,17 +330,16 @@ check('canonical schedule has 3 Part 2 stages and picks Stage 2 GO as hero', fun
   }).map(function (e) { return e.id; });
   assert.deepStrictEqual(p2Ids, ['p2-a37-image-audit', 'p2-digitalis-overlay', 'p2-frame-gate']);
   assert.deepStrictEqual(doc.events.filter(function (e) { return e.featured === true; }).map(function (e) { return e.id; }),
-    ['p2-digitalis-overlay']);
+    ['p2-frame-gate']);
   var stage3 = parsed.events.filter(function (e) { return e.id === 'p2-frame-gate'; })[0];
   assert.strictEqual(stage3.label, 'Stage 3: measure battle frame times');
-  assert.strictEqual(stage3.state, 'QUEUED');
+  assert.strictEqual(stage3.state, 'SURFACED');
   assert.strictEqual(stage3.durationSeconds, 7200);
   var hero = api.pickHero(parsed.events);
-  assert.strictEqual(hero.id, 'p2-digitalis-overlay');
-  assert.strictEqual(hero.label, 'Stage 2: switch on Digitalis');
-  assert.strictEqual(hero.state, 'SURFACED');
-  assert.strictEqual(hero.featured, true);
-  assert.strictEqual(api.currentStageText(parsed.events), 'Part 2, Stage 2');
+  assert.strictEqual(hero.id, 'zs-isolation-pilot');
+  assert.strictEqual(hero.label, 'ZEROSAIL display/rate-target isolation pilot');
+  assert.strictEqual(hero.state, 'DIVING');
+  assert.strictEqual(api.currentStageText(parsed.events), 'Part 2, Stage 3');
 });
 
 check('nextPollDelay backs off when quiet and keeps fast rate when active', function () {
