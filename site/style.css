@@ -356,9 +356,11 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 }
 .gauge-wide { grid-column: 1 / -1; }
 .gauge-head {
-  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px;
   font-size: 13px; color: var(--muted);
 }
+.gauge-value { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.gauge-delta { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 .gauge-head strong { font-family: var(--mono); color: var(--text); font-size: 18px; }
 .gauge-head .arrow { color: var(--dim); }
 .bar {
@@ -369,16 +371,10 @@ main p a:hover, .help-list a:hover { text-decoration-thickness: 2px; }
 .bar-gold { background: var(--amber); }
 .bar-danger { background: var(--red); }
 .bar-target { background: var(--accent); }
-.bar-range {
-  position: absolute; top: -3px; height: 15px;
-  border-left: 1px dashed var(--amber); border-right: 1px dashed var(--amber);
-  background: var(--amber-soft); pointer-events: none;
-}
 .gauge-prev-tick {
   position: absolute; top: 0; bottom: 0; width: 0;
   border-left: 2px dashed var(--muted); pointer-events: none;
 }
-.gauge-change-bar { margin: 8px 0 4px; }
 .gauge-change-text { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .gauge-change-text a { color: var(--accent); }
 .gauge-foot { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
