@@ -546,7 +546,7 @@ def main():
         for token in ("counted measurement complete", "2340x1080",
                       "surfaceflinger --latency", "500 valid intervals",
                       "36.715", "37.585", "60.2 ms", "33.3 ms",
-                      "fail", "median_b >= median_a", "gauge numbers are unchanged",
+                      "fail", "median_b >= median_a", "confidence was separately amended",
                       "no fps or stable-30 claim"):
             need(token in s3n, "Stage 3 note missing: " + token)
         need(str(doc.get("announcement", "")).startswith("Part 2 measured"),
