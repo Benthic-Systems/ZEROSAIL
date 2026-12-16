@@ -257,6 +257,12 @@ def main():
              "no Part 1 ZEROSAIL A3 SURFACED event")
         need(has(lambda e: "Part 1.5" in e["track"] and "Serein" in e["track"]
                   and e["state"] == "SURFACED"), "no Part 1.5 Serein SURFACED event")
+        need(has(lambda e: "matched 1024x768" in e["label"]
+                  and e["state"] == "SURFACED"), "no matched 1024x768 SURFACED event")
+        need(has(lambda e: "LDPlayer" in e["label"]
+                  and e["state"] == "SURFACED"), "no LDPlayer SURFACED event")
+        need(has(lambda e: "isolation pilot" in e["label"]
+                  and e["state"] == "DIVING"), "no isolation pilot DIVING event")
 
     def credits_not_in_schedule():
         low = text("schedule.json").lower()
@@ -294,11 +300,14 @@ def main():
         for pat in patterns:
             need(not re.search(pat, html, re.I), "external link in index.html: " + pat)
             need(not re.search(pat, other, re.I), "external CDN in style.css/app.js: " + pat)
-        # Anchors may link only to the project repo or the org page (the
+        # Anchors may link only to the project repo (including paths inside
+        # it, such as a public report under docs/) or the org page (the
         # footer Benthic Systems endorsement).
         for href in re.findall(r'<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\']', html, re.I):
+            clean = href.rstrip("/")
             need(not (href.lower().startswith(("http://", "https://"))
-                      and href.rstrip("/") not in (REPO_URL, ORG_URL)),
+                      and clean != REPO_URL and not clean.startswith(REPO_URL + "/")
+                      and clean != ORG_URL),
                  "external anchor other than the project repo: " + href)
 
     def readme():
@@ -491,7 +500,8 @@ def main():
         note_text = bare(note.group(1)).lower()
         need("budget" in note_text or "time box" in note_text,
              "stage rail note does not explain the time budget")
-        need("conditional" in note_text and "starts only if" in note_text,
+        need("conditional" in note_text
+             and ("starts only if" in note_text or "started only if" in note_text),
              "stage rail note does not mark later stages as conditional")
         need("stages 2 and 3" in note_text or "stage 3" in note_text,
              "stage rail note does not mark stages 2 and 3 as conditional")
@@ -516,7 +526,7 @@ def main():
         need(numbers == [1, 2, 3], "Part 2 stage numbers %r != [1, 2, 3]" % numbers)
         need(s1["state"] == "SURFACED", "Stage 1 is not SURFACED")
         need(s2["state"] == "SURFACED", "Stage 2 is not SURFACED")
-        need(s3["state"] == "QUEUED", "Stage 3 is not QUEUED")
+        need(s3["state"] == "SURFACED", "Stage 3 is not SURFACED")
         s1n = s1.get("note", "").lower()
         for token in ("16 kb", "4 kb", "tutorial battle", "frame-time or gauge claim"):
             need(token in s1n, "Stage 1 note missing: " + token)
@@ -527,19 +537,20 @@ def main():
         need(s2.get("outcome") == "GO: all bring-up gates passed",
              "Stage 2 outcome is not the GO verdict")
         featured = [e["id"] for e in events if e.get("featured") is True]
-        need(featured == ["p2-digitalis-overlay"],
-             "featured events %r != ['p2-digitalis-overlay']" % featured)
+        need(featured == ["p2-frame-gate"],
+             "featured events %r != ['p2-frame-gate']" % featured)
         need(s3.get("durationSeconds") == 7200, "Stage 3 durationSeconds != 7200")
         need("target" not in s3 and "tMinusSeconds" not in s3,
-             "queued measurement stage has a target/countdown")
+             "surfaced measurement stage has a target/countdown")
         s3n = s3.get("note", "").lower()
-        for token in ("no measurement has been taken yet", "surfaceflinger --latency",
-                      "500 valid intervals", "60.2 ms", "33.3 ms",
-                      "preregistered protocol", "user approval", "quiet host",
-                      "no countdown"):
+        for token in ("counted measurement complete", "2340x1080",
+                      "surfaceflinger --latency", "500 valid intervals",
+                      "36.715", "37.585", "60.2 ms", "33.3 ms",
+                      "fail", "median_b >= median_a", "gauge numbers are unchanged",
+                      "no fps or stable-30 claim"):
             need(token in s3n, "Stage 3 note missing: " + token)
-        need(str(doc.get("announcement", "")).startswith("Part 2 Stage 2 surfaced GO"),
-             "announcement does not keep the Stage 2 surfaced GO message")
+        need(str(doc.get("announcement", "")).startswith("Part 2 measured"),
+             "announcement does not keep the Part 2 measured message")
         old_id = "p2-" + "fgo" + "-dive"
         forbidden = (
             re.compile(re.escape(old_id), re.I),

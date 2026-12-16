@@ -1,8 +1,8 @@
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-15T09:16:11Z",
+  "generatedAt": "2026-12-16T00:40:21Z",
   "source": "zerosail-live-schedule",
-  "announcement": "Part 2 Stage 2 surfaced GO: the Digitalis overlay was switched on over the clean Android 17 test device, the seeded save loaded without a re-download, and a battle rendered. Frame times are not measured yet, so no gauge claim. A preregistered measurement protocol is being drafted next.",
+  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. A ZEROSAIL display/rate-target isolation pilot is now running (Step-0 baseline only, no results yet). Gauge unchanged: 12% (6-25%), 45/100, 60.2 ms, target <= 33.3 ms. No FPS or stable-30 claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -24,16 +24,46 @@
       "note": "Digitalis translator switched on over the stock Android 17 (API 37, 4 KB pages) test device: all bring-up gates G0-G6 passed, the overlay bundle verified 74/74, remount and overlayfs applied with 74 artifacts/props/modes restored (avc 0), pinned FGO install and reach-battle were verified, and the translator initialized with 51 memfd:exec mappings in the game process. The Bliss-seeded save loaded with no re-download and resumed a free-quest battle with a rendered Overkill attack. No frame-time or gauge claim: measurement is a later, separately approved stage.",
       "date": "2026-12-15",
       "outcome": "GO: all bring-up gates passed",
-      "summary": "Digitalis on, battle rendered",
-      "featured": true
+      "summary": "Digitalis on, battle rendered"
     },
     {
       "id": "p2-frame-gate",
       "label": "Stage 3: measure battle frame times",
       "track": "Part 2: Digitalis",
       "durationSeconds": 7200,
-      "state": "QUEUED",
-      "note": "No measurement has been taken yet. Measure battle animation frame times with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window, against the 60.2 ms reference baseline and the 33.3 ms target (9 out of 10 frames at or below). A preregistered protocol is being drafted first; this stage starts only after user approval and a quiet host (WSL builds finished). No countdown is shown while queued."
+      "state": "SURFACED",
+      "note": "Counted measurement complete at 2340x1080 with the frozen SurfaceFlinger --latency sampler, requiring at least 500 valid intervals per window. Frozen verdict FAIL: median_B >= median_A. Arm A (stock) median 36.715 ms; Arm B (Digitalis) median 37.585 ms. Both sit above the 33.3 ms target, so the target was not met. The 60.2 ms baseline and gauge numbers are unchanged; no FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL: median_B >= median_A (target not met)",
+      "summary": "Counted FAIL at 2340x1080; target not met",
+      "featured": true
+    },
+    {
+      "id": "part2-matched-1024",
+      "label": "Part 2 matched 1024x768 counted study",
+      "track": "Part 2: Digitalis",
+      "state": "SURFACED",
+      "note": "Counted matched study at 1024x768, a separate study from Stage 3 above, with the same frozen sampler. Frozen verdict FAIL: median_B >= median_A. Arm A median 37.335 ms; Arm B median 37.905 ms. Both sit above the 33.3 ms target, so the target was not met. Gauge numbers unchanged: 12% (6-25%), 45/100, 60.2 ms baseline. No FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL: median_B >= median_A (target not met)",
+      "summary": "Matched 1024x768 FAIL; target not met"
+    },
+    {
+      "id": "ld-fps-flip",
+      "label": "LDPlayer fps-flip check (comparator)",
+      "track": "Comparator: LDPlayer",
+      "state": "SURFACED",
+      "note": "Seeded comparator check on one LDPlayer instance: only the fps setting flipped between 144 and 60 in ABBA order, and steady unique frame production followed it, about 144 per second at 144 and about 30 per second at 60. Scoped to that seeded save, instance and scene. Public report: docs/experiments/comparators/ldplayer-fps-flip.md in the project repository. No ZEROSAIL gauge or FPS claim follows from this comparator.",
+      "date": "2026-12-15",
+      "outcome": "CONFIRM (scoped): production follows the fps setting",
+      "summary": "144 setting drew about 144/s; 60 setting about 30/s"
+    },
+    {
+      "id": "zs-isolation-pilot",
+      "label": "ZEROSAIL display/rate-target isolation pilot",
+      "track": "Part 1: ZEROSAIL",
+      "state": "DIVING",
+      "note": "Approved pilot now running: Step-0 inventory and baseline only. No measurements or results yet, and no gauge or FPS claim. Host-thread affinity screening is parked and is not part of this pilot."
     },
     {
       "id": "p25-reserved",
