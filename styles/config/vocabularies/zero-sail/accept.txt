@@ -267,3 +267,8 @@ niizam
 Chakra
 Petch
 wordmark
+
+# GRANCAVALLO ecosystem vocabulary (docs/grancavallo.md).
+Cavallo
+gacha
+(?i)ZEROSAIL(?:'s)?
