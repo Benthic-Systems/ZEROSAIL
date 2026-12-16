@@ -66,7 +66,9 @@ VM was off, because `savevm` is migration-blocked on the WHPX path
 internal snapshot: it carries no VM state, is restored by copying
 the file back over the live data disk (not via `-loadvm`), and holds
 only while the server asset version is current (in-guest restore verdict never
-exercised; work paused 2026-12-13).
+exercised; work paused 2026-12-13). Status 2026-12-16: r4c/r4
+removed after fresh checkpoint `bliss-data-post-download-2026-12-16`
+verified; restore by that name.
 
 Since 2026-12-12 the convention is wrapped by `zero-sail checkpoint
 save|list|restore|delete` (`src/launcher.rs`): `save` copies the profile
