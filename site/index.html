@@ -251,9 +251,14 @@
             <div class="p90-row">
               <span class="p90-label">Current baseline</span>
               <div class="p90-bar-cell">
-                <span class="p90-overlay-label"><span style="left:54.15%">Digitalis* 37.9 ms</span></span>
-                <div class="bar" role="img" aria-label="Current baseline: 60.2 ms, with Part 2 Digitalis overlay segment at 37.9 ms (different method from canonical baseline; stock 37.3 ms)">
+                <span class="p90-overlay-labels">
+                  <span class="p90-overlay-label-row"><span class="p90-overlay-label-pos" style="left:71.51%">Serein stack† 50.1 ms</span></span>
+                  <span class="p90-overlay-label-row"><span style="right:14%">Zerosail# 60.2 ms</span></span>
+                  <span class="p90-overlay-label-row"><span class="p90-overlay-label-pos" style="left:54.15%">Digitalis* 37.9 ms</span></span>
+                </span>
+                <div class="bar" role="img" aria-label="Zerosail canonical baseline: 60.2 ms [P1 protocol], with Serein stack overlay segment ending at 50.06 ms (Part 1.5 Android 11 frozen A/B ANIM pooled baseline; Serein + Digitalis candidate 50.01 ms flat) and Part 2 Digitalis overlay segment at 37.9 ms (matched 1024x768 pooled p90, different method; stock 37.3 ms)">
                   <div class="bar-fill bar-danger" id="g-p90-bar" style="width:86%"></div>
+                  <span class="p90-overlay-serein" style="width:71.51%" aria-hidden="true"></span>
                   <span class="p90-overlay" style="width:54.15%" aria-hidden="true"></span>
                 </div>
               </div>
@@ -265,7 +270,7 @@
               <span class="p90-val" id="g-target-val">&le;33.3 ms</span>
             </div>
           </div>
-          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. The full method and sample floor are in <a href="#evidence">Latest Evidence</a>. *Part 2 matched 1024&times;768 pooled p90 - different measurement from canonical baseline above (not directly comparable): stock 37.3 ms, Digitalis 37.9 ms (did not beat stock).</p>
+          <p class="gauge-foot">Gap to close: <strong>44.7%</strong>. In plain terms, 9 out of 10 battle animation frames must finish in ≤ 33.3 ms, not just one lucky run. The full method and sample floor are in <a href="#evidence">Latest Evidence</a>. *Digitalis: Part 2 matched 1024&times;768 pooled p90 - different measurement from canonical baseline (stock 37.3 ms, Digitalis 37.9 ms, did not beat stock). †Serein stack (Android 11, Part 1.5 frozen A/B): Serein itself pooled ANIM p90 50.06 ms; Serein + Digitalis correctness-fixed candidate 50.01 ms - flat, GATE FAIL vs ≤33.3 ms. Different stack/run, descriptive context only. #Zerosail: canonical Part 1 baseline anchor, 60.2 ms [P1 protocol] (Bliss/Houdini) - the gauge baseline; overlay segments above are different stacks/methods (descriptive context only).</p>
         </article>
       </div>
       <p class="trend-note" id="gauge-trend-note">Trend: no trend recorded yet. A trend line appears only after several real measurements.</p>
