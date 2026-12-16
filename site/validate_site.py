@@ -261,8 +261,8 @@ def main():
                   and e["state"] == "SURFACED"), "no matched 1024x768 SURFACED event")
         need(has(lambda e: "LDPlayer" in e["label"]
                   and e["state"] == "SURFACED"), "no LDPlayer SURFACED event")
-        need(has(lambda e: "isolation pilot" in e["label"]
-                  and e["state"] == "DIVING"), "no isolation pilot DIVING event")
+        need(has(lambda e: "isolation counted" in e["label"]
+                  and e["state"] == "SURFACED"), "no isolation counted SURFACED event")
 
     def credits_not_in_schedule():
         low = text("schedule.json").lower()

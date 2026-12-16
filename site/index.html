@@ -151,7 +151,7 @@
             <div><dt>Goal</dt><dd>&le; 33.3 ms</dd></div>
           </dl>
           <p class="card-credit">Credit: <strong>DigitalisX64</strong> (<code>github.com/DigitalisX64/digitalis</code>, Apache-2.0)<br>Built on AOSP Berberis (Google). Not endorsed by Google.</p>
-          <p class="card-next"><span>NEXT</span> A display/rate-target isolation pilot is now running (baseline only, no results yet). No gauge or FPS claim.</p>
+          <p class="card-next"><span>LATEST</span> Counted display/rate-target isolation Legs A/B are complete: Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window, so a verified 144 Hz mode alone did not lift production on this stack. No gauge claim.</p>
         </article>
 
         <article class="track-card is-reserved">
@@ -221,10 +221,17 @@
 
       <div class="gauge-grid">
         <article class="gauge">
-          <div class="gauge-head"><span>Chance of a steady 30 FPS</span><strong id="g-confidence-val">12%</strong></div>
-          <div class="bar" role="img" aria-label="Chance of success: 12 percent, likely range 6 to 25 percent">
-            <div class="bar-fill" id="g-confidence-bar" style="width:12%"></div>
+          <div class="gauge-head"><span>Chance of a steady 30 FPS</span><strong id="g-confidence-val">10%</strong></div>
+          <div class="bar" role="img" aria-label="Chance of success: 10 percent, likely range 6 to 25 percent">
+            <div class="bar-fill" id="g-confidence-bar" style="width:10%"></div>
             <div class="bar-range" style="left:6%;width:19%" aria-hidden="true"></div>
+          </div>
+          <div class="gauge-change">
+            <div class="bar gauge-change-bar" role="img" aria-label="Confidence bar scaled 0 to 25 percent: filled to 10 percent current, dashed tick at 12 percent previous">
+              <div class="bar-fill" style="width:40%"></div>
+              <span class="gauge-prev-tick" style="left:48%" aria-hidden="true"></span>
+            </div>
+            <p class="gauge-change-text">Confidence updated 2026-12-16: 12% -> 10% (-2 pts). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target &le;33.3 ms unchanged. Bar scaled 0-25%: filled to current 10%, dashed tick = prev 12%. Separate approved amendment 2026-12-16 (Option 1, Conflict A/B resolved); see the <a href="https://github.com/Benthic-Systems/ZEROSAIL/blob/main/docs/experiments/zerosail-rate-isolation-counted.md">rate-isolation counted report</a>.</p>
           </div>
           <p class="gauge-foot">This is our estimate of the chance of a steady 30 FPS, with a likely range of <span id="g-confidence-range">6–25%</span>, based on our own measurements. Our follow-up matching test did not settle the range, so we are holding it for now. <a href="#evidence">See the method</a>.</p>
         </article>
@@ -403,13 +410,13 @@
         <ul class="evidence-summary-list">
           <li>Method: battle animation frames are timed from start to ready-to-draw (frameReady) on Bliss Android 12 with Houdini under QEMU/WHPX; p90 is the time 9 out of 10 frames finish at or below.</li>
           <li>Sample floor: each scored window needs at least 500 valid frameReady intervals (ANIM and WHOLE dedup each at least 500).</li>
-          <li>Canonical numbers: 12% confidence (range 6–25%), score 45/100, p90 baseline 60.2 ms, target ≤ 33.3 ms, gap 44.7%.</li>
+          <li>Canonical numbers: 10% confidence (range 6–25%, updated 2026-12-16 from prev 12%, -2 pts), score 45/100, p90 baseline 60.2 ms, target ≤ 33.3 ms, gap 44.7%.</li>
           <li>Part 1 A3: four counted runs comparing 8 and 6 virtual CPUs; the 8-core setting did not beat the 6-core default, so 6 cores stayed. Canonical numbers unchanged.</li>
           <li>Part 1.5 Serein: closed Android 11 A/B test, GATE FAIL / NO-CLAIM, no performance claim. Battle-animation p90 was about 50 ms, above the 33.3 ms target. The earlier DC ZVA correctness issue was fixed in source, but the final fixed source did not run a new A/B, so the stable-30 gate stays unmet.</li>
           <li>Part 2 Stage 3 counted measurement (2340x1080): complete, frozen verdict FAIL (median_B &ge; median_A). Stock arm median 36.715 ms; Digitalis arm median 37.585 ms. Both above the 33.3 ms target, so the target was not met. Gauge numbers unchanged.</li>
           <li>Part 2 matched counted study (1024x768): a separate study from Stage 3, also complete with frozen verdict FAIL (median_B &ge; median_A; 37.335 ms vs 37.905 ms). Gauge numbers unchanged; no FPS or stable-30 claim.</li>
           <li>LDPlayer comparator check: on one seeded LDPlayer instance, flipping only the fps setting between 144 and 60 (ABBA order) moved steady frame production with it, about 144 per second at 144 and about 30 per second at 60. Scoped to that save, instance and scene. Public report: <a href="https://github.com/Benthic-Systems/ZEROSAIL/blob/main/docs/experiments/comparators/ldplayer-fps-flip.md">LDPlayer fps-flip report</a> in the project repository.</li>
-          <li>Now running: a ZEROSAIL display/rate-target isolation pilot at Step-0 baseline only. No results yet and no claims. Host-thread affinity screening is parked.</li>
+          <li>ZEROSAIL display/rate-target isolation counted Legs A/B (separate from its pilot; pilot numbers are not counted results): Leg B stayed at 27.5 to 28.5 steady-core unique frames per second in every counted B window (at most 35 per second band), against an A control at 29 to 30 per second. A verified 144 Hz mode alone is insufficient on this stack; no translator cause is claimed. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved); range 6-25, score 45/100, canonical 60.2 ms, target <= 33.3 ms unchanged. Public report: <a href="https://github.com/Benthic-Systems/ZEROSAIL/blob/main/docs/experiments/zerosail-rate-isolation-counted.md">rate-isolation counted report</a> in the project repository. Host-thread affinity screening is parked.</li>
         </ul>
       </div>
     </section>
@@ -427,9 +434,9 @@
   <script type="application/json" id="schedule-data">
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-16T00:40:21Z",
+  "generatedAt": "2026-12-16T02:43:20Z",
   "source": "embedded-fallback",
-  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. A ZEROSAIL display/rate-target isolation pilot is now running (Step-0 baseline only, no results yet). Gauge unchanged: 12% (6-25%), 45/100, 60.2 ms, target <= 33.3 ms. No FPS or stable-30 claim.",
+  "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. Counted ZEROSAIL display/rate-target isolation Legs A/B complete (separate from the pilot): Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window (at most 35 per second band), against an A control at 29 to 30 per second; a verified 144 Hz mode alone was insufficient on this stack, with no translator cause claimed. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
   "events": [
     {
       "id": "p2-a37-image-audit",
@@ -486,11 +493,14 @@
       "summary": "144 setting drew about 144/s; 60 setting about 30/s"
     },
     {
-      "id": "zs-isolation-pilot",
-      "label": "ZEROSAIL display/rate-target isolation pilot",
+      "id": "zs-isolation-counted",
+      "label": "ZEROSAIL display/rate-target isolation counted Legs A/B",
       "track": "Part 1: ZEROSAIL",
-      "state": "DIVING",
-      "note": "Approved pilot now running: Step-0 inventory and baseline only. No measurements or results yet, and no gauge or FPS claim. Host-thread affinity screening is parked and is not part of this pilot."
+      "state": "SURFACED",
+      "note": "Counted Legs A/B on the ZEROSAIL stack, separate from the earlier pilot (pilot numbers are not counted results): a verified 144.06984 Hz guest mode against a 60.00384 Hz control, with the virtual machine fully off for each flip. Every counted B window stayed at 27.5 to 28.5 steady-core unique frames per second, at most 35 per second, so the predeclared success band was not met; the A control stayed at 29 to 30 per second. Verified 144 Hz mode alone is insufficient on this stack, with no translator cause claimed. Public report: docs/experiments/zerosail-rate-isolation-counted.md in the project repository. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms baseline, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
+      "date": "2026-12-15",
+      "outcome": "FAIL (scoped): Leg B no meaningful response, at most 35 per second in every B window",
+      "summary": "144 Hz mode alone: B 27.5-28.5/s, A 29-30/s"
     },
     {
       "id": "p25-reserved",
