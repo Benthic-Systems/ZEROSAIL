@@ -29,6 +29,7 @@ This is an index only. Results, numbers and evidence live in the linked files.
 - [LDPlayer comparator](comparators/ldplayer.md) - E9/E10, matched-protocol attempt; INCONCLUSIVE.
 - [FPS investigation: E1-E10 experiment catalogue and scoring rule](fps-investigation.md) - entries dated 2026-12-11 to 2026-12-13; work paused 2026-12-13. Cross-area catalogue of E1-E10 with the scored anim-only-window rule for moving the gauge; score 45/100 and gauge 12% (6-25) unchanged.
 - [Serein (external ARM64 translator) and FGO performance](serein.md) - no start date stated in the source (paused 2026-12-13), so listed in source document order, not a verified chronology. External Serein/Berberis translator study kept in a separate GPL-3.0 tree, **not** integrated into Zero Sail; the "+0.04 ms" template comparator is resolved here.
+- [LDPlayer fps-flip: seeded ABBA](comparators/ldplayer-fps-flip.md) - 2026-12-15; CONFIRM (scoped rate-target dependence: ~144/s at 144 vs ~30/s divisor at 60, same seeded save/scene/macro, only fps flipped); no gauge/FPS/stable-30 claim.
 
 ## Notes
 
