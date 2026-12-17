@@ -1,6 +1,6 @@
 # Zero Sail
 
-[![CI](https://github.com/redivonaut/zero-sail/actions/workflows/ci.yml/badge.svg)](https://github.com/redivonaut/zero-sail/actions/workflows/ci.yml)
+[![CI](https://github.com/Benthic-Systems/ZEROSAIL/actions/workflows/ci.yml/badge.svg)](https://github.com/Benthic-Systems/ZEROSAIL/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/rust-2021-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
