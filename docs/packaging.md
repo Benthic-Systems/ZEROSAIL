@@ -381,7 +381,7 @@ document.
 ## 6. Self-update (MVP implemented 2026-12-12)
 
 `zero-sail update` updates the portable exe from the repo's GitHub
-releases (`redivonaut/zero-sail`), so a zip release can be upgraded
+releases (`Benthic-Systems/ZEROSAIL`), so a zip release can be upgraded
 without re-downloading by hand:
 
 - `zero-sail update --check` prints the current and latest versions
