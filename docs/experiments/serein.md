@@ -461,7 +461,7 @@ instruction-level wins.
 
 ## Artifacts
 
-Full local records live outside this repository under `E:\serein-poc\`:
+Full local records live outside this repository under `<workspace>\serein-poc\`:
 
 | Artifact | Contents |
 |---|---|
