@@ -81,6 +81,17 @@ serial console and adb.
 - Phase 5, first-run UX: done; release packaging and signing not done.
 - Details: [development](docs/development.md), [packaging](docs/packaging.md).
 
+## Ecosystem: GRANCAVALLO
+
+[Benthic Systems](https://github.com/Benthic-Systems) develops ZEROSAIL and a
+set of supporting tools grouped under the umbrella name **GRANCAVALLO**.
+ZEROSAIL is the primary Fate/Grand Order research project; GRANCAVALLO is the
+software ecosystem around it, not a company or a separate research project.
+Each supporting tool keeps its own name, repository and development
+responsibility, and statuses range from planned to under development. See the
+[ecosystem overview](docs/grancavallo.md) for the identity hierarchy, naming
+reference and tool catalog.
+
 ## Documentation
 
 Getting started:
@@ -95,6 +106,7 @@ Reference:
 - [Launcher](docs/launcher.md): the `play` and `gui` interfaces.
 - [Guests](docs/guests.md): profiles, bridges and accelerator limits.
 - [Architecture](docs/architecture.md): code map and data flow.
+- [GRANCAVALLO ecosystem](docs/grancavallo.md): supporting-tool umbrella and catalog.
 - [Image tools](docs/image-tools.md): inspect, unpack, apply and pack images.
 - [Snapshots](docs/snapshots.md): capture and restore flags.
 - [Compatibility](docs/compatibility.md): tested versions and combinations.
