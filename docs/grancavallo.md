@@ -72,11 +72,11 @@ Notes on the statuses:
   the branch carries a design note (commit `8bdd80f`) for resuming it. Do not
   describe the tool as finished or merged.
 - HOLMES: named 2026-12-16 (the earlier descriptive label was "Team
-  Composition Optimizer"). The name is official. The specification is
-  `E:\digitalis\part2\reports\zerosail-team-comp-calculator-spec-2026-12-16.md`;
-  a local-only skeleton repository exists at `E:\HOLMES` on `main` at
-  `b91d541` (no remote; package layout, placeholder modules, config example,
-  design-pending note, passing placeholder tests). There is no
+  Composition Optimizer"). The name is official. The specification is recorded
+  in the ZEROSAIL research reports
+  (`zerosail-team-comp-calculator-spec-2026-12-16.md`); a local-only skeleton
+  repository exists (no remote; package layout, placeholder modules, config
+  example, design-pending note, passing placeholder tests). There is no
   implementation; do not describe any optimizer functionality as implemented.
 - ANIMUSPHERE: "optional" and "on hold" are not the same as "planned" or
   "under development"; the tool is an independent project that is not
