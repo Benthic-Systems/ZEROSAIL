@@ -68,8 +68,8 @@ Notes on the statuses:
 - SAINTGRAPH: the repository is published. The Atlas Academy asset provider is
   implemented and offline-tested against saved real responses
   (`saintgraph/assets/`). The identity gate (Phase 0) remains FAIL (A1) /
-  STOP; `saintgraph/identity.py` replays the predeclared identity rules as
-  offline analysis helpers only. Identity analysis fixtures, tests and a
+  STOP; the identity analysis helpers that replay the predeclared rules are
+  not in the published tree. Identity analysis fixtures, tests and a
   proposed gate amendment exist on a local branch; the amendment is a proposal
   only and is not adopted, and no gate pass is claimed. Account sweep, screen
   detection and the live identity join have no implementation yet, and no live
