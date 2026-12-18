@@ -74,7 +74,7 @@ LOCAL_USER_RES = (
     re.compile(r"\b[A-Za-z]:[\\/]Users[\\/][^\\/\s\"'<>]+", re.I),
     re.compile(r"/home/[A-Za-z0-9._-]+"),
     re.compile(r"%USERPROFILE%|%APPDATA%|%TEMP%|%TMP%", re.I),
-    re.compile(r"\.local[\\/]share[\\/]opencode", re.I),
+    re.compile(r"\.local[\\/]share[\\/][A-Za-z0-9._-]+", re.I),
     re.compile(r"[A-Za-z]:[\\/][^\\/\s\"'<>]*[\\/]Temp[\\/][^\\/\s\"'<>]+", re.I),
     re.compile(r"/tmp/[A-Za-z0-9._-]+"),
 )
