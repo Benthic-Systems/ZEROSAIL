@@ -101,8 +101,15 @@ Notes on the statuses:
   O1 is a single objective with no weighted sum. The synthetic export adapter
   is a test double, not SAINTGRAPH integration. Documentation and the MIT
   license are published on that branch. HOLMES Phase 1 and subsequent work
-  remain unmerged. Phase 2
-  remains blocked pending verified SAINTGRAPH data and CE decisions;
+  remain unmerged. Export count-attestation hardening is stacked in open pull
+  requests [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
+  (`codex/completeness-hardening`) and
+  [PR #2](https://github.com/Benthic-Systems/HOLMES/pull/2)
+  (`feature/capture-count-attestation`): the attestation verifies a
+  hash-chained ledger delivered outside the export, but matching counts and
+  hash chains do not prove capture-time completeness or independent
+  provenance. Phase 2 remains blocked pending verified SAINTGRAPH data and CE
+  decisions;
   `docs/PHASE2-INTEGRATION-CONTRACT.md` records the contract but does not
   unblock it. General-roster search exists only as a non-production synthetic
   experiment, and Craft Essence handling and MEUNIERE macro output are not
