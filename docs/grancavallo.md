@@ -58,26 +58,62 @@ No member is part of ZEROSAIL's code or its scored measurements.
 
 | Tool | Purpose | Development status |
 |---|---|---|
-| SAINTGRAPH | Game and account data extraction, inspection and analysis. | Planned / early scaffold: a local skeleton repo holds design specs and hard rules, but there is no implementation yet; local-only. No working extraction is claimed. |
-| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: live command work exists on an unmerged `feature/live-command` branch; the core live path is validated except one open turn-boundary gate, which is parked after three failed attempts. Not complete and not merged to the project's main branch. |
-| HOLMES (Team Composition Optimizer) | Offline team-composition ranking and fixed-slot planning (damage, turns, clear time and survival estimates); never chooses or adapts cards in a measured window. | Planned (specification only): the official name is HOLMES (decided 2026-12-16); a local-only skeleton repository (no remote) holds a package layout, placeholder modules, a config example and a design-pending note, but there is no implementation. |
+| SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
+| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; live command work remains on the unmerged `feature/live-command` branch, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work exists on feature branches and is not live-validated. Not complete and not merged to main. |
+| HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator implemented on feature branches and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
 | ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; an independent public project currently on hold by user decision, with no integration. |
 
 Notes on the statuses:
 
-- SAINTGRAPH: the design specs and hard rules are documentation only; treat
-  the tool as planned until an implementation exists.
+- SAINTGRAPH: the repository is published. The Atlas Academy asset provider is
+  implemented and offline-tested against saved real responses
+  (`saintgraph/assets/`). The identity gate (Phase 0) remains FAIL (A1) /
+  STOP; `saintgraph/identity.py` replays the predeclared identity rules as
+  offline analysis helpers only. Identity analysis fixtures, tests and a
+  proposed gate amendment exist on a local branch; the amendment is a proposal
+  only and is not adopted, and no gate pass is claimed. Account sweep, screen
+  detection and the live identity join have no implementation yet, and no live
+  testing of the scan pipeline has been done. Do not describe the tool as
+  able to extract account data.
 - MEUNIERE: the open turn-boundary gate keeps the live path out of the
   project's main branch. Item (B) is parked after three failed attempts, and
-  the branch carries a design note (commit `8bdd80f`) for resuming it. Do not
-  describe the tool as finished or merged.
-- HOLMES: named 2026-12-16 (the earlier descriptive label was "Team
-  Composition Optimizer"). The name is official. The specification is recorded
-  in the ZEROSAIL research reports
-  (`zerosail-team-comp-calculator-spec-2026-12-16.md`); a local-only skeleton
-  repository exists (no remote; package layout, placeholder modules, config
-  example, design-pending note, passing placeholder tests). There is no
-  implementation; do not describe any optimizer functionality as implemented.
+  the `feature/live-command` branch carries a design note (commit `8bdd80f`)
+  for resuming it. The `live` command exists but is not validated against a
+  guest. Offline mocked settle and dismissal work has passing tests on
+  `feature/tap-timing-safety`. The published `feature/post-card-settle-polling`
+  branch ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4), open,
+  targeting the unmerged `feature/live-command` line) adds post-card settle
+  polling, capped results dismissal and Attack bridging; the stacked
+  `feature/marker-guard-contract` branch
+  ([PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5), open, targeting
+  `feature/post-card-settle-polling`) adds a post-pick marker guard with a
+  detector contract, default off. Real badge recognition remains unvalidated
+  (the positive path is a synthetic fixture; only saved-frame negatives are
+  real images), so the guard stays off. The offline acceptance numbers come
+  from recorded 1024x768 frames, not a live battle. The optional results-display
+  template and coordinates are unvalidated and are not in the repository. Do
+  not describe the tool as finished or merged.
+- HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
+  contains the Phase 1 O1 calculator on `feature/phase1-o1` and
+  spec-correction, synthetic-search and Phase 2 contract work on
+  `feature/o1-spec-corrections-tests`. The predeclared V1-V8 gate passed with
+  zero divergence; SC-1 to SC-7 are recorded in `docs/SPEC-CORRECTIONS.md`.
+  O1 is a single objective with no weighted sum. The synthetic export adapter
+  is a test double, not SAINTGRAPH integration. Documentation and the MIT
+  license are published on that branch. HOLMES Phase 1 and subsequent work
+  remain unmerged. Export count-attestation hardening is stacked in open pull
+  requests [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
+  (`codex/completeness-hardening`) and
+  [PR #2](https://github.com/Benthic-Systems/HOLMES/pull/2)
+  (`feature/capture-count-attestation`): the attestation verifies a
+  hash-chained ledger delivered outside the export, but matching counts and
+  hash chains do not prove capture-time completeness or independent
+  provenance. Phase 2 remains blocked pending verified SAINTGRAPH data and CE
+  decisions;
+  `docs/PHASE2-INTEGRATION-CONTRACT.md` records the contract but does not
+  unblock it. General-roster search exists only as a non-production synthetic
+  experiment, and Craft Essence handling and MEUNIERE macro output are not
+  implemented.
 - ANIMUSPHERE: "optional" and "on hold" are not the same as "planned" or
   "under development"; the tool is an independent project that is not
   required by ZEROSAIL and is not being integrated.
@@ -102,7 +138,6 @@ Notes on the statuses:
 - [Development](development.md): build, layout and environment.
 - [Experiments index](experiments/README.md): per-guest evidence records.
 
-No per-tool documentation or repository links are listed here: none of the
-four tools has a dedicated page in this repository, and this document does
-not invent URLs. Each tool's documentation is maintained in that tool's own
-project.
+Each tool maintains its documentation in its own project. The catalog links
+to the published HOLMES repository. No dedicated tool pages are maintained
+in this repository.
