@@ -1,7 +1,7 @@
 # Changelog
 
 > [!NOTE]
-> Project paused 2026-12-13. The latest tag is `v0.1.0-pre.4`.
+> Part 1 FGO investigation paused 2026-12-13. The latest tag is `v0.1.0-pre.4`.
 
 All notable changes to Zero Sail are recorded here, in
 [Keep a Changelog](https://keepachangelog.com/) style, grouped by
@@ -246,7 +246,7 @@ but undecided; see [README Packaging](docs/packaging.md).
   - Mechanism, tag-tuple discipline and trade-offs:
     [docs/snapshots.md](docs/snapshots.md).
 
-- **FGO investigation (`fgo-test`, Phase 4, paused 2026-12-13)**
+- **Part 1 FGO investigation (`fgo-test`, Phase 4, paused 2026-12-13)**
   - Install user-supplied splits, launch, drive the opening screens
     with taps, and classify from screendumps + logcat. No proprietary
     data is bundled or downloaded.

@@ -11,7 +11,7 @@ has not reached its 30 FPS target. This is a prototype, not a product.
 
 > [!CAUTION]
 > Stable 30 FPS is **not achieved**. Battle-animation p90 is 60.2 ms against a
-> 33.3 ms budget. [Score 45/100](docs/experiments/score-and-gauge.md), [gauge 12% (6-25)](docs/experiments/score-and-gauge.md), investigation paused
+> 33.3 ms budget. [Score 45/100](docs/experiments/score-and-gauge.md), [gauge 10% (6-25)](docs/experiments/score-and-gauge.md), Part 1 investigation paused
 > 2026-12-13. No stable release; latest pre-release is `v0.1.0-pre.4`.
 > The 30 FPS target is the battle-animation rate FGO needs for smooth play; the
 > scored test is p90 animation frame time against 33.3 ms (see
@@ -77,7 +77,7 @@ serial console and adb.
 - Phase 1, prerequisites and hardware probe: done.
 - Phase 2, guest prep and first boot: done.
 - Phase 3, input, audio and evidence capture: done.
-- Phase 4, FGO progress and FPS investigation: paused, stable 30 FPS unmet.
+- Phase 4, Part 1 FGO progress and FPS investigation: paused, stable 30 FPS unmet.
 - Phase 5, first-run UX: done; release packaging and signing not done.
 - Details: [development](docs/development.md), [packaging](docs/packaging.md).
 

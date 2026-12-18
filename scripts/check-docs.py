@@ -675,6 +675,11 @@ def check_paused_todo_counts(root: Path, report) -> None:
 # Rule 12: Score/gauge mentions must link to the definition page
 # ---------------------------------------------------------------------------
 DEFINITION_PAGE = "score-and-gauge.md"
+GAUGE_VALUE_RE = re.compile(r"\bgauge\b[^\n]{0,32}?\b\d+\s*%", re.I)
+
+
+def has_score_or_gauge_value(line: str) -> bool:
+    return "Score 45/100" in line or bool(GAUGE_VALUE_RE.search(line))
 
 
 def check_score_links(root: Path, report) -> None:
@@ -684,12 +689,12 @@ def check_score_links(root: Path, report) -> None:
         text = "\n".join(lines)
         if relpath(path, root) == "docs/experiments/" + DEFINITION_PAGE:
             continue
-        if "Score 45/100" not in text and "gauge 12%" not in text:
+        if not any(has_score_or_gauge_value(line) for line in lines):
             continue
         if DEFINITION_PAGE in text:
             continue
         for lineno, line in enumerate(lines, 1):
-            if "Score 45/100" in line or "gauge 12%" in line:
+            if has_score_or_gauge_value(line):
                 report(
                     name,
                     lineno,

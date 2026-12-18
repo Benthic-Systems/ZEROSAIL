@@ -3,7 +3,7 @@
 Rust supervisor/launcher. `src/main.rs`: CLI parsing and `QemuConfig`. `src/supervisor.rs`: locates QEMU/`adb`, spawns QEMU, drives the guest via QMP, serial socket, and adb. `src/probe.rs`: default accel in the run path, plus the `probe` subcommand (OS/arch, CPU, memory, disks). Results: [README](../README.md) and [results.md](results.md). This page covers code, not guest outcomes.
 
 > [!WARNING]
-> Project work is paused as of 2026-12-13. This page documents the code as built, not planned or in-progress work.
+> This page documents the code as built. Planned and in-progress work is outside its scope.
 
 ```text
 CLI (src/main.rs)
