@@ -79,10 +79,11 @@ Notes on the statuses:
   project's main branch. Item (B) is parked after three failed attempts, and
   the `feature/live-command` branch carries a design note (commit `8bdd80f`)
   for resuming it. The `live` command exists but is not validated against a
-  guest. Offline mocked settle and dismissal work exists on feature branches
-  (`feature/tap-timing-safety`, `feature/post-card-settle-polling`) with
-  passing offline tests; the offline acceptance numbers come from recorded
-  1024x768 frames, not a live battle. The optional results-display template
+  guest. Offline mocked settle and dismissal work has passing tests on
+  `feature/tap-timing-safety` and on the local, unpublished
+  `feature/post-card-settle-polling` branch. The offline acceptance numbers come
+  from recorded 1024x768 frames, not a live battle. The optional results-display
+  template
   and coordinates are unvalidated and are not in the repository. Do not
   describe the tool as finished or merged.
 - HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
