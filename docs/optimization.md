@@ -165,7 +165,7 @@ See [Phase 2 recapture commands](experiments/bliss16-x64.md#phase-2-one-full-col
 ## Post-matrix candidates: path to playable (2026-12-11 research)
 
 This section is the FPS/playability candidate table (P1–P9; part of Operation
-Zero Sail), not boot-time experiments.
+ZEROSAIL), not boot-time experiments.
 
 The Phase 1/2 record above describes QEMU 11.1.0. A 2026-12-11 research report
 ranked the next candidates for getting from an unmeasured ~0.7 "sampled FPS" TCG

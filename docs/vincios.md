@@ -1,7 +1,7 @@
 # VinciOS
 
 VinciOS is a reproducible patched-BlissOS **15.9.2** guest image,
-codename `vinci`, built locally by Zero Sail's own Rust image pipeline
+codename `vinci`, built locally by ZEROSAIL's own Rust image pipeline
 from the stock BlissOS ISO (see [image-tools.md](image-tools.md)). It is
 not a from-scratch AOSP fork. The v0 stage name is **Proto Border**: a
 spare-body, low-cost first build, explicitly not a finished product.
@@ -21,7 +21,7 @@ are not confused with each other:
 
 | Level | Name | Use |
 |---|---|---|
-| Host / launcher | **Zero Sail** | The `zero-sail` binary and project identity. Unchanged. |
+| Host / launcher | **ZEROSAIL** | The `zero-sail` binary and project identity. Unchanged. |
 | Guest image | **VinciOS** | Display name for the patched-BlissOS image in docs and release notes. Never the host binary. |
 | Codename | **`vinci`** | Internal short name, in the style of the existing `bliss` guest name. Artifact prefix `zero-sail-vinci-v0.*`. Not a current `--guest` profile (see [guests.md](guests.md)). |
 | Whole stack | **Shadow Border** | Concept name for host + guest together in architecture prose. Never a second product or artifact name. |
@@ -153,5 +153,5 @@ navigator in Fate/Grand Order, a character associated with
 Type-Moon/Aniplex. **VinciOS is not affiliated with or endorsed by
 Type-Moon or Aniplex.** No character likeness, artwork or logo is used.
 This is a practical flag for a docs decision, not legal advice; Zero
-Sail's MIT/Apache-2.0 licenses cover the Zero Sail code only, and guest
+Sail's MIT/Apache-2.0 licenses cover the ZEROSAIL code only, and guest
 images keep their own terms (see [packaging.md](packaging.md)).

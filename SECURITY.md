@@ -1,6 +1,6 @@
 # Security
 
-Zero Sail is a local research tool, not a hardened sandbox and not a
+ZEROSAIL is a local research tool, not a hardened sandbox and not a
 multi-user service. This page states that threat model honestly so
 nobody exposes it by accident. Project scope and non-goals are in
 [README](README.md#non-goals).
@@ -43,7 +43,7 @@ a local research prototype. Do not expose the control ports (QMP 4444,
 serial 7777, adb 5555, VNC QMP+1) externally (no port-forwarding, no
 tunnelling to untrusted networks); check with `netstat` what the adb
 hostfwd port binds to and firewall it if the machine is shared, and do
-not run Zero Sail on a machine where untrusted local users/processes
+not run ZEROSAIL on a machine where untrusted local users/processes
 are in the threat model. The guest itself sits behind QEMU user-mode
 networking (NAT, guest statically at `10.0.2.15`); on the host side
 the QMP, serial, and VNC/RFB listeners are loopback-only by
@@ -59,11 +59,11 @@ The guest runs user-supplied APKs (your own FGO splits) under emulation,
 through in-guest ARM translation layers (Houdini / `ndk_translation`).
 Treat guest code as untrusted: it executes with root inside the guest,
 and guest/host boundary bugs in QEMU, the translation layers, or the
-guest image are not Zero Sail's to fix. Run only splits/images you
+guest image are not ZEROSAIL's to fix. Run only splits/images you
 have sourced yourself, keep QEMU current from its official source,
 and do not point the guest at sensitive accounts or networks you
 would not expose to an emulator. Emulators are unsupported by the
-publisher (see [README Non-goals](README.md#non-goals)). Zero Sail
+publisher (see [README Non-goals](README.md#non-goals)). ZEROSAIL
 itself does not bypass Play Integrity/anti-tamper and does not modify
 the game.
 

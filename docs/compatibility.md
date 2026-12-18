@@ -53,7 +53,7 @@ Per-guest kernel append lines, paths, and accel/CPU constraints:
 [guests.md](guests.md). Game under test: **FGO v2.141.1 (code 506)**,
 from user-supplied splits in `images/fgo/` under the ABI directory in
 [user-guide §4](user-guide.md#4-put-your-fgo-splits-in-place), never
-bundled or downloaded by Zero Sail.
+bundled or downloaded by ZEROSAIL.
 
 ## 3. Per-guest Rank results
 

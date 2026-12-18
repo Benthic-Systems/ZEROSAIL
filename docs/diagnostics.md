@@ -1,6 +1,6 @@
 # Diagnostics
 
-A runbook for capturing evidence from a Zero Sail guest run: what `fgo-test`
+A runbook for capturing evidence from a ZEROSAIL guest run: what `fgo-test`
 already captures automatically, what to capture by hand over adb, and how to
 build the in-guest diagnostic tools. Recorded failure signatures and their
 causes stay in [troubleshooting.md](troubleshooting.md) and [README Phase 4

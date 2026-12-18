@@ -1,6 +1,6 @@
 # Snapshots
 
-Zero Sail captures internal qcow2 VM snapshots (**RAM + device + disk**
+ZEROSAIL captures internal qcow2 VM snapshots (**RAM + device + disk**
 state on the guest's data disk) and can restore one instead of
 cold-booting. The snapshot and resume flags, all parsed in
 `src/main.rs` and implemented in `src/supervisor.rs`:

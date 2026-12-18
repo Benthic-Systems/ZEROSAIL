@@ -1,6 +1,6 @@
 # Contributing
 
-Zero Sail is a local research prototype (see [README](README.md)): a Rust
+ZEROSAIL is a local research prototype (see [README](README.md)): a Rust
 supervisor/launcher that runs Android guests in QEMU and records how far
 the Fate/Grand Order (FGO) APK gets. Canonical build/run and layout facts
 live in [docs/development.md](docs/development.md) and
@@ -77,7 +77,7 @@ and code-style notes: [docs/development.md](docs/development.md#repo-layout).
 - Guest ISOs, extracted kernels/initrds, data disks, the Houdini sfs,
   and all run outputs (serial logs, screendumps, logcat/smaps/PC/strace
   captures) live under `images/` and are **never committed**.
-- FGO splits are **user-supplied only**: Zero Sail never downloads or
+- FGO splits are **user-supplied only**: ZEROSAIL never downloads or
   bundles them, and they must never be committed. They sit under
   `images/fgo/` locally (see [README Non-goals](README.md#non-goals)).
 

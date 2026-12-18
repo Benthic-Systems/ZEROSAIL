@@ -8,7 +8,7 @@ run steps in [user-guide.md](user-guide.md); failure signatures in
 
 ## Why not the Android Studio emulator or a real phone?
 
-Different tools, different jobs. Zero Sail's stated goal is a
+Different tools, different jobs. ZEROSAIL's stated goal is a
 QEMU-supervised research launcher on PC that records precisely how
 far the FGO APK gets under a general-purpose emulator, and exactly
 where and why it blocks (see the
@@ -17,7 +17,7 @@ where and why it blocks (see the
 official development emulator or your own phone may well be the
 right tool for development or for normal play; this project neither
 replaces them nor makes claims about them. On a phone or official
-emulator the publisher-supported path is their own. Zero Sail
+emulator the publisher-supported path is their own. ZEROSAIL
 exists to study behaviour under QEMU on a PC, where the supervisor
 controls and observes the whole guest.
 
@@ -164,7 +164,7 @@ CRIWARE null-sample-rate failure. See
 
 ## Is this affiliated with Aniplex or Delightworks?
 
-No. Zero Sail is an independent research prototype. It is not
+No. ZEROSAIL is an independent research prototype. It is not
 affiliated with, endorsed by, or connected to Aniplex or
 Delightworks, and nothing proprietary is bundled or downloaded by
 it: guest images come from their official sources via the prep

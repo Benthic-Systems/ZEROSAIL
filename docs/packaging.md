@@ -81,7 +81,7 @@ steps that no delivery mechanism can automate anyway (below).
   be redistributed. See
   [README Non-goals](../README.md#non-goals). A local post-download
   snapshot on the user's disk is theirs, not a shipped preload.
-- **Licenses cover Zero Sail code only.** Dual MIT OR Apache-2.0
+- **Licenses cover ZEROSAIL code only.** Dual MIT OR Apache-2.0
   ([LICENSE-MIT](../LICENSE-MIT) / [LICENSE-APACHE](../LICENSE-APACHE);
   `Cargo.toml`); QEMU, guest images and FGO keep their own terms
   ([README License](../README.md#license)).
@@ -107,7 +107,7 @@ any option; it needs elevation plus a possible reboot).
 | Size | ~1.2 MB exe + text docs/scripts (small); zip overhead only | Similar payload plus installer stub overhead | Same payload as (a)/(b) once hosted |
 | Signing / SmartScreen | Unsigned exe: Windows may warn about an unknown publisher (SmartScreen / Mark-of-the-Web can propagate from a downloaded zip); user's existing "More info → Run anyway" path applies. No signing cost. | Installer exe is likewise unsigned unless signed; same warnings, one more unsigned binary in the chain | winget does not remove SmartScreen reality for the exe itself; signing question unchanged |
 | HypervisorPlatform | Manual elevated step, documented ([user-guide](user-guide.md#hypervisorplatform-windows-whpx)) | An installer could *detect and prompt*, but enabling still needs elevation and may need a reboot; not silent | Same: winget installs the exe, it cannot silently enable a Windows feature for the user |
-| User-supplied content | FGO splits + guest images still user-supplied regardless | Same | Same; winget delivers only Zero Sail; QEMU/adb/images/FGO remain separate installs (winget commands for QEMU/adb already exist in the [user-guide](user-guide.md#1-install-prerequisites)) |
+| User-supplied content | FGO splits + guest images still user-supplied regardless | Same | Same; winget delivers only ZEROSAIL; QEMU/adb/images/FGO remain separate installs (winget commands for QEMU/adb already exist in the [user-guide](user-guide.md#1-install-prerequisites)) |
 
 Notes and honesty constraints:
 
@@ -118,7 +118,7 @@ Notes and honesty constraints:
   writable-`images/` layout (next section).
 - **(c) winget would take:** a hosted release asset (URL + hash) that
   future manifests point at, a published manifest (publisher, license
-  MIT/Apache-2.0 for Zero Sail code only, homepage/repo links,
+  MIT/Apache-2.0 for ZEROSAIL code only, homepage/repo links,
   version) accepted into the community winget repository, and a new
   manifest for every release thereafter. That is ongoing release
   plumbing, not a one-off. It also solves only exe delivery: the user
@@ -176,7 +176,7 @@ zero-sail-<version>-windows-x86_64.zip   (<version> = release tag, TBD by user)
   extract your own FGO
   splits into `images/fgo/armeabi_v7a/` or `images/fgo/arm64_v8a/`
   ([user-guide §4](user-guide.md#4-put-your-fgo-splits-in-place));
-  nothing here is bundled or downloaded by Zero Sail; back up or keep
+  nothing here is bundled or downloaded by ZEROSAIL; back up or keep
   this folder across upgrades; deleting a data disk/snapshot loses
   that guest's state.
 - **Not in the zip:** `tools/pcdump` and `tools/guest-tools` (separate
@@ -336,7 +336,7 @@ here).
 9. **Upgrade/uninstall spot-check:** extract the *next* zip over the
    folder with an existing `images/` and confirm data disk/snapshot
    survive; delete the folder and confirm nothing else is required
-   to "uninstall" Zero Sail itself.
+   to "uninstall" ZEROSAIL itself.
 
 ## 5. Open decisions for the user
 
