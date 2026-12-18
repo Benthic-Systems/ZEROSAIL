@@ -144,7 +144,7 @@ reachable yet (see
 
 ## 4. Put your FGO splits in place
 
-Zero Sail never downloads or bundles FGO splits; you supply your own.
+ZEROSAIL never downloads or bundles FGO splits; you supply your own.
 Extract your `.xapk` splits into a directory under `images/fgo/`,
 named by ABI, matching the paths the examples use:
 

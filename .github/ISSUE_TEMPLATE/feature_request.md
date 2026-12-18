@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest a capability, guest, or research direction for Zero Sail
+about: Suggest a capability, guest, or research direction for ZEROSAIL
 title: ""
 labels: enhancement
 assignees: ""
@@ -29,7 +29,7 @@ is untested in docs/compatibility.md. -->
 ## Proposed change
 
 <!--
-What should Zero Sail do differently? A new flag, a diagnostic capture,
+What should ZEROSAIL do differently? A new flag, a diagnostic capture,
 a guest profile, a packaging step. Be concrete about the user-visible
 behaviour. Keep the localhost-only model in SECURITY.md: no externally
 exposed control ports.

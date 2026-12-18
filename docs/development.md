@@ -91,7 +91,7 @@ prep further (README, [Packaging](../docs/packaging.md)). All prep
 - Guest ISOs, extracted kernels/initrds, data disks, the Houdini sfs,
   and all run outputs (serial logs, screendumps, logcat/smaps/PC/
   strace captures) live under `images/` and are **never committed**.
-- FGO splits are **user-supplied only**: Zero Sail never downloads or
+- FGO splits are **user-supplied only**: ZEROSAIL never downloads or
   bundles them ("nothing proprietary is bundled or downloaded", per
   the README). They sit under `images/fgo/` locally.
 - The prep commands *do* download official guest/tool images (guest

@@ -1,10 +1,10 @@
-# Zero Sail
+# ZEROSAIL
 
 [![CI](https://github.com/Benthic-Systems/ZEROSAIL/actions/workflows/ci.yml/badge.svg)](https://github.com/Benthic-Systems/ZEROSAIL/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/rust-2021-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-Zero Sail is a Rust research supervisor that boots Android guests in QEMU and
+ZEROSAIL is a Rust research supervisor that boots Android guests in QEMU and
 records how far Fate/Grand Order (FGO) gets. It runs on Windows with QEMU's
 WHPX (Windows Hypervisor Platform) accelerator, needs your own FGO files, and
 has not reached its 30 FPS target. This is a prototype, not a product.
@@ -141,5 +141,5 @@ your own risk. The publisher does not support emulators.
 
 ## License
 
-MIT OR Apache-2.0 for Zero Sail code. QEMU, guest images and FGO keep their own
+MIT OR Apache-2.0 for ZEROSAIL code. QEMU, guest images and FGO keep their own
 licences and are not redistributed here.

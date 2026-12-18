@@ -154,7 +154,7 @@ Live-proven 2026-12-12 on Bliss 15 with three-layer instrumentation
 (Windows low-level mouse hook → QEMU window-title grab state →
 guest `getevent`). The classic plain `-display sdl` shape delivers
 buttons correctly: click 1 grabs, click 2+ arrive as `BTN_MOUSE`.
-Zero-sail now always uses the classic shape (`--no-grab` is a
+ZEROSAIL now always uses the classic shape (`--no-grab` is a
 deprecated no-op that prints a note).
 
 **UX note.** With the classic shape the first click in the window

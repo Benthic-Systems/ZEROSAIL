@@ -10,7 +10,7 @@ existing launch and checkpoint code paths - neither builds a QEMU command
 line of its own, and both share `images/launcher-settings.json`
 (`--config` overrides it in each):
 
-![Zero Sail GUI launcher: guest profiles on the left, per-profile
+![ZEROSAIL GUI launcher: guest profiles on the left, per-profile
 QEMU settings on the right, serial log at the bottom](assets/gui-polish.png)
 
 *`gui` on an empty checkout: every profile reads "missing" until

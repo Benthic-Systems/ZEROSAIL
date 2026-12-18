@@ -1,7 +1,7 @@
 # Platforms
 
 > [!IMPORTANT]
-> Zero Sail is Windows-first. The Windows host is the only configuration
+> ZEROSAIL is Windows-first. The Windows host is the only configuration
 > with recorded guest/game runs. Linux and macOS are kept compiling but
 > are **untested** at runtime. Silence in this document is not support.
 
