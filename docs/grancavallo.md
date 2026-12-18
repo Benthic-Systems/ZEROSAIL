@@ -126,4 +126,3 @@ Notes on the statuses:
 Each tool maintains its documentation in its own project. The catalog links
 to the published HOLMES repository. No dedicated tool pages are maintained
 in this repository.
-
