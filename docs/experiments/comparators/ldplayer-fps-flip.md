@@ -1,5 +1,9 @@
 # LDPlayer fps-flip experiment: seeded ABBA (2026-12-15)
 
+> [!NOTE]
+> Gauge figures in this dated record reflect the values at the time.
+> The current gauge is 10% (6-25); see [score and gauge](../score-and-gauge.md).
+
 ## Verdict (scoped)
 
 **CONFIRM — rate-target dependence, in this setup only.**

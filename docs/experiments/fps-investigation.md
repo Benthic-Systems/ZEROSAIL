@@ -1,5 +1,9 @@
 # FPS investigation
 
+> [!NOTE]
+> Gauge figures in this dated record reflect the values at the time.
+> The current gauge is 10% (6-25); see [score and gauge](score-and-gauge.md).
+
 Work paused 2026-12-13.
 
 **Addendum (2026-12-14):** a scored, adapted same-stack matched anim-only run

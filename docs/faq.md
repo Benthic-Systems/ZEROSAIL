@@ -65,7 +65,7 @@ promise; see
 
 The project's headline status is blunt: the stable-30 FPS target is not
 achieved. Battle-animation p90 is 60.2 ms against a 33.3 ms budget, the
-[score is 45/100 and the gauge 12% (6-25)](experiments/score-and-gauge.md), and the investigation
+[score is 45/100 and the gauge 10% (6-25)](experiments/score-and-gauge.md), and the Part 1 investigation
 was paused 2026-12-13 (see the [caution block](../README.md)). Gameplay FPS
 details are recorded in [Bliss 15 arm64 experiments](experiments/bliss15-arm64.md).
 60 fps is not a target on this stack; TCG has no gameplay FPS measurement. The

@@ -14,8 +14,8 @@ bliss-v15.9.2.iso  (ISO9660)
 ```
 
 > [!WARNING]
-> Project work is paused as of 2026-12-13. This page documents the code as
-> built, not planned or in-progress work.
+> This page documents the code as built. Planned and in-progress work is
+> outside its scope.
 
 Everything here is implemented in `src/image.rs` and
 `src/image/{iso,squash,ext4,manifest}.rs`. Key properties:

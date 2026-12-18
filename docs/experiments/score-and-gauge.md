@@ -1,6 +1,6 @@
 # Score and gauge
 
-**Status:** work paused 2026-12-13.
+**Part 1 FGO investigation:** paused 2026-12-13.
 
 This page is the one definition of the two progress numbers used across the
 docs. Link here instead of redefining them.
@@ -13,11 +13,11 @@ not move on a single good frame or a single experiment. It moves only on a
 scored, matched animation-only window (see
 [scoring rule](fps-investigation.md#scoring-rule).
 
-## Gauge 12% (6-25)
+## Gauge 10% (6-25)
 
-The gauge is the same score expressed as a progress band. The band
-`6-25` is the uncertainty range attached to the 12% figure. It is not a
-separate measurement.
+The gauge expresses confidence in reaching stable 30 FPS. The band
+`6-25` is the uncertainty range attached to the 10% figure. The figure was
+amended from 12% on 2026-12-16. The score remains 45/100.
 
 ## Why p90 animation frame time against 33.3 ms
 
