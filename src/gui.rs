@@ -1166,7 +1166,7 @@ impl GuiApp {
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(title_text("Zero Sail"));
+                ui.label(title_text("ZEROSAIL"));
                 ui.label(muted_text("graphical launcher"));
             });
             ui.add_space(18.0);
@@ -1931,7 +1931,7 @@ pub fn run_gui(args: &[String]) -> ExitCode {
         ..Default::default()
     };
     match eframe::run_native(
-        "Zero Sail",
+        "ZEROSAIL",
         native_options,
         Box::new(move |cc| {
             install_style(&cc.egui_ctx);

@@ -544,7 +544,7 @@ impl PrepAction {
 pub(crate) fn check_fgo_splits(apk_dir: &Path) -> (Status, String) {
     let xapk_hint = "extract your own .xapk into it (a .xapk is a ZIP: \
                      `Expand-Archive <file>.xapk <dir>` in PowerShell, or 7-Zip); \
-                     Zero Sail never downloads splits (docs/user-guide.md §4)";
+                     ZEROSAIL never downloads splits (docs/user-guide.md §4)";
     let entries = match std::fs::read_dir(apk_dir) {
         Ok(e) => e,
         Err(_) => {
