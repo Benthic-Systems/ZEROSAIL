@@ -100,8 +100,8 @@ Notes on the statuses:
   zero divergence; SC-1 to SC-7 are recorded in `docs/SPEC-CORRECTIONS.md`.
   O1 is a single objective with no weighted sum. The synthetic export adapter
   is a test double, not SAINTGRAPH integration. Documentation and the MIT
-  license are published on that branch. HOLMES Phase 1 and subsequent work
-  are merged in `main`. Export count-attestation hardening was merged in
+  license are published on that branch. HOLMES Phase 1 and the export
+  count-attestation hardening are merged in `main`; the hardening landed in
   stacked pull requests
   [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
   (`codex/completeness-hardening`) and
