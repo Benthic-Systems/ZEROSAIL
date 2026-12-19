@@ -9,6 +9,8 @@ records how far Fate/Grand Order (FGO) gets. It runs on Windows with QEMU's
 WHPX (Windows Hypervisor Platform) accelerator, needs your own FGO files, and
 has not reached its 30 FPS target. This is a prototype, not a product.
 
+## Status
+
 > [!CAUTION]
 > Stable 30 FPS is **not achieved**. Battle-animation p90 is 60.2 ms against a
 > 33.3 ms budget. [Score 45/100](docs/experiments/score-and-gauge.md), [gauge 10% (6-25)](docs/experiments/score-and-gauge.md), Part 1 investigation paused
@@ -50,7 +52,9 @@ window that has not yet produced a qualifying gauge move (a 2026-12-14
 same-stack matched run was INCONCLUSIVE / HOLD). Full per-run evidence:
 [results](docs/results.md) and [experiments index](docs/experiments/README.md).
 
-## Quick start
+<a name="quick-start"></a>
+
+## Getting started
 
 On Windows, install QEMU (`qemu-system-x86_64`) and Android platform-tools
 (`adb`), then enable the optional HypervisorPlatform feature. You supply your
