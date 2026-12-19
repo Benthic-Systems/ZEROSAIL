@@ -33,8 +33,8 @@ the milestone was fully completed; `-` means it was entered but not reached.
   every guest.
 
 The letters follow game flow, so Rank C comes before Rank B. "Tier" is an old
-name for Rank; use "Rank" everywhere (for FGO progress ranks; the VinciOS plan
-uses Tier 1/2/3 for its stages — see docs/experiments/vincios.md).
+name for Rank. Use "Rank" for FGO progress. The VinciOS plan uses Tier 1/2/3
+for its stages. See docs/experiments/vincios.md.
 
 ## Results at a glance
 
