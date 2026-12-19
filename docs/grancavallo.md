@@ -81,11 +81,11 @@ Notes on the statuses:
   for resuming it. The `live` command exists but is not validated against a
   guest. Offline mocked settle and dismissal work has passing tests on
   `feature/tap-timing-safety`. The published `feature/post-card-settle-polling`
-  branch ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4), open,
-  targeting the unmerged `feature/live-command` line) adds post-card settle
+  branch ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4), merged
+  into the unmerged `feature/live-command` line) adds post-card settle
   polling, capped results dismissal and Attack bridging; the stacked
   `feature/marker-guard-contract` branch
-  ([PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5), open, targeting
+  ([PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5), merged into
   `feature/post-card-settle-polling`) adds a post-pick marker guard with a
   detector contract, default off. Real badge recognition remains unvalidated
   (the positive path is a synthetic fixture; only saved-frame negatives are
