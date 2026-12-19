@@ -2,7 +2,7 @@
 name = "zero-sail"
 version = "0.1.0-pre.4"
 edition = "2021"
-description = "Zero Sail — research prototype: Rust supervisor/launcher for running FGO's Android APK under QEMU (WHPX/KVM/HVF)"
+description = "ZEROSAIL — research prototype: Rust supervisor/launcher for running FGO's Android APK under QEMU (WHPX/KVM/HVF)"
 license = "MIT OR Apache-2.0"
 
 # Live runs use `cargo run` (dev profile); opt-level=2 keeps the

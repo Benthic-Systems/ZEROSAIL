@@ -396,7 +396,7 @@ pub fn run_sampler(opts: &OverlayOptions) -> ExitCode {
     let out_dir = absolute(&opts.out);
     let paths = [out_dir.join("overlay-a.png"), out_dir.join("overlay-b.png")];
     println!(
-        "Zero Sail FPS overlay (console): sampled frame-change estimate, cap {:.2}/s. Ctrl-C to stop.",
+        "ZEROSAIL FPS overlay (console): sampled frame-change estimate, cap {:.2}/s. Ctrl-C to stop.",
         1.0 / opts.interval
     );
     let start = Instant::now();
