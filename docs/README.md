@@ -4,12 +4,12 @@ Use this index to find setup, reference and research material.
 
 ## Start here
 
-- [User guide](user-guide.md) — first-run guidance.
-- [FAQ](faq.md) — common questions and limits.
+- [User guide](user-guide.md). Covers the first run.
+- [FAQ](faq.md). Answers common questions and explains limits.
 
 ## Reference
 
-- [Usage](usage.md) — commands and shared options.
-- [Architecture](architecture.md) — system structure.
-- [Development](development.md) — contributor workflow.
-- [Results](results.md) — recorded results and their context.
+- [Usage](usage.md). Lists commands and shared options.
+- [Architecture](architecture.md). Describes the system structure.
+- [Development](development.md). Explains the contributor workflow.
+- [Results](results.md). Records results and their context.
