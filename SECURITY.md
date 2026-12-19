@@ -87,7 +87,7 @@ request. Redirects are still followed, so do not route update traffic
 through a TLS-intercepting proxy you do not trust: a proxy that can
 substitute both the zip and the sums defeats checksum verification.
 
-**Current phase — checksum-only, not authenticated.** The minisign
+**Current phase uses checksums only.** The release is unauthenticated. The minisign
 public keys in `src/signing.rs` (`PINNED_PUBLIC_KEYS`) are empty
 placeholders, so signature verification reports `NotConfigured`,
 warns, and proceeds with **SHA-256 checksum verification only**. A
@@ -97,7 +97,7 @@ release assets can replace both coherently. Do not treat updates in
 this build as authenticated, and verify the published hashes
 out-of-band if you need that assurance.
 
-**Pinned phase — planned.** After the maintainer signing ceremony
+**The pinned phase is planned.** After the maintainer signing ceremony
 replaces the placeholders with real pinned keys, verification becomes
 fail-closed: a missing, malformed, or wrong-key signature refuses the
 update before anything is extracted or written. The current behaviour,
