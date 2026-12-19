@@ -59,7 +59,7 @@ No member is part of ZEROSAIL's code or its scored measurements.
 | Tool | Purpose | Development status |
 |---|---|---|
 | SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
-| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; live command work remains on the unmerged `feature/live-command` branch, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work exists on feature branches and is not live-validated. Not complete and not merged to main. |
+| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; the live driver work was merged into `main` (PR #13), with the newest commits still on `feature/live-command`, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is not live-validated. Not complete. |
 | HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator merged in `main` and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
 | ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; an independent public project currently on hold by user decision, with no integration. |
 
@@ -75,14 +75,14 @@ Notes on the statuses:
   detection and the live identity join have no implementation yet, and no live
   testing of the scan pipeline has been done. Do not describe the tool as
   able to extract account data.
-- MEUNIERE: the open turn-boundary gate keeps the live path out of the
-  project's main branch. Item (B) is parked after three failed attempts, and
+- MEUNIERE: the open turn-boundary gate leaves the live path
+  unvalidated. Item (B) is parked after three failed attempts, and
   the `feature/live-command` branch carries a design note (commit `8bdd80f`)
   for resuming it. The `live` command exists but is not validated against a
   guest. Offline mocked settle and dismissal work has passing tests on
   `feature/tap-timing-safety`. The published `feature/post-card-settle-polling`
   branch ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4), merged
-  into the unmerged `feature/live-command` line) adds post-card settle
+  into `feature/live-command`) adds post-card settle
   polling, capped results dismissal and Attack bridging; the stacked
   `feature/marker-guard-contract` branch
   ([PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5), merged into
@@ -92,7 +92,7 @@ Notes on the statuses:
   real images), so the guard stays off. The offline acceptance numbers come
   from recorded 1024x768 frames, not a live battle. The optional results-display
   template and coordinates are unvalidated and are not in the repository. Do
-  not describe the tool as finished or merged.
+  not describe the tool as finished or live-validated.
 - HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
   contains the Phase 1 O1 calculator on `feature/phase1-o1` and
   spec-correction, synthetic-search and Phase 2 contract work on
