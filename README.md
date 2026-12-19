@@ -52,9 +52,7 @@ window that has not yet produced a qualifying gauge move (a 2026-12-14
 same-stack matched run was INCONCLUSIVE / HOLD). Full per-run evidence:
 [results](docs/results.md) and [experiments index](docs/experiments/README.md).
 
-<a name="quick-start"></a>
-
-## Getting started
+## Quick start
 
 On Windows, install QEMU (`qemu-system-x86_64`) and Android platform-tools
 (`adb`), then enable the optional HypervisorPlatform feature. You supply your
@@ -97,6 +95,8 @@ responsibility, and statuses range from planned to under development. See the
 reference and tool catalog.
 
 ## Documentation
+
+- [Documentation index](docs/README.md): guide to project documents.
 
 Getting started:
 
