@@ -60,7 +60,7 @@ No member is part of ZEROSAIL's code or its scored measurements.
 |---|---|---|
 | SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
 | MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; live command work remains on the unmerged `feature/live-command` branch, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work exists on feature branches and is not live-validated. Not complete and not merged to main. |
-| HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator implemented on feature branches and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
+| HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator merged in `main` and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
 | ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; an independent public project currently on hold by user decision, with no integration. |
 
 Notes on the statuses:
@@ -101,8 +101,9 @@ Notes on the statuses:
   O1 is a single objective with no weighted sum. The synthetic export adapter
   is a test double, not SAINTGRAPH integration. Documentation and the MIT
   license are published on that branch. HOLMES Phase 1 and subsequent work
-  remain unmerged. Export count-attestation hardening is stacked in open pull
-  requests [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
+  are merged in `main`. Export count-attestation hardening was merged in
+  stacked pull requests
+  [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
   (`codex/completeness-hardening`) and
   [PR #2](https://github.com/Benthic-Systems/HOLMES/pull/2)
   (`feature/capture-count-attestation`): the attestation verifies a
