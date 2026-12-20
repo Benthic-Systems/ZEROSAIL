@@ -59,7 +59,7 @@ No member is part of ZEROSAIL's code or its scored measurements.
 | Tool | Purpose | Development status |
 |---|---|---|
 | SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
-| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; the live driver work was merged into `main` (PR #13), the offline D-5 authorization record validator is merged on `feature/live-command` but not in `main`, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is not live-validated; offline Windows CI with pinned test dependencies is merged. Not complete. |
+| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development. The live driver work was merged into `main` (PR #13), and the offline D-5 authorization record validator was merged into `main` (PR #22). The turn-boundary gate (item (B)) remains parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is unvalidated live. Offline Windows CI with pinned test dependencies is merged. Not complete. |
 | HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator merged in `main` and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
 | ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; independently developed as a public project, with its integration into ZEROSAIL on hold by user decision. |
 
@@ -96,10 +96,11 @@ Notes on the statuses:
   ([PR #17](https://github.com/Benthic-Systems/MEUNIERE/pull/17):
   opencv-python-headless 5.1.0.95, NumPy 2.5.5, Python 3.14.11); it validates
   nothing live. The offline D-5 authorization record validator
-  (`tools/d5_authorization.py`,
-  [PR #11](https://github.com/Benthic-Systems/MEUNIERE/pull/11)) is merged on
-  `feature/live-command`, not in `main`; it checks a proposed record's shape
-  and scope only and explicitly grants no authorization. The optional results-display
+  (`tools/d5_authorization.py`) reached `main` through
+  [PR #22](https://github.com/Benthic-Systems/MEUNIERE/pull/22), following
+  [PR #11](https://github.com/Benthic-Systems/MEUNIERE/pull/11) on
+  `feature/live-command`. It checks a proposed record's shape and scope only
+  and explicitly grants no authorization. The optional results-display
   template and coordinates are unvalidated and are not in the repository. Do
   not describe the tool as finished or live-validated.
 - HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
