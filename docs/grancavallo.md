@@ -59,9 +59,9 @@ No member is part of ZEROSAIL's code or its scored measurements.
 | Tool | Purpose | Development status |
 |---|---|---|
 | SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
-| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; the live driver work was merged into `main` (PR #13), with the newest commits still on `feature/live-command`, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is not live-validated. Not complete. |
+| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development: the repository is published; the live driver work was merged into `main` (PR #13), the offline D-5 authorization record validator is merged on `feature/live-command` but not in `main`, and the open turn-boundary gate (item (B)) is parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is not live-validated; offline Windows CI with pinned test dependencies is merged. Not complete. |
 | HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator merged in `main` and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
-| ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; an independent public project currently on hold by user decision, with no integration. |
+| ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; independently developed as a public project, with its integration into ZEROSAIL on hold by user decision. |
 
 Notes on the statuses:
 
@@ -90,17 +90,28 @@ Notes on the statuses:
   detector contract, default off. Real badge recognition remains unvalidated
   (the positive path is a synthetic fixture; only saved-frame negatives are
   real images), so the guard stays off. The offline acceptance numbers come
-  from recorded 1024x768 frames, not a live battle. The optional results-display
+  from recorded 1024x768 frames, not a live battle. The merged offline Windows
+  CI ([PR #16](https://github.com/Benthic-Systems/MEUNIERE/pull/16)) runs the
+  mocked suite with pinned offline test dependencies
+  ([PR #17](https://github.com/Benthic-Systems/MEUNIERE/pull/17):
+  opencv-python-headless 5.1.0.95, NumPy 2.5.5, Python 3.14.11); it validates
+  nothing live. The offline D-5 authorization record validator
+  (`tools/d5_authorization.py`,
+  [PR #11](https://github.com/Benthic-Systems/MEUNIERE/pull/11)) is merged on
+  `feature/live-command`, not in `main`; it checks a proposed record's shape
+  and scope only and explicitly grants no authorization. The optional results-display
   template and coordinates are unvalidated and are not in the repository. Do
   not describe the tool as finished or live-validated.
 - HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
-  contains the Phase 1 O1 calculator on `feature/phase1-o1` and
-  spec-correction, synthetic-search and Phase 2 contract work on
-  `feature/o1-spec-corrections-tests`. The predeclared V1-V8 gate passed with
+  contains the Phase 1 O1 calculator and the spec-correction,
+  synthetic-search and Phase 2 contract work. The Phase 1 work was developed
+  on `feature/phase1-o1` and the rest on
+  `feature/o1-spec-corrections-tests`; both are merged into `main` through
+  [PR #3](https://github.com/Benthic-Systems/HOLMES/pull/3). The predeclared V1-V8 gate passed with
   zero divergence; SC-1 to SC-7 are recorded in `docs/SPEC-CORRECTIONS.md`.
   O1 is a single objective with no weighted sum. The synthetic export adapter
   is a test double, not SAINTGRAPH integration. Documentation and the MIT
-  license are published on that branch. HOLMES Phase 1 and the export
+  license are published in `main`. HOLMES Phase 1 and the export
   count-attestation hardening are merged in `main`; the hardening landed in
   stacked pull requests
   [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
@@ -116,8 +127,9 @@ Notes on the statuses:
   experiment, and Craft Essence handling and MEUNIERE macro output are not
   implemented.
 - ANIMUSPHERE: "optional" and "on hold" are not the same as "planned" or
-  "under development"; the tool is an independent project that is not
-  required by ZEROSAIL and is not being integrated.
+  "under development"; the tool is independently developed and is not
+  required by ZEROSAIL; its integration with ZEROSAIL remains on hold by
+  user decision.
 
 ## Development responsibility
 
