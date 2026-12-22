@@ -8,8 +8,9 @@ format = "compact"
 no_progress = true
 
 # Check local relative links AND heading anchors (CLI: --include-fragments).
-# "anchor-only" covers `#some-heading`; text fragments are not used here.
-include_fragments = "anchor-only"
+# lychee 0.18.1 takes a boolean here, not a mode string; text fragments
+# (`#:~:text=`) are not used in this repository.
+include_fragments = true
 
 # Retry/timeout behaviour for external links.
 max_retries = 3

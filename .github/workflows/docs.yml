@@ -52,18 +52,36 @@ jobs:
       # On pull requests external-link failures are WARNINGS (fail: false)
       # so a flaky host cannot block a merge; the weekly scheduled run sets
       # fail: true, making the same failures ERRORS. Relative links and
-      # heading anchors are always checked via lychee.toml's
-      # include_fragments plus the explicit --include-fragments flag below.
+      # heading anchors are checked via lychee.toml's include_fragments and
+      # the explicit --include-fragments flag below. In the pinned lychee
+      # 0.18.1 that flag is boolean and takes no value.
       - name: Check links
+        id: lychee
         uses: lycheeverse/lychee-action@82202e5e9c2f4ef1a55a3d02563e1cb6041e5332 # v2.4.1
         with:
           args: >-
             --config lychee.toml
             --root-dir "${{ github.workspace }}"
-            --include-fragments=anchor-only
+            --include-fragments
             --cache --max-cache-age 1d --no-progress
             './**/*.md'
           fail: ${{ github.event_name == 'schedule' }}
+      # The action's `fail` input is false on pull requests, so a broken link
+      # cannot block a merge there. That must not also hide an invocation
+      # error (bad arguments, unreadable config, crash), which would leave
+      # this required check green while nothing was checked. lychee writes a
+      # markdown summary with a Total count only when it actually ran, so
+      # require a recorded exit code and a non-empty summary before
+      # accepting the step's verdict.
+      - name: Verify the link check executed
+        if: always()
+        env:
+          LYCHEE_EXIT_CODE: ${{ steps.lychee.outputs.exit_code }}
+        run: |
+          echo "lychee exit code: ${LYCHEE_EXIT_CODE:-<missing>}"
+          test -n "${LYCHEE_EXIT_CODE}"
+          test -s lychee/out.md
+          grep -Eq 'Total[^0-9]*[1-9][0-9]*' lychee/out.md
 
   prose-lint:
     name: prose-lint (Vale)
