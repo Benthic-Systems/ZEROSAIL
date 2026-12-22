@@ -63,7 +63,7 @@ reflects the tool's published repository at the time of writing.
 | MEUNIERE | Automated battle inputs for controlled FGO experiments. | Development version; live operation not yet validated. |
 | HOLMES | Offline combat calculations and team composition planning. | Preliminary damage calculator under development. |
 | ANIMUSPHERE | Summoning probability and Saint Quartz planning calculator. | Available as a web application. |
-| SION | Offline asset inspection and texture export. | Published CLI, version 0.2.0. |
+| SION | Offline asset inspection and texture export. | CLI source available on `main`, version 0.2.0; no official release. |
 
 Merged functionality and public branches are kept separate below. A public
 branch is not a claim of finished or validated capability.
@@ -78,8 +78,8 @@ Notes on the statuses:
   include rarity unreadable, no real grid fixture and portrait equivalence
   unproven. Account sweep, screen
   detection and the identity join have no implementation, and no live testing
-  of the scan pipeline has been done. Do not describe the tool as able to
-  extract account data.
+  of the scan pipeline has been done. Account data extraction is not
+  implemented in the published code.
 - MEUNIERE: [published repository](https://github.com/Benthic-Systems/MEUNIERE).
   Merged to `main`: the live-command candidate
   ([PR #13](https://github.com/Benthic-Systems/MEUNIERE/pull/13)), which
@@ -98,7 +98,7 @@ Notes on the statuses:
   `feature/live-command`, `feature/post-card-settle-polling`,
   `feature/marker-guard-contract`, `feature/tap-timing-safety`) remain for
   history and in-progress work; branch contents are not validated capability.
-  Do not describe the tool as finished or live-validated.
+  The live path has no validated end-to-end run.
 - HOLMES: [published repository](https://github.com/Benthic-Systems/HOLMES).
   Merged in `main`: the Phase 1 O1 calculator and its spec corrections
   ([PR #3](https://github.com/Benthic-Systems/HOLMES/pull/3)), followed by
@@ -114,7 +114,7 @@ Notes on the statuses:
   integrated into ZEROSAIL. It estimates pulls and Saint Quartz for featured
   SSR copies, including the 330-summons guaranteed summon.
 - SION: [published repository](https://github.com/Benthic-Systems/SION).
-  The CLI (version 0.2.0, Python 3.10 or newer) inspects local FGO asset
+  The CLI (source on `main`, version 0.2.0, Python 3.10 or newer) inspects local FGO asset
   indexes and UnityFS graphics, and can export one selected Texture2D or
   Sprite as a PNG with provenance. It does not download game assets, launch
   the game, access accounts or devices, modify the input, or extract the
