@@ -52,85 +52,73 @@ no affiliation with the game's publishers, and no change to any tool name.
 
 ## Tool catalog
 
-The catalog lists exactly four members. Statuses are recorded as observed and
+The catalog lists exactly five members. Statuses are recorded as observed and
 are kept distinct; planned functionality is not described as implemented.
-No member is part of ZEROSAIL's code or its scored measurements.
+No member is part of ZEROSAIL's code or its scored measurements. Each status
+reflects the tool's published repository at the time of writing.
 
 | Tool | Purpose | Development status |
 |---|---|---|
-| SAINTGRAPH | Game and account data extraction, inspection and analysis. | Under development (gated): the repository is published and an offline asset-provider implementation is merged, but the identity gate (Phase 0) remains FAIL (A1) / STOP. Account sweep, screen detection and the live identity join have no implementation. No working account extraction is claimed. |
-| MEUNIERE | FGO automation toolkit using adb, combining functionality inspired by FGA and FGO-py. | Under development. The live driver work was merged into `main` (PR #13), and the offline D-5 authorization record validator was merged into `main` (PR #22). The turn-boundary gate (item (B)) remains parked after three failed attempts. Offline mocked settle, dismissal and marker-guard work is unvalidated live. Offline Windows CI with pinned test dependencies is merged. Not complete. |
-| HOLMES | Offline team-composition ranking for expected damage per turn (O1). | Under development: the repository is published, with the Phase 1 O1 calculator merged in `main` and non-production synthetic search experiments. No production general-roster search, SAINTGRAPH integration or Craft Essence handling exists; Phase 2 is blocked. |
-| ANIMUSPHERE | Summoning and gacha analysis utility. | Optional companion tool, not a core requirement of ZEROSAIL; independently developed as a public project, with its integration into ZEROSAIL on hold by user decision. |
+| SAINTGRAPH | Account data collection and export for FGO research. | Early development; offline asset provider available. |
+| MEUNIERE | Automated battle inputs for controlled FGO experiments. | Development version; live operation not yet validated. |
+| HOLMES | Offline combat calculations and team composition planning. | Preliminary damage calculator under development. |
+| ANIMUSPHERE | Summoning probability and Saint Quartz planning calculator. | Available as a web application. |
+| SION | Offline asset inspection and texture export. | Published CLI, version 0.2.0. |
+
+Merged functionality and public branches are kept separate below. A public
+branch is not a claim of finished or validated capability.
 
 Notes on the statuses:
 
-- SAINTGRAPH: the repository is published. The Atlas Academy asset provider is
-  implemented and offline-tested against saved real responses
-  (`saintgraph/assets/`). The identity gate (Phase 0) remains FAIL (A1) /
-  STOP; the identity analysis helpers that replay the predeclared rules are
-  not in the published tree. Identity analysis fixtures, tests and a
-  proposed gate amendment exist on a local branch; the amendment is a proposal
-  only and is not adopted, and no gate pass is claimed. Account sweep, screen
-  detection and the live identity join have no implementation yet, and no live
-  testing of the scan pipeline has been done. Do not describe the tool as
-  able to extract account data.
-- MEUNIERE: the open turn-boundary gate leaves the live path
-  unvalidated. Item (B) is parked after three failed attempts, and
-  the `feature/live-command` branch carries a design note (commit `8bdd80f`)
-  for resuming it. The `live` command exists but is not validated against a
-  guest. Offline mocked settle and dismissal work has passing tests on
-  `feature/tap-timing-safety`. The published `feature/post-card-settle-polling`
-  branch ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4), merged
-  into `feature/live-command`) adds post-card settle
-  polling, capped results dismissal and Attack bridging; the stacked
-  `feature/marker-guard-contract` branch
-  ([PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5), merged into
-  `feature/post-card-settle-polling`) adds a post-pick marker guard with a
-  detector contract, default off. Real badge recognition remains unvalidated
-  (the positive path is a synthetic fixture; only saved-frame negatives are
-  real images), so the guard stays off. The offline acceptance numbers come
-  from recorded 1024x768 frames, not a live battle. The merged offline Windows
-  CI ([PR #16](https://github.com/Benthic-Systems/MEUNIERE/pull/16)) runs the
-  mocked suite with pinned offline test dependencies
-  ([PR #17](https://github.com/Benthic-Systems/MEUNIERE/pull/17):
-  opencv-python-headless 5.1.0.95, NumPy 2.5.5, Python 3.14.11); it validates
-  nothing live. The offline D-5 authorization record validator
-  (`tools/d5_authorization.py`) reached `main` through
-  [PR #22](https://github.com/Benthic-Systems/MEUNIERE/pull/22), following
-  [PR #11](https://github.com/Benthic-Systems/MEUNIERE/pull/11) on
-  `feature/live-command`. It checks a proposed record's shape and scope only
-  and explicitly grants no authorization. The optional results-display
-  template and coordinates are unvalidated and are not in the repository. Do
-  not describe the tool as finished or live-validated.
-- HOLMES: the [published repository](https://github.com/Benthic-Systems/HOLMES)
-  contains the Phase 1 O1 calculator and the spec-correction,
-  synthetic-search and Phase 2 contract work. The Phase 1 work was developed
-  on `feature/phase1-o1` and the rest on
-  `feature/o1-spec-corrections-tests`; both are merged into `main` through
-  [PR #3](https://github.com/Benthic-Systems/HOLMES/pull/3). The predeclared V1-V8 gate passed with
-  zero divergence; SC-1 to SC-7 are recorded in `docs/SPEC-CORRECTIONS.md`.
-  O1 is a single objective with no weighted sum. The synthetic export adapter
-  is a test double, not SAINTGRAPH integration. Documentation and the MIT
-  license are published in `main`. HOLMES Phase 1 and the export
-  count-attestation hardening are merged in `main`; the hardening landed in
-  stacked pull requests
-  [PR #1](https://github.com/Benthic-Systems/HOLMES/pull/1)
-  (`codex/completeness-hardening`) and
-  [PR #2](https://github.com/Benthic-Systems/HOLMES/pull/2)
-  (`feature/capture-count-attestation`): the attestation verifies a
-  hash-chained ledger delivered outside the export, but matching counts and
-  hash chains do not prove capture-time completeness or independent
-  provenance. Phase 2 remains blocked pending verified SAINTGRAPH data and CE
-  decisions;
-  `docs/PHASE2-INTEGRATION-CONTRACT.md` records the contract but does not
-  unblock it. General-roster search exists only as a non-production synthetic
-  experiment, and Craft Essence handling and MEUNIERE macro output are not
-  implemented.
-- ANIMUSPHERE: "optional" and "on hold" are not the same as "planned" or
-  "under development"; the tool is independently developed and is not
-  required by ZEROSAIL; its integration with ZEROSAIL remains on hold by
-  user decision.
+- SAINTGRAPH: [published repository](https://github.com/Benthic-Systems/SAINTGRAPH).
+  The offline Atlas Academy asset provider is merged in `main`
+  ([PR #1](https://github.com/Benthic-Systems/SAINTGRAPH/pull/1)) and is
+  offline-tested against saved real responses. The identity gate (Phase 0)
+  remains FAIL (A1) / STOP as stated in its README; recorded open items
+  include rarity unreadable, no real grid fixture and portrait equivalence
+  unproven. Account sweep, screen
+  detection and the identity join have no implementation, and no live testing
+  of the scan pipeline has been done. Do not describe the tool as able to
+  extract account data.
+- MEUNIERE: [published repository](https://github.com/Benthic-Systems/MEUNIERE).
+  Merged to `main`: the live-command candidate
+  ([PR #13](https://github.com/Benthic-Systems/MEUNIERE/pull/13)), which
+  includes post-card settle polling and the default-off marker guard
+  ([PR #4](https://github.com/Benthic-Systems/MEUNIERE/pull/4),
+  [PR #5](https://github.com/Benthic-Systems/MEUNIERE/pull/5)), offline
+  Windows CI ([PR #16](https://github.com/Benthic-Systems/MEUNIERE/pull/16)),
+  pinned offline test dependencies
+  ([PR #17](https://github.com/Benthic-Systems/MEUNIERE/pull/17)) and the
+  offline D-5 authorization record validator
+  ([PR #22](https://github.com/Benthic-Systems/MEUNIERE/pull/22); it checks a
+  record's shape and scope only and grants no authorization). The
+  turn-boundary gate remains open, so the `live` command is not validated
+  against a guest, and the marker guard stays off because real badge
+  recognition is unvalidated. Public branches (for example
+  `feature/live-command`, `feature/post-card-settle-polling`,
+  `feature/marker-guard-contract`, `feature/tap-timing-safety`) remain for
+  history and in-progress work; branch contents are not validated capability.
+  Do not describe the tool as finished or live-validated.
+- HOLMES: [published repository](https://github.com/Benthic-Systems/HOLMES).
+  Merged in `main`: the Phase 1 O1 calculator and its spec corrections
+  ([PR #3](https://github.com/Benthic-Systems/HOLMES/pull/3)), followed by
+  later hardening and documentation merges. The current calculator evaluates
+  a frozen example roster and declared compositions. General-roster search
+  and live game integration are not implemented. Phase 2 remains blocked
+  pending verified SAINTGRAPH data and Craft Essence decisions; the
+  integration contract records the work but does not unblock it.
+- ANIMUSPHERE: [public project](https://github.com/Benthic-Systems/ANIMUSPHERE),
+  with the calculator available as
+  [the ANIMUSPHERE web app](https://benthic-systems.github.io/ANIMUSPHERE/).
+  It is an independent project, not a requirement of ZEROSAIL, and it is not
+  integrated into ZEROSAIL. It estimates pulls and Saint Quartz for featured
+  SSR copies, including the 330-summons guaranteed summon.
+- SION: [published repository](https://github.com/Benthic-Systems/SION).
+  The CLI (version 0.2.0, Python 3.10 or newer) inspects local FGO asset
+  indexes and UnityFS graphics, and can export one selected Texture2D or
+  Sprite as a PNG with provenance. It does not download game assets, launch
+  the game, access accounts or devices, modify the input, or extract the
+  whole game.
 
 ## Development responsibility
 
@@ -152,6 +140,6 @@ Notes on the statuses:
 - [Development](development.md): build, layout and environment.
 - [Experiments index](experiments/README.md): per-guest evidence records.
 
-Each tool maintains its documentation in its own project. The catalog links
-to the published HOLMES repository. No dedicated tool pages are maintained
-in this repository.
+Each tool maintains its documentation in its own project, and the catalog
+links to each published tool repository. No dedicated tool pages are
+maintained in this repository.
