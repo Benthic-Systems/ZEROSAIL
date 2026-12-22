@@ -133,7 +133,7 @@ Before publishing, run `python -B scan_public.py <dist> --strict` (offline leak 
 
 ## Tests
 
-- `python validate_site.py` (55 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
+- `python validate_site.py` (56 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
 - `node test_app.js` runs Node tests for the pure helpers exported by `app.js`.
 
 ## Credits and license

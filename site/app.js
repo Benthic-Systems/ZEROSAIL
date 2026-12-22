@@ -688,6 +688,22 @@
   /* ------------------------------------------------------------------ */
   /* Clock tick (text only, no innerHTML)                                */
   /* ------------------------------------------------------------------ */
+  /* Content freshness of the schedule document itself, from generatedAt.
+   * Fetch time is a different fact and must never be shown as content
+   * freshness. Returns null when generatedAt is missing or invalid. */
+  function documentAgeText(generatedAt, nowMs) {
+    var then = Date.parse(generatedAt);
+    if (!isFinite(then)) return null;
+    var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+    var secs = Math.max(0, Math.floor((now - then) / 1000));
+    if (secs < 60) return 'just now';
+    var mins = Math.floor(secs / 60);
+    if (mins < 60) return mins + ' min old';
+    var hours = Math.floor(mins / 60);
+    if (hours < 48) return hours + ' h old';
+    return Math.floor(hours / 24) + ' d old';
+  }
+
   function renderUpdated() {
     if (!el.updated) return;
     var text;
@@ -696,8 +712,12 @@
     else if (freshnessKind === 'embedded') text = 'offline copy';
     else if (freshnessKind === 'delayed') { text = 'update delayed'; stale = true; }
     else if (freshnessKind === 'live' && lastGoodMs !== null) {
-      var secs = Math.max(0, Math.floor((Date.now() - lastGoodMs) / 1000));
-      text = 'updated ' + secs + 's ago';
+      var docAge = current && current.generatedAt ? documentAgeText(current.generatedAt) : null;
+      if (docAge) text = 'schedule ' + docAge;
+      else {
+        var secs = Math.max(0, Math.floor((Date.now() - lastGoodMs) / 1000));
+        text = 'checked ' + secs + 's ago';
+      }
     } else text = 'pending';
     if (el.updated.textContent !== text) el.updated.textContent = text;
     if (stale) el.updated.classList.add('is-stale');
@@ -936,6 +956,7 @@
       rowFor: rowFor,
       heroClockText: heroClockText,
       currentStageText: currentStageText,
+      documentAgeText: documentAgeText,
       nextPollDelay: nextPollDelay,
       buildSyntheticDoc: buildSyntheticDoc
     };

@@ -29,7 +29,7 @@ check('module exports the pure helpers', function () {
     'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
     'pillClassFor', 'stateClass', 'partRank', 'sortDiveLog', 'diveLogItemHtml',
-    'rowFor', 'heroClockText', 'currentStageText', 'nextPollDelay',
+    'rowFor', 'heroClockText', 'currentStageText', 'documentAgeText', 'nextPollDelay',
     'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
@@ -350,6 +350,16 @@ check('nextPollDelay backs off when quiet and keeps fast rate when active', func
   assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: false, pollMs: 5000 }), 30000);
   assert.strictEqual(api.nextPollDelay(active, { pollOverride: false, pollMs: 5000 }), 5000);
   assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: true, pollMs: 7000 }), 7000);
+});
+
+check('documentAgeText reports document age, not fetch time', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  assert.strictEqual(api.documentAgeText('2026-12-16T03:12:07Z', now), '6 d old');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:30Z', now), 'just now');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:30:00Z', now), '30 min old');
+  assert.strictEqual(api.documentAgeText('2026-12-22T10:00:00Z', now), '5 h old');
+  assert.strictEqual(api.documentAgeText('not-a-date', now), null);
+  assert.strictEqual(api.documentAgeText(null, now), null);
 });
 
 check('buildSyntheticDoc demo presets', function () {
