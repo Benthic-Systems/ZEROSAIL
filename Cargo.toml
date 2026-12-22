@@ -38,7 +38,7 @@ flate2 = "1"
 # would pull a C liblzma) and ext4 building (fstool's ext backend; only
 # the `ext` feature, not its archive/container kitchen sink).
 backhand = { version = "0.25", default-features = false, features = ["zstd", "gzip"] }
-fstool = { version = "0.5", default-features = false, features = ["std", "ext"] }
+fstool = { version = "0.6", default-features = false, features = ["std", "ext"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 # Release-signing verification for the updater (src/signing.rs): detached
 # Ed25519 minisign signatures over SHA256SUMS.txt, public keys pinned in
