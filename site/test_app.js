@@ -362,6 +362,16 @@ check('documentAgeText reports document age, not fetch time', function () {
   assert.strictEqual(api.documentAgeText(null, now), null);
 });
 
+check('documentAgeText handles future timestamps explicitly', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  // Far ahead, and a few seconds of clock skew: never "just now".
+  assert.strictEqual(api.documentAgeText('2026-12-22T16:00:00Z', now), 'timestamp ahead');
+  assert.strictEqual(api.documentAgeText('2026-12-22T15:00:05Z', now), 'timestamp ahead');
+  // The boundary just behind "now" stays a normal age.
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:30Z', now), 'just now');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:00Z', now), '1 min old');
+});
+
 check('buildSyntheticDoc demo presets', function () {
   var base = api.buildSyntheticDoc('counting');
   assert.strictEqual(base.source, 'demo-preview');

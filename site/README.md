@@ -54,7 +54,7 @@ Only these adopted files live in `fonts/`: `chakra-petch-latin-600.woff2`, `ibm-
 Preview locally from the `site` folder with a static server, for example `python -m http.server 8088 --bind 127.0.0.1 --directory site`. The committed source contains no local file paths; the page shows a public evidence summary.
 
 - Over HTTP the widget fetches `./schedule.json` with `cache: no-store` every 5 s and shows the `LIVE FEED` badge. A stalled fetch is aborted after 4 s via `AbortController`.
-- Polling and the 1 s clock pause while the tab is hidden (`visibilitychange` / `document.hidden`) and refresh on return. The `updated Xs ago` stamp stays relative.
+- Polling and the 1 s clock pause while the tab is hidden (`visibilitychange` / `document.hidden`) and refresh on return. The feed stamp reports the age of the schedule document itself from its `generatedAt` (for example `schedule 6 d old`), not how long ago the page fetched it. Fetch time appears only as a labeled fallback (`checked Xs ago`) when the document has no valid `generatedAt`, and both values are in the stamp's tooltip. A `generatedAt` in the future is reported as `timestamp ahead` rather than shown as fresh.
 - On a static host, `cache: no-store` cannot bypass a CDN cache, so a hosted copy can lag. Cloudflare Pages with an `_headers` rule serving `no-store` for `schedule.json` avoids most of that delay; GitHub Pages may cache for longer.
 - On fetch or parse failure it falls back to the embedded `<script id="schedule-data">` JSON and shows `OFFLINE · EMBEDDED`. Over `file://` it starts in that fallback mode.
 - `?feed=` accepts only relative `./...` paths; absolute or network URLs are rejected. `?poll=<seconds>` changes the interval, and the hint text reflects it.

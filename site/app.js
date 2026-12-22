@@ -695,7 +695,10 @@
     var then = Date.parse(generatedAt);
     if (!isFinite(then)) return null;
     var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
-    var secs = Math.max(0, Math.floor((now - then) / 1000));
+    var secs = Math.floor((now - then) / 1000);
+    // A timestamp after "now" is clock skew or a bad document, never fresh
+    // content: report it instead of clamping it to "just now".
+    if (secs < 0) return 'timestamp ahead';
     if (secs < 60) return 'just now';
     var mins = Math.floor(secs / 60);
     if (mins < 60) return mins + ' min old';
