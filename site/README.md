@@ -54,7 +54,7 @@ Only these adopted files live in `fonts/`: `chakra-petch-latin-600.woff2`, `ibm-
 Preview locally from the `site` folder with a static server, for example `python -m http.server 8088 --bind 127.0.0.1 --directory site`. The committed source contains no local file paths; the page shows a public evidence summary.
 
 - Over HTTP the widget fetches `./schedule.json` with `cache: no-store` every 5 s and shows the `LIVE FEED` badge. A stalled fetch is aborted after 4 s via `AbortController`.
-- Polling and the 1 s clock pause while the tab is hidden (`visibilitychange` / `document.hidden`) and refresh on return. The `updated Xs ago` stamp stays relative.
+- Polling and the 1 s clock pause while the tab is hidden (`visibilitychange` / `document.hidden`) and refresh on return. The feed stamp reports the age of the schedule document itself from its `generatedAt` (for example `schedule 6 d old`), not how long ago the page fetched it. Fetch time appears only as a labeled fallback (`checked Xs ago`) when the document has no valid `generatedAt` (missing or malformed, including impossible calendar dates such as February 30); the tooltip shows the document timestamp and the last check time, or the last check time alone in that fallback, and never an invalid raw timestamp. Timestamps are validated as strict ISO 8601 date-times with a timezone, so `Date.parse` normalization cannot turn an invalid date into a valid one. Fractional seconds beyond milliseconds are ignored rather than rounded, and a `-00:00` offset (unknown local offset) is rejected. A `generatedAt` in the future is reported as `timestamp ahead` rather than shown as fresh.
 - On a static host, `cache: no-store` cannot bypass a CDN cache, so a hosted copy can lag. Cloudflare Pages with an `_headers` rule serving `no-store` for `schedule.json` avoids most of that delay; GitHub Pages may cache for longer.
 - On fetch or parse failure it falls back to the embedded `<script id="schedule-data">` JSON and shows `OFFLINE · EMBEDDED`. Over `file://` it starts in that fallback mode.
 - `?feed=` accepts only relative `./...` paths; absolute or network URLs are rejected. `?poll=<seconds>` changes the interval, and the hint text reflects it.
@@ -88,7 +88,7 @@ Event fields:
 
 - `id`, `label`, `track`: identity and group shown in the board.
 - `target`: an absolute ISO-8601 time. It wins when present, and invalid values fall back to `tMinusSeconds`.
-- `tMinusSeconds`: a relative countdown anchored to `generatedAt` (or the receive time), so a polled schedule does not reset the clock.
+- `tMinusSeconds`: a relative countdown anchored to `generatedAt` when it is a valid strict ISO 8601 timestamp (or the receive time otherwise), so a polled schedule does not reset the clock and an invalid timestamp cannot anchor it. An event's absolute `target` is used only when it is valid; otherwise the relative countdown applies.
 - `durationSeconds`: an optional planned dive length.
 - `state`: `QUEUED | COUNTING | DIVING | SURFACED | STALE`. Older state names from other feeds are mapped onto these five when the page reads the file.
 - `stale`: a boolean that forces the STALE styling.
@@ -133,7 +133,7 @@ Before publishing, run `python -B scan_public.py <dist> --strict` (offline leak 
 
 ## Tests
 
-- `python validate_site.py` (55 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
+- `python validate_site.py` (56 checks) must pass. Use `python -B validate_site.py` to avoid bytecode files.
 - `node test_app.js` runs Node tests for the pure helpers exported by `app.js`.
 
 ## Credits and license

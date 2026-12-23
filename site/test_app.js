@@ -29,7 +29,7 @@ check('module exports the pure helpers', function () {
     'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
     'pillClassFor', 'stateClass', 'partRank', 'sortDiveLog', 'diveLogItemHtml',
-    'rowFor', 'heroClockText', 'currentStageText', 'nextPollDelay',
+    'rowFor', 'heroClockText', 'currentStageText', 'parseIsoTimestamp', 'resolveTargetMs', 'documentAgeText', 'updatedStamp', 'nextPollDelay',
     'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
@@ -209,6 +209,8 @@ check('fromCanonical schema and event normalization', function () {
   assert.ok(got, 'fromCanonical returned null');
   assert.strictEqual(got.source, 'zerosail-live-schedule');
   assert.strictEqual(got.generatedAt, doc.generatedAt);
+  // Countdown anchoring uses the same strict timestamp result.
+  assert.strictEqual(got.docTimeMs, Date.parse('2026-12-15T09:00:00Z'));
   assert.strictEqual(got.announcement, 'hello');
   assert.strictEqual(got.events.length, 2);
   var e0 = got.events[0];
@@ -223,6 +225,43 @@ check('fromCanonical schema and event normalization', function () {
   assert.strictEqual(e1.stale, true);
   assert.strictEqual(e1.durationSeconds, null);
   assert.strictEqual(api.fromCanonical(null), null);
+  // An impossible calendar date is rejected instead of normalized, so it
+  // can never anchor a countdown, and the raw value is dropped.
+  ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
+    '2026-12-22T24:00:00Z', '2026-12-22', 'not-a-date'].forEach(function (bad) {
+    var parsed = api.fromCanonical({ generatedAt: bad, events: [] });
+    assert.strictEqual(parsed.docTimeMs, null, bad);
+    assert.strictEqual(parsed.generatedAt, null, bad);
+  });
+  // A leap day and timezone offsets are valid anchors.
+  assert.strictEqual(
+    api.fromCanonical({ generatedAt: '2024-02-29T00:00:00Z', events: [] }).docTimeMs,
+    Date.parse('2024-02-29T00:00:00Z'));
+  assert.strictEqual(
+    api.fromCanonical({ generatedAt: '2026-12-15T14:30:00+05:30', events: [] }).docTimeMs,
+    Date.parse('2026-12-15T09:00:00Z'));
+});
+
+check('countdown targets use strict validation with T-minus fallback', function () {
+  var anchor = Date.parse('2026-12-22T15:00:00Z');
+  // A valid absolute target always wins.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-12-22T16:00:00Z', tMinusSeconds: 60 }, anchor),
+    Date.parse('2026-12-22T16:00:00Z'));
+  // Impossible calendar dates never override the relative countdown.
+  ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
+    '2026-12-22T24:00:00Z', '2026-12-22T15:00:00-00:00', 'not-a-date'].forEach(function (bad) {
+    assert.strictEqual(api.resolveTargetMs({ target: bad, tMinusSeconds: 60 }, anchor),
+      anchor + 60000, bad);
+  });
+  // No relative value: no countdown at all.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-02-30T00:00:00Z', tMinusSeconds: null }, anchor), null);
+  assert.strictEqual(api.resolveTargetMs({ target: null, tMinusSeconds: null }, anchor), null);
+  // Offset targets are valid and take precedence as well.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-12-22T21:00:00+05:30', tMinusSeconds: 60 }, anchor),
+    Date.parse('2026-12-22T15:30:00Z'));
 });
 
 check('normalizeEvent keeps dive log date, outcome and summary', function () {
@@ -350,6 +389,157 @@ check('nextPollDelay backs off when quiet and keeps fast rate when active', func
   assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: false, pollMs: 5000 }), 30000);
   assert.strictEqual(api.nextPollDelay(active, { pollOverride: false, pollMs: 5000 }), 5000);
   assert.strictEqual(api.nextPollDelay(quiet, { pollOverride: true, pollMs: 7000 }), 7000);
+});
+
+check('documentAgeText reports document age, not fetch time', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  assert.strictEqual(api.documentAgeText('2026-12-16T03:12:07Z', now), '6 d old');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:30Z', now), 'just now');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:30:00Z', now), '30 min old');
+  assert.strictEqual(api.documentAgeText('2026-12-22T10:00:00Z', now), '5 h old');
+  assert.strictEqual(api.documentAgeText('not-a-date', now), null);
+  assert.strictEqual(api.documentAgeText(null, now), null);
+});
+
+check('documentAgeText handles future timestamps explicitly', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  // Far ahead, and a few seconds of clock skew: never "just now".
+  assert.strictEqual(api.documentAgeText('2026-12-22T16:00:00Z', now), 'timestamp ahead');
+  assert.strictEqual(api.documentAgeText('2026-12-22T15:00:05Z', now), 'timestamp ahead');
+  // The boundary just behind "now" stays a normal age.
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:30Z', now), 'just now');
+  assert.strictEqual(api.documentAgeText('2026-12-22T14:59:00Z', now), '1 min old');
+});
+
+check('strict ISO 8601 validation rejects impossible calendar dates', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  // Valid timestamps (including offsets and fractions) parse to the same epoch.
+  ['2026-12-22T15:00:00Z', '2026-12-22T15:00:00.250Z',
+    '2026-12-22T20:30:00+05:30', '2026-12-22T07:00:00-08:00'].forEach(function (iso) {
+    assert.strictEqual(api.parseIsoTimestamp(iso), Date.parse(iso), iso);
+  });
+  // Fractional seconds: only the first three digits count, never rounded
+  // into the next second (the 2026-12-31 case must stay at .999).
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.2Z') % 1000, 200);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.25Z') % 1000, 250);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.123456Z') % 1000, 123);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59.999999999999999999Z'),
+    Date.UTC(2026, 11, 31, 23, 59, 59, 999));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59.999999999999999999Z'),
+    Date.parse('2026-12-31T23:59:59.999Z'));
+  // Midnight and year boundaries.
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T00:00:00Z'), Date.UTC(2026, 11, 22));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59Z'), Date.UTC(2026, 11, 31, 23, 59, 59));
+  assert.strictEqual(api.parseIsoTimestamp('2027-01-01T00:00:00Z'), Date.UTC(2027, 0, 1));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-32T00:00:00Z'), null);
+  // -00:00 is the unknown-offset form and is rejected; +00:00 is not.
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00-00:00'), null);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00+00:00'),
+    Date.parse('2026-12-22T15:00:00Z'));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00-08:00'),
+    Date.parse('2026-12-22T15:00:00-08:00'));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00+05:30'),
+    Date.parse('2026-12-22T15:00:00+05:30'));
+  // Month lengths and leap years are checked against the real calendar.
+  assert.ok(api.parseIsoTimestamp('2026-02-28T00:00:00Z') !== null, 'February 28');
+  assert.ok(api.parseIsoTimestamp('2024-02-29T00:00:00Z') !== null, 'leap February 29');
+  assert.ok(api.parseIsoTimestamp('2000-02-29T00:00:00Z') !== null, '2000 leap February 29');
+  [
+    '2026-02-29T00:00:00Z',   // not a leap year
+    '2100-02-29T00:00:00Z',   // century, not a leap year
+    '2026-02-30T00:00:00Z',
+    '2026-04-31T00:00:00Z',
+    '2026-13-01T00:00:00Z',   // invalid month
+    '2026-00-10T00:00:00Z',
+    '2026-01-00T00:00:00Z',   // invalid day
+    '2026-01-32T00:00:00Z',
+    '2026-12-22T24:00:00Z',   // invalid time components
+    '2026-12-22T15:60:00Z',
+    '2026-12-22T15:00:60Z',
+    '2026-12-22T15:00:00+24:00', // invalid offset
+    '2026-12-22T15:00:00-00:00', // unknown offset
+    'not-a-date',              // non-ISO input
+    'Dec 22 2026 15:00:00Z',
+    '2026/12/22T15:00:00Z',
+    '2026-12-22',              // date only
+    '2026-12-22T15:00:00'      // no timezone
+  ].forEach(function (bad) {
+    assert.strictEqual(api.parseIsoTimestamp(bad), null, bad);
+  });
+  assert.strictEqual(api.parseIsoTimestamp(null), null);
+  assert.strictEqual(api.parseIsoTimestamp(undefined), null);
+  assert.strictEqual(api.parseIsoTimestamp(1797951600000), null);
+  // Impossible dates behave exactly like missing ones for the age text.
+  ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
+    '2026-12-22', '2026-12-22T15:00:00-00:00', 'not-a-date'].forEach(function (bad) {
+    assert.strictEqual(api.documentAgeText(bad, now), null, bad);
+  });
+  assert.strictEqual(api.documentAgeText(undefined, now), null);
+  // Leap day and offset timestamps stay valid for the age text.
+  assert.strictEqual(
+    api.documentAgeText('2024-02-29T15:00:00Z', Date.parse('2024-03-01T15:00:00Z')),
+    '24 h old');
+  assert.strictEqual(api.documentAgeText('2026-12-22T20:30:00+05:30', now), 'just now');
+});
+
+check('updatedStamp covers missing, invalid, valid and future timestamps', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  var checked = Date.parse('2026-12-22T14:59:55Z');
+  var checkedIso = '2026-12-22T14:59:55.000Z';
+  // Valid: document age is shown and the timestamp stays in the tooltip.
+  var withDoc = api.updatedStamp('live', '2026-12-16T03:12:07Z', checked, now);
+  assert.strictEqual(withDoc.text, 'schedule 6 d old');
+  assert.strictEqual(withDoc.title,
+    'Schedule document generatedAt: 2026-12-16T03:12:07Z; last checked ' + checkedIso);
+  assert.strictEqual(withDoc.stale, false);
+  // Missing: fetch time is labeled, and the tooltip still keeps it.
+  var noDoc = api.updatedStamp('live', null, checked, now);
+  assert.strictEqual(noDoc.text, 'checked 5s ago');
+  assert.strictEqual(noDoc.title,
+    'Schedule document has no valid generatedAt; last checked ' + checkedIso);
+  // Invalid nonempty: treated exactly like missing, raw value never shown.
+  var badDoc = api.updatedStamp('live', 'not-a-date', checked, now);
+  assert.strictEqual(badDoc.text, 'checked 5s ago');
+  assert.strictEqual(badDoc.title,
+    'Schedule document has no valid generatedAt; last checked ' + checkedIso);
+  assert.ok(badDoc.title.indexOf('not-a-date') === -1, 'invalid timestamp leaked into the tooltip');
+  // Impossible calendar dates and malformed shapes: identical to missing,
+  // and the raw value is never displayed.
+  ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
+    '2100-02-29T00:00:00Z', '2026-12-22T24:00:00Z', '2026-12-22',
+    '2026-12-22T15:00:00', '2026-12-22T15:00:00-00:00', '2026/12/22T15:00:00Z'].forEach(function (bad) {
+    var stamp = api.updatedStamp('live', bad, checked, now);
+    assert.strictEqual(stamp.text, 'checked 5s ago', bad);
+    assert.strictEqual(stamp.title,
+      'Schedule document has no valid generatedAt; last checked ' + checkedIso, bad);
+    // The only allowed occurrence is inside the legitimate check timestamp.
+    assert.ok(stamp.title.indexOf(bad) === -1 || checkedIso.indexOf(bad) !== -1,
+      'invalid timestamp leaked: ' + bad);
+  });
+  // Leap day and offset timestamps are valid and stay in the tooltip.
+  var leap = api.updatedStamp('live', '2024-02-29T14:30:00Z',
+    Date.parse('2024-02-29T14:59:55Z'), Date.parse('2024-02-29T15:00:00Z'));
+  assert.strictEqual(leap.text, 'schedule 30 min old');
+  assert.strictEqual(leap.title,
+    'Schedule document generatedAt: 2024-02-29T14:30:00Z; last checked 2024-02-29T14:59:55.000Z');
+  var offset = api.updatedStamp('live', '2026-12-22T20:30:00+05:30', checked, now);
+  assert.strictEqual(offset.text, 'schedule just now');
+  assert.strictEqual(offset.title,
+    'Schedule document generatedAt: 2026-12-22T20:30:00+05:30; last checked ' + checkedIso);
+  // Future: reported explicitly, and it is a valid timestamp so it is kept.
+  var future = api.updatedStamp('live', '2026-12-22T16:00:00Z', checked, now);
+  assert.strictEqual(future.text, 'schedule timestamp ahead');
+  assert.strictEqual(future.title,
+    'Schedule document generatedAt: 2026-12-22T16:00:00Z; last checked ' + checkedIso);
+  var demo = api.updatedStamp('demo', null, null, now);
+  assert.strictEqual(demo.text, 'demo preview');
+  assert.strictEqual(demo.title, null);
+  var delayed = api.updatedStamp('delayed', null, null, now);
+  assert.strictEqual(delayed.text, 'update delayed');
+  assert.strictEqual(delayed.stale, true);
+  var pending = api.updatedStamp('live', null, null, now);
+  assert.strictEqual(pending.text, 'pending');
+  assert.strictEqual(pending.title, null);
 });
 
 check('buildSyntheticDoc demo presets', function () {

@@ -40,7 +40,7 @@
       </div>
       <div class="masthead-meta">
         <span class="tag">OPEN PROJECT</span>
-        <span class="tag">UPDATED 2026-12-16</span>
+        <span class="tag">UPDATED 2026-12-22</span>
         <span class="tag tag-quiet" id="masthead-state">DOCK QUIET</span>
       </div>
     </div>
@@ -61,7 +61,7 @@
       <span class="hero-status-arrow" aria-hidden="true">&rarr;</span>
       <span>goal <strong id="hero-target">&le; 33.3 ms</strong></span>
       <span class="hero-status-sep" aria-hidden="true">&middot;</span>
-      <span>Current: <strong id="hero-current">Part 2, Stage 3</strong></span>
+      <span>Latest: <strong id="hero-current">Part 2, Stage 3</strong></span>
     </p>
 
     <!-- Mission brief -->
@@ -89,19 +89,20 @@
         <article class="track-card is-current">
           <div class="card-top">
             <span class="part-badge">PART 1</span>
-            <span class="status-pill pill-active">CURRENT / DAILY</span>
+            <span class="status-pill pill-active">DAILY DRIVER</span>
           </div>
           <h3>ZEROSAIL</h3>
           <p class="codename">Observer on Timeless Temple</p>
           <p class="card-body">
             The setup we use every day: Bliss Android 12 with Houdini (a tool that runs apps built
             for another processor) inside our QEMU/WHPX virtual machine. This is the baseline we
-            measure against. Performance research is paused for now, not abandoned.
+            measure against. It stays in daily use while performance research is paused for now, not abandoned.
           </p>
           <dl class="card-stats">
             <div><dt>Scorecard</dt><dd>45 / 100</dd></div>
             <div><dt>9-in-10 frame time</dt><dd>60.2 ms</dd></div>
           </dl>
+          <p class="card-next"><span>LATEST</span> Counted display/rate-target isolation Legs A/B are complete: Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window, so a verified 144 Hz mode alone did not lift production on this stack. No gauge claim.</p>
           <p class="card-next"><span>NEXT</span> Resume performance research when work restarts.</p>
         </article>
 
@@ -151,7 +152,6 @@
             <div><dt>Goal</dt><dd>&le; 33.3 ms</dd></div>
           </dl>
           <p class="card-credit">Credit: <strong>DigitalisX64</strong> (<code>github.com/DigitalisX64/digitalis</code>, Apache-2.0)<br>Built on AOSP Berberis (Google). Not endorsed by Google.</p>
-          <p class="card-next"><span>LATEST</span> Counted display/rate-target isolation Legs A/B are complete: Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window, so a verified 144 Hz mode alone did not lift production on this stack. No gauge claim.</p>
         </article>
 
         <article class="track-card is-reserved">
@@ -447,7 +447,7 @@
   <script type="application/json" id="schedule-data">
 {
   "schema": "dive-schedule/v1",
-  "generatedAt": "2026-12-16T03:12:07Z",
+  "generatedAt": "2026-12-22T22:40:04Z",
   "source": "embedded-fallback",
   "announcement": "Part 2 measured: Stage 3 counted complete, frozen verdict FAIL (median_B >= median_A; Arm A 36.715 ms, Arm B 37.585 ms at 2340x1080), plus a separate matched 1024x768 counted study also FAIL (37.335 ms vs 37.905 ms). LDPlayer comparator CONFIRM (scoped): frame production followed the 144/60 fps setting. Counted ZEROSAIL display/rate-target isolation Legs A/B complete (separate from the pilot): Leg B stayed at 27.5 to 28.5 unique frames per second in every counted window (at most 35 per second band), against an A control at 29 to 30 per second; a verified 144 Hz mode alone was insufficient on this stack, with no translator cause claimed. Confidence updated 2026-12-16: 12% -> 10% (-2 pts) under separate approved amendment (Option 1, Conflict A/B resolved). Range 6-25, score 45/100, canonical [P1] 60.2 ms, target <=33.3 ms unchanged. No FPS or stable-30 claim.",
   "events": [

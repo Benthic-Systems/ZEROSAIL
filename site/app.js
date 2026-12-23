@@ -61,6 +61,45 @@
   }
   function pad(n) { return n < 10 ? '0' + n : String(n); }
 
+  /* Strict ISO 8601 date-time parsing. Date.parse() normalizes impossible
+   * calendar dates (2026-02-30 silently becomes March 2), so it cannot be
+   * used to validate generatedAt. This accepts only a full extended-format
+   * date-time with a timezone (YYYY-MM-DDThh:mm:ss[.sss](Z|+hh:mm|-hh:mm)),
+   * checks the real calendar date (month lengths, leap years) and the time
+   * and offset components, and returns epoch milliseconds or null. */
+  function parseIsoTimestamp(value) {
+    if (typeof value !== 'string') return null;
+    var m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.exec(value);
+    if (!m) return null;
+    var year = +m[1], month = +m[2], day = +m[3];
+    var hour = +m[4], minute = +m[5], second = +m[6];
+    if (month < 1 || month > 12) return null;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    var leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    var monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (day < 1 || day > monthDays[month - 1]) return null;
+    // Milliseconds: use the first three fractional digits directly. Parsing
+    // the whole fraction as a float can round 0.999999999999999999 up to 1
+    // and roll the timestamp into the next second.
+    var frac = m[7] ? m[7].slice(1, 4) : '';
+    var ms = frac ? +((frac + '00').slice(0, 3)) : 0;
+    // setUTCFullYear avoids Date.UTC's 1900+year mapping for years 0-99.
+    var d = new Date(0);
+    d.setUTCFullYear(year, month - 1, day);
+    d.setUTCHours(hour, minute, second, ms);
+    var epoch = d.getTime();
+    var zone = m[8];
+    if (zone !== 'Z' && zone !== 'z') {
+      var offH = +zone.slice(1, 3), offM = +zone.slice(4, 6);
+      if (offH > 23 || offM > 59) return null;
+      // RFC 3339: "-00:00" means an unknown local offset, not UTC.
+      if (zone.charAt(0) === '-' && offH === 0 && offM === 0) return null;
+      var offset = (offH * 60 + offM) * 60000;
+      epoch += (zone.charAt(0) === '+' ? -offset : offset);
+    }
+    return epoch;
+  }
+
   function formatClock(ms) {
     if (ms === null || ms === undefined || !isFinite(ms)) return 'T−--:--:--';
     var negative = ms < 0;
@@ -215,15 +254,16 @@
   /* Canonical document from schedule.json / embedded JSON / demo preview. */
   function fromCanonical(doc) {
     if (!doc || !Array.isArray(doc.events)) return null;
-    var when = Date.parse(doc.generatedAt || '');
+    var when = parseIsoTimestamp(doc.generatedAt);
     return {
       source: doc.source || 'dive-schedule',
-      generatedAt: doc.generatedAt || null,
+      // An unparseable generatedAt is treated exactly like a missing one.
+      generatedAt: when === null ? null : doc.generatedAt,
       announcement: doc.announcement || doc.callout || null,
       events: doc.events.map(normalizeEvent),
       goalProbability: doc.goalProbability || null,
       bestValidP90: doc.bestValidP90 || null,
-      docTimeMs: isFinite(when) ? when : null
+      docTimeMs: when
     };
   }
 
@@ -416,6 +456,15 @@
     if (kind === 'live') lastGoodMs = Date.now();
   }
 
+  /* Absolute target resolution for one event: a valid ISO timestamp always
+   * wins, and an invalid one never overrides a relative T-minus countdown. */
+  function resolveTargetMs(event, anchorMs) {
+    var t = parseIsoTimestamp(event.target);
+    if (t !== null) return t;
+    if (event.tMinusSeconds !== null) return anchorMs + event.tMinusSeconds * 1000;
+    return null;
+  }
+
   function apply(parsed, nextMode) {
     if (!parsed || !parsed.events.length) throw new Error('No events in schedule');
     current = parsed;
@@ -426,14 +475,7 @@
     var now = Date.now();
     var anchor = parsed.docTimeMs !== null && parsed.docTimeMs !== undefined ? parsed.docTimeMs : now;
     current.events.forEach(function (e) {
-      var t = e.target ? Date.parse(e.target) : NaN;
-      if (isFinite(t)) {
-        e._targetMs = t; // absolute target always wins when valid
-      } else if (e.tMinusSeconds !== null) {
-        e._targetMs = anchor + e.tMinusSeconds * 1000;
-      } else {
-        e._targetMs = null;
-      }
+      e._targetMs = resolveTargetMs(e, anchor);
     });
     // Synthetic previews carry no gauge fields; leave the canonical numbers alone.
     if (nextMode !== 'demo') updateGauges(current);
@@ -688,26 +730,70 @@
   /* ------------------------------------------------------------------ */
   /* Clock tick (text only, no innerHTML)                                */
   /* ------------------------------------------------------------------ */
-  function renderUpdated() {
-    if (!el.updated) return;
+  /* Content freshness of the schedule document itself, from generatedAt.
+   * Fetch time is a different fact and must never be shown as content
+   * freshness. Returns null when generatedAt is missing or invalid. */
+  function documentAgeText(generatedAt, nowMs) {
+    var then = parseIsoTimestamp(generatedAt);
+    if (then === null) return null;
+    var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+    var secs = Math.floor((now - then) / 1000);
+    // A timestamp after "now" is clock skew or a bad document, never fresh
+    // content: report it instead of clamping it to "just now".
+    if (secs < 0) return 'timestamp ahead';
+    if (secs < 60) return 'just now';
+    var mins = Math.floor(secs / 60);
+    if (mins < 60) return mins + ' min old';
+    var hours = Math.floor(mins / 60);
+    if (hours < 48) return hours + ' h old';
+    return Math.floor(hours / 24) + ' d old';
+  }
+
+  /* Pure text and tooltip for the feed stamp. The visible text never shows
+   * fetch time as content freshness; the tooltip keeps the last check time
+   * even when the document has no generatedAt. */
+  function updatedStamp(kind, generatedAt, lastCheckedMs, nowMs) {
+    var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+    // An invalid timestamp is treated exactly like a missing one everywhere,
+    // and its raw value is never shown in the tooltip.
+    var hasGeneratedAt = parseIsoTimestamp(generatedAt) !== null;
     var text;
     var stale = false;
-    if (freshnessKind === 'demo') text = 'demo preview';
-    else if (freshnessKind === 'embedded') text = 'offline copy';
-    else if (freshnessKind === 'delayed') { text = 'update delayed'; stale = true; }
-    else if (freshnessKind === 'live' && lastGoodMs !== null) {
-      var secs = Math.max(0, Math.floor((Date.now() - lastGoodMs) / 1000));
-      text = 'updated ' + secs + 's ago';
+    if (kind === 'demo') text = 'demo preview';
+    else if (kind === 'embedded') text = 'offline copy';
+    else if (kind === 'delayed') { text = 'update delayed'; stale = true; }
+    else if (kind === 'live' && lastCheckedMs !== null) {
+      var docAge = hasGeneratedAt ? documentAgeText(generatedAt, now) : null;
+      if (docAge) text = 'schedule ' + docAge;
+      else {
+        var secs = Math.max(0, Math.floor((now - lastCheckedMs) / 1000));
+        text = 'checked ' + secs + 's ago';
+      }
     } else text = 'pending';
-    if (el.updated.textContent !== text) el.updated.textContent = text;
-    if (stale) el.updated.classList.add('is-stale');
-    else el.updated.classList.remove('is-stale');
-    if (current && current.generatedAt) {
-      var checked = (freshnessKind === 'live' && lastGoodMs !== null)
-        ? new Date(lastGoodMs).toISOString() : 'not available';
-      el.updated.title = 'Schedule document generatedAt: ' + current.generatedAt +
+    var title = null;
+    if (hasGeneratedAt) {
+      var checked = (kind === 'live' && lastCheckedMs !== null)
+        ? new Date(lastCheckedMs).toISOString() : 'not available';
+      title = 'Schedule document generatedAt: ' + generatedAt +
         '; last checked ' + checked;
-    } else el.updated.removeAttribute('title');
+    } else if (kind === 'live' && lastCheckedMs !== null) {
+      title = 'Schedule document has no valid generatedAt; last checked ' +
+        new Date(lastCheckedMs).toISOString();
+    }
+    return { text: text, title: title, stale: stale };
+  }
+
+  function renderUpdated() {
+    if (!el.updated) return;
+    var stamp = updatedStamp(freshnessKind,
+      current ? current.generatedAt : null,
+      lastGoodMs,
+      Date.now());
+    if (el.updated.textContent !== stamp.text) el.updated.textContent = stamp.text;
+    if (stamp.stale) el.updated.classList.add('is-stale');
+    else el.updated.classList.remove('is-stale');
+    if (stamp.title) el.updated.title = stamp.title;
+    else el.updated.removeAttribute('title');
   }
 
   function tickClocks() {
@@ -936,6 +1022,10 @@
       rowFor: rowFor,
       heroClockText: heroClockText,
       currentStageText: currentStageText,
+      parseIsoTimestamp: parseIsoTimestamp,
+      resolveTargetMs: resolveTargetMs,
+      documentAgeText: documentAgeText,
+      updatedStamp: updatedStamp,
       nextPollDelay: nextPollDelay,
       buildSyntheticDoc: buildSyntheticDoc
     };
