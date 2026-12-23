@@ -90,7 +90,8 @@ set of supporting tools grouped under the umbrella name **GRANCAVALLO**.
 ZEROSAIL is the primary Fate/Grand Order research project; GRANCAVALLO is the
 software ecosystem around it, not a company or a separate research project.
 Each supporting tool keeps its own name, repository and development
-responsibility, and statuses range from planned to under development. See the
+responsibility, and each tool's development status is recorded separately in
+the catalog. See the
 [ecosystem overview](docs/grancavallo.md) for the identity hierarchy, naming
 reference and tool catalog.
 
