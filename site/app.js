@@ -78,7 +78,11 @@
     var leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
     var monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if (day < 1 || day > monthDays[month - 1]) return null;
-    var ms = m[7] ? Math.floor(parseFloat('0' + m[7]) * 1000) : 0;
+    // Milliseconds: use the first three fractional digits directly. Parsing
+    // the whole fraction as a float can round 0.999999999999999999 up to 1
+    // and roll the timestamp into the next second.
+    var frac = m[7] ? m[7].slice(1, 4) : '';
+    var ms = frac ? +((frac + '00').slice(0, 3)) : 0;
     // setUTCFullYear avoids Date.UTC's 1900+year mapping for years 0-99.
     var d = new Date(0);
     d.setUTCFullYear(year, month - 1, day);
@@ -88,6 +92,8 @@
     if (zone !== 'Z' && zone !== 'z') {
       var offH = +zone.slice(1, 3), offM = +zone.slice(4, 6);
       if (offH > 23 || offM > 59) return null;
+      // RFC 3339: "-00:00" means an unknown local offset, not UTC.
+      if (zone.charAt(0) === '-' && offH === 0 && offM === 0) return null;
       var offset = (offH * 60 + offM) * 60000;
       epoch += (zone.charAt(0) === '+' ? -offset : offset);
     }
@@ -450,6 +456,15 @@
     if (kind === 'live') lastGoodMs = Date.now();
   }
 
+  /* Absolute target resolution for one event: a valid ISO timestamp always
+   * wins, and an invalid one never overrides a relative T-minus countdown. */
+  function resolveTargetMs(event, anchorMs) {
+    var t = parseIsoTimestamp(event.target);
+    if (t !== null) return t;
+    if (event.tMinusSeconds !== null) return anchorMs + event.tMinusSeconds * 1000;
+    return null;
+  }
+
   function apply(parsed, nextMode) {
     if (!parsed || !parsed.events.length) throw new Error('No events in schedule');
     current = parsed;
@@ -460,14 +475,7 @@
     var now = Date.now();
     var anchor = parsed.docTimeMs !== null && parsed.docTimeMs !== undefined ? parsed.docTimeMs : now;
     current.events.forEach(function (e) {
-      var t = e.target ? Date.parse(e.target) : NaN;
-      if (isFinite(t)) {
-        e._targetMs = t; // absolute target always wins when valid
-      } else if (e.tMinusSeconds !== null) {
-        e._targetMs = anchor + e.tMinusSeconds * 1000;
-      } else {
-        e._targetMs = null;
-      }
+      e._targetMs = resolveTargetMs(e, anchor);
     });
     // Synthetic previews carry no gauge fields; leave the canonical numbers alone.
     if (nextMode !== 'demo') updateGauges(current);
@@ -1015,6 +1023,7 @@
       heroClockText: heroClockText,
       currentStageText: currentStageText,
       parseIsoTimestamp: parseIsoTimestamp,
+      resolveTargetMs: resolveTargetMs,
       documentAgeText: documentAgeText,
       updatedStamp: updatedStamp,
       nextPollDelay: nextPollDelay,

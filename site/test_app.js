@@ -29,7 +29,7 @@ check('module exports the pure helpers', function () {
     'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
     'pillClassFor', 'stateClass', 'partRank', 'sortDiveLog', 'diveLogItemHtml',
-    'rowFor', 'heroClockText', 'currentStageText', 'parseIsoTimestamp', 'documentAgeText', 'updatedStamp', 'nextPollDelay',
+    'rowFor', 'heroClockText', 'currentStageText', 'parseIsoTimestamp', 'resolveTargetMs', 'documentAgeText', 'updatedStamp', 'nextPollDelay',
     'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
@@ -242,6 +242,28 @@ check('fromCanonical schema and event normalization', function () {
     Date.parse('2026-12-15T09:00:00Z'));
 });
 
+check('countdown targets use strict validation with T-minus fallback', function () {
+  var anchor = Date.parse('2026-12-22T15:00:00Z');
+  // A valid absolute target always wins.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-12-22T16:00:00Z', tMinusSeconds: 60 }, anchor),
+    Date.parse('2026-12-22T16:00:00Z'));
+  // Impossible calendar dates never override the relative countdown.
+  ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
+    '2026-12-22T24:00:00Z', '2026-12-22T15:00:00-00:00', 'not-a-date'].forEach(function (bad) {
+    assert.strictEqual(api.resolveTargetMs({ target: bad, tMinusSeconds: 60 }, anchor),
+      anchor + 60000, bad);
+  });
+  // No relative value: no countdown at all.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-02-30T00:00:00Z', tMinusSeconds: null }, anchor), null);
+  assert.strictEqual(api.resolveTargetMs({ target: null, tMinusSeconds: null }, anchor), null);
+  // Offset targets are valid and take precedence as well.
+  assert.strictEqual(
+    api.resolveTargetMs({ target: '2026-12-22T21:00:00+05:30', tMinusSeconds: 60 }, anchor),
+    Date.parse('2026-12-22T15:30:00Z'));
+});
+
 check('normalizeEvent keeps dive log date, outcome and summary', function () {
   var full = api.normalizeEvent({
     id: 'log-1', label: 'Log one', track: 'Part 1: ZEROSAIL', state: 'SURFACED',
@@ -396,6 +418,28 @@ check('strict ISO 8601 validation rejects impossible calendar dates', function (
     '2026-12-22T20:30:00+05:30', '2026-12-22T07:00:00-08:00'].forEach(function (iso) {
     assert.strictEqual(api.parseIsoTimestamp(iso), Date.parse(iso), iso);
   });
+  // Fractional seconds: only the first three digits count, never rounded
+  // into the next second (the 2026-12-31 case must stay at .999).
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.2Z') % 1000, 200);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.25Z') % 1000, 250);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00.123456Z') % 1000, 123);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59.999999999999999999Z'),
+    Date.UTC(2026, 11, 31, 23, 59, 59, 999));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59.999999999999999999Z'),
+    Date.parse('2026-12-31T23:59:59.999Z'));
+  // Midnight and year boundaries.
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T00:00:00Z'), Date.UTC(2026, 11, 22));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-31T23:59:59Z'), Date.UTC(2026, 11, 31, 23, 59, 59));
+  assert.strictEqual(api.parseIsoTimestamp('2027-01-01T00:00:00Z'), Date.UTC(2027, 0, 1));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-32T00:00:00Z'), null);
+  // -00:00 is the unknown-offset form and is rejected; +00:00 is not.
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00-00:00'), null);
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00+00:00'),
+    Date.parse('2026-12-22T15:00:00Z'));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00-08:00'),
+    Date.parse('2026-12-22T15:00:00-08:00'));
+  assert.strictEqual(api.parseIsoTimestamp('2026-12-22T15:00:00+05:30'),
+    Date.parse('2026-12-22T15:00:00+05:30'));
   // Month lengths and leap years are checked against the real calendar.
   assert.ok(api.parseIsoTimestamp('2026-02-28T00:00:00Z') !== null, 'February 28');
   assert.ok(api.parseIsoTimestamp('2024-02-29T00:00:00Z') !== null, 'leap February 29');
@@ -413,6 +457,7 @@ check('strict ISO 8601 validation rejects impossible calendar dates', function (
     '2026-12-22T15:60:00Z',
     '2026-12-22T15:00:60Z',
     '2026-12-22T15:00:00+24:00', // invalid offset
+    '2026-12-22T15:00:00-00:00', // unknown offset
     'not-a-date',              // non-ISO input
     'Dec 22 2026 15:00:00Z',
     '2026/12/22T15:00:00Z',
@@ -426,7 +471,7 @@ check('strict ISO 8601 validation rejects impossible calendar dates', function (
   assert.strictEqual(api.parseIsoTimestamp(1797951600000), null);
   // Impossible dates behave exactly like missing ones for the age text.
   ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
-    '2026-12-22', 'not-a-date'].forEach(function (bad) {
+    '2026-12-22', '2026-12-22T15:00:00-00:00', 'not-a-date'].forEach(function (bad) {
     assert.strictEqual(api.documentAgeText(bad, now), null, bad);
   });
   assert.strictEqual(api.documentAgeText(undefined, now), null);
@@ -462,7 +507,7 @@ check('updatedStamp covers missing, invalid, valid and future timestamps', funct
   // and the raw value is never displayed.
   ['2026-02-30T00:00:00Z', '2026-04-31T00:00:00Z', '2026-02-29T00:00:00Z',
     '2100-02-29T00:00:00Z', '2026-12-22T24:00:00Z', '2026-12-22',
-    '2026-12-22T15:00:00', '2026/12/22T15:00:00Z'].forEach(function (bad) {
+    '2026-12-22T15:00:00', '2026-12-22T15:00:00-00:00', '2026/12/22T15:00:00Z'].forEach(function (bad) {
     var stamp = api.updatedStamp('live', bad, checked, now);
     assert.strictEqual(stamp.text, 'checked 5s ago', bad);
     assert.strictEqual(stamp.title,
