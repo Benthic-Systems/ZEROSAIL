@@ -725,14 +725,17 @@
         text = 'checked ' + secs + 's ago';
       }
     } else text = 'pending';
+    // An invalid timestamp is treated exactly like a missing one, and its
+    // raw value is never shown in the tooltip.
+    var hasGeneratedAt = generatedAt && isFinite(Date.parse(generatedAt));
     var title = null;
-    if (generatedAt) {
+    if (hasGeneratedAt) {
       var checked = (kind === 'live' && lastCheckedMs !== null)
         ? new Date(lastCheckedMs).toISOString() : 'not available';
       title = 'Schedule document generatedAt: ' + generatedAt +
         '; last checked ' + checked;
     } else if (kind === 'live' && lastCheckedMs !== null) {
-      title = 'Schedule document has no generatedAt; last checked ' +
+      title = 'Schedule document has no valid generatedAt; last checked ' +
         new Date(lastCheckedMs).toISOString();
     }
     return { text: text, title: title, stale: stale };

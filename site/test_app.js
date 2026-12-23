@@ -372,19 +372,32 @@ check('documentAgeText handles future timestamps explicitly', function () {
   assert.strictEqual(api.documentAgeText('2026-12-22T14:59:00Z', now), '1 min old');
 });
 
-check('updatedStamp keeps the tooltip in the no-generatedAt fallback', function () {
+check('updatedStamp covers missing, invalid, valid and future timestamps', function () {
   var now = Date.parse('2026-12-22T15:00:00Z');
   var checked = Date.parse('2026-12-22T14:59:55Z');
+  var checkedIso = '2026-12-22T14:59:55.000Z';
+  // Valid: document age is shown and the timestamp stays in the tooltip.
   var withDoc = api.updatedStamp('live', '2026-12-16T03:12:07Z', checked, now);
   assert.strictEqual(withDoc.text, 'schedule 6 d old');
   assert.strictEqual(withDoc.title,
-    'Schedule document generatedAt: 2026-12-16T03:12:07Z; last checked 2026-12-22T14:59:55.000Z');
+    'Schedule document generatedAt: 2026-12-16T03:12:07Z; last checked ' + checkedIso);
   assert.strictEqual(withDoc.stale, false);
-  // Fallback: fetch time is labeled, and the tooltip still keeps it.
+  // Missing: fetch time is labeled, and the tooltip still keeps it.
   var noDoc = api.updatedStamp('live', null, checked, now);
   assert.strictEqual(noDoc.text, 'checked 5s ago');
   assert.strictEqual(noDoc.title,
-    'Schedule document has no generatedAt; last checked 2026-12-22T14:59:55.000Z');
+    'Schedule document has no valid generatedAt; last checked ' + checkedIso);
+  // Invalid nonempty: treated exactly like missing, raw value never shown.
+  var badDoc = api.updatedStamp('live', 'not-a-date', checked, now);
+  assert.strictEqual(badDoc.text, 'checked 5s ago');
+  assert.strictEqual(badDoc.title,
+    'Schedule document has no valid generatedAt; last checked ' + checkedIso);
+  assert.ok(badDoc.title.indexOf('not-a-date') === -1, 'invalid timestamp leaked into the tooltip');
+  // Future: reported explicitly, and it is a valid timestamp so it is kept.
+  var future = api.updatedStamp('live', '2026-12-22T16:00:00Z', checked, now);
+  assert.strictEqual(future.text, 'schedule timestamp ahead');
+  assert.strictEqual(future.title,
+    'Schedule document generatedAt: 2026-12-22T16:00:00Z; last checked ' + checkedIso);
   var demo = api.updatedStamp('demo', null, null, now);
   assert.strictEqual(demo.text, 'demo preview');
   assert.strictEqual(demo.title, null);
