@@ -61,6 +61,39 @@
   }
   function pad(n) { return n < 10 ? '0' + n : String(n); }
 
+  /* Strict ISO 8601 date-time parsing. Date.parse() normalizes impossible
+   * calendar dates (2026-02-30 silently becomes March 2), so it cannot be
+   * used to validate generatedAt. This accepts only a full extended-format
+   * date-time with a timezone (YYYY-MM-DDThh:mm:ss[.sss](Z|+hh:mm|-hh:mm)),
+   * checks the real calendar date (month lengths, leap years) and the time
+   * and offset components, and returns epoch milliseconds or null. */
+  function parseIsoTimestamp(value) {
+    if (typeof value !== 'string') return null;
+    var m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.exec(value);
+    if (!m) return null;
+    var year = +m[1], month = +m[2], day = +m[3];
+    var hour = +m[4], minute = +m[5], second = +m[6];
+    if (month < 1 || month > 12) return null;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    var leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    var monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (day < 1 || day > monthDays[month - 1]) return null;
+    var ms = m[7] ? Math.floor(parseFloat('0' + m[7]) * 1000) : 0;
+    // setUTCFullYear avoids Date.UTC's 1900+year mapping for years 0-99.
+    var d = new Date(0);
+    d.setUTCFullYear(year, month - 1, day);
+    d.setUTCHours(hour, minute, second, ms);
+    var epoch = d.getTime();
+    var zone = m[8];
+    if (zone !== 'Z' && zone !== 'z') {
+      var offH = +zone.slice(1, 3), offM = +zone.slice(4, 6);
+      if (offH > 23 || offM > 59) return null;
+      var offset = (offH * 60 + offM) * 60000;
+      epoch += (zone.charAt(0) === '+' ? -offset : offset);
+    }
+    return epoch;
+  }
+
   function formatClock(ms) {
     if (ms === null || ms === undefined || !isFinite(ms)) return 'T−--:--:--';
     var negative = ms < 0;
@@ -215,15 +248,16 @@
   /* Canonical document from schedule.json / embedded JSON / demo preview. */
   function fromCanonical(doc) {
     if (!doc || !Array.isArray(doc.events)) return null;
-    var when = Date.parse(doc.generatedAt || '');
+    var when = parseIsoTimestamp(doc.generatedAt);
     return {
       source: doc.source || 'dive-schedule',
-      generatedAt: doc.generatedAt || null,
+      // An unparseable generatedAt is treated exactly like a missing one.
+      generatedAt: when === null ? null : doc.generatedAt,
       announcement: doc.announcement || doc.callout || null,
       events: doc.events.map(normalizeEvent),
       goalProbability: doc.goalProbability || null,
       bestValidP90: doc.bestValidP90 || null,
-      docTimeMs: isFinite(when) ? when : null
+      docTimeMs: when
     };
   }
 
@@ -692,8 +726,8 @@
    * Fetch time is a different fact and must never be shown as content
    * freshness. Returns null when generatedAt is missing or invalid. */
   function documentAgeText(generatedAt, nowMs) {
-    var then = Date.parse(generatedAt);
-    if (!isFinite(then)) return null;
+    var then = parseIsoTimestamp(generatedAt);
+    if (then === null) return null;
     var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
     var secs = Math.floor((now - then) / 1000);
     // A timestamp after "now" is clock skew or a bad document, never fresh
@@ -712,22 +746,22 @@
    * even when the document has no generatedAt. */
   function updatedStamp(kind, generatedAt, lastCheckedMs, nowMs) {
     var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
+    // An invalid timestamp is treated exactly like a missing one everywhere,
+    // and its raw value is never shown in the tooltip.
+    var hasGeneratedAt = parseIsoTimestamp(generatedAt) !== null;
     var text;
     var stale = false;
     if (kind === 'demo') text = 'demo preview';
     else if (kind === 'embedded') text = 'offline copy';
     else if (kind === 'delayed') { text = 'update delayed'; stale = true; }
     else if (kind === 'live' && lastCheckedMs !== null) {
-      var docAge = generatedAt ? documentAgeText(generatedAt, now) : null;
+      var docAge = hasGeneratedAt ? documentAgeText(generatedAt, now) : null;
       if (docAge) text = 'schedule ' + docAge;
       else {
         var secs = Math.max(0, Math.floor((now - lastCheckedMs) / 1000));
         text = 'checked ' + secs + 's ago';
       }
     } else text = 'pending';
-    // An invalid timestamp is treated exactly like a missing one, and its
-    // raw value is never shown in the tooltip.
-    var hasGeneratedAt = generatedAt && isFinite(Date.parse(generatedAt));
     var title = null;
     if (hasGeneratedAt) {
       var checked = (kind === 'live' && lastCheckedMs !== null)
@@ -980,6 +1014,7 @@
       rowFor: rowFor,
       heroClockText: heroClockText,
       currentStageText: currentStageText,
+      parseIsoTimestamp: parseIsoTimestamp,
       documentAgeText: documentAgeText,
       updatedStamp: updatedStamp,
       nextPollDelay: nextPollDelay,
