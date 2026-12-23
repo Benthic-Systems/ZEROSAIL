@@ -29,7 +29,7 @@ check('module exports the pure helpers', function () {
     'normState', 'normalizeEvent', 'fromCanonical',
     'parseDoc', 'pickHero', 'dockQuiet', 'mastheadLabel', 'safeFeed',
     'pillClassFor', 'stateClass', 'partRank', 'sortDiveLog', 'diveLogItemHtml',
-    'rowFor', 'heroClockText', 'currentStageText', 'documentAgeText', 'nextPollDelay',
+    'rowFor', 'heroClockText', 'currentStageText', 'documentAgeText', 'updatedStamp', 'nextPollDelay',
     'buildSyntheticDoc'].forEach(function (key) {
     assert.strictEqual(typeof api[key], 'function', 'missing helper ' + key);
   });
@@ -370,6 +370,30 @@ check('documentAgeText handles future timestamps explicitly', function () {
   // The boundary just behind "now" stays a normal age.
   assert.strictEqual(api.documentAgeText('2026-12-22T14:59:30Z', now), 'just now');
   assert.strictEqual(api.documentAgeText('2026-12-22T14:59:00Z', now), '1 min old');
+});
+
+check('updatedStamp keeps the tooltip in the no-generatedAt fallback', function () {
+  var now = Date.parse('2026-12-22T15:00:00Z');
+  var checked = Date.parse('2026-12-22T14:59:55Z');
+  var withDoc = api.updatedStamp('live', '2026-12-16T03:12:07Z', checked, now);
+  assert.strictEqual(withDoc.text, 'schedule 6 d old');
+  assert.strictEqual(withDoc.title,
+    'Schedule document generatedAt: 2026-12-16T03:12:07Z; last checked 2026-12-22T14:59:55.000Z');
+  assert.strictEqual(withDoc.stale, false);
+  // Fallback: fetch time is labeled, and the tooltip still keeps it.
+  var noDoc = api.updatedStamp('live', null, checked, now);
+  assert.strictEqual(noDoc.text, 'checked 5s ago');
+  assert.strictEqual(noDoc.title,
+    'Schedule document has no generatedAt; last checked 2026-12-22T14:59:55.000Z');
+  var demo = api.updatedStamp('demo', null, null, now);
+  assert.strictEqual(demo.text, 'demo preview');
+  assert.strictEqual(demo.title, null);
+  var delayed = api.updatedStamp('delayed', null, null, now);
+  assert.strictEqual(delayed.text, 'update delayed');
+  assert.strictEqual(delayed.stale, true);
+  var pending = api.updatedStamp('live', null, null, now);
+  assert.strictEqual(pending.text, 'pending');
+  assert.strictEqual(pending.title, null);
 });
 
 check('buildSyntheticDoc demo presets', function () {

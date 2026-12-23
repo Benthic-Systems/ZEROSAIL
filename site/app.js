@@ -707,30 +707,48 @@
     return Math.floor(hours / 24) + ' d old';
   }
 
-  function renderUpdated() {
-    if (!el.updated) return;
+  /* Pure text and tooltip for the feed stamp. The visible text never shows
+   * fetch time as content freshness; the tooltip keeps the last check time
+   * even when the document has no generatedAt. */
+  function updatedStamp(kind, generatedAt, lastCheckedMs, nowMs) {
+    var now = (nowMs === null || nowMs === undefined) ? Date.now() : nowMs;
     var text;
     var stale = false;
-    if (freshnessKind === 'demo') text = 'demo preview';
-    else if (freshnessKind === 'embedded') text = 'offline copy';
-    else if (freshnessKind === 'delayed') { text = 'update delayed'; stale = true; }
-    else if (freshnessKind === 'live' && lastGoodMs !== null) {
-      var docAge = current && current.generatedAt ? documentAgeText(current.generatedAt) : null;
+    if (kind === 'demo') text = 'demo preview';
+    else if (kind === 'embedded') text = 'offline copy';
+    else if (kind === 'delayed') { text = 'update delayed'; stale = true; }
+    else if (kind === 'live' && lastCheckedMs !== null) {
+      var docAge = generatedAt ? documentAgeText(generatedAt, now) : null;
       if (docAge) text = 'schedule ' + docAge;
       else {
-        var secs = Math.max(0, Math.floor((Date.now() - lastGoodMs) / 1000));
+        var secs = Math.max(0, Math.floor((now - lastCheckedMs) / 1000));
         text = 'checked ' + secs + 's ago';
       }
     } else text = 'pending';
-    if (el.updated.textContent !== text) el.updated.textContent = text;
-    if (stale) el.updated.classList.add('is-stale');
-    else el.updated.classList.remove('is-stale');
-    if (current && current.generatedAt) {
-      var checked = (freshnessKind === 'live' && lastGoodMs !== null)
-        ? new Date(lastGoodMs).toISOString() : 'not available';
-      el.updated.title = 'Schedule document generatedAt: ' + current.generatedAt +
+    var title = null;
+    if (generatedAt) {
+      var checked = (kind === 'live' && lastCheckedMs !== null)
+        ? new Date(lastCheckedMs).toISOString() : 'not available';
+      title = 'Schedule document generatedAt: ' + generatedAt +
         '; last checked ' + checked;
-    } else el.updated.removeAttribute('title');
+    } else if (kind === 'live' && lastCheckedMs !== null) {
+      title = 'Schedule document has no generatedAt; last checked ' +
+        new Date(lastCheckedMs).toISOString();
+    }
+    return { text: text, title: title, stale: stale };
+  }
+
+  function renderUpdated() {
+    if (!el.updated) return;
+    var stamp = updatedStamp(freshnessKind,
+      current ? current.generatedAt : null,
+      lastGoodMs,
+      Date.now());
+    if (el.updated.textContent !== stamp.text) el.updated.textContent = stamp.text;
+    if (stamp.stale) el.updated.classList.add('is-stale');
+    else el.updated.classList.remove('is-stale');
+    if (stamp.title) el.updated.title = stamp.title;
+    else el.updated.removeAttribute('title');
   }
 
   function tickClocks() {
@@ -960,6 +978,7 @@
       heroClockText: heroClockText,
       currentStageText: currentStageText,
       documentAgeText: documentAgeText,
+      updatedStamp: updatedStamp,
       nextPollDelay: nextPollDelay,
       buildSyntheticDoc: buildSyntheticDoc
     };
