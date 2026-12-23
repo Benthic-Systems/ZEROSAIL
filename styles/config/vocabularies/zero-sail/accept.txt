@@ -272,3 +272,6 @@ wordmark
 Cavallo
 gacha
 (?i)ZEROSAIL(?:'s)?
+SION
+UnityFS
+Texture2D
