@@ -1414,11 +1414,12 @@ dependencies = [
 
 [[package]]
 name = "fstool"
-version = "0.5.8"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918145fae45e574d1a02726a88388ff568831a2e88de432ded1ac738e187a7ab"
+checksum = "0177dc994ea6a0adfd6feba40e8b28be1c005eb840d819dd2b9699e1c9a42445"
 dependencies = [
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
